@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -175,6 +176,16 @@ def _check_wewe_rss() -> bool:
             return r.status == 200
     except Exception:
         return False
+
+
+class FastThreadingHTTPServer(ThreadingHTTPServer):
+    """跳过标准库 HTTPServer.server_bind 中的 socket.getfqdn 反向 DNS 阻塞，实现毫秒级启动。"""
+    allow_reuse_address = True
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "127.0.0.1"
+        self.server_port = self.server_address[1]
 
 
 class KHubHandler(BaseHTTPRequestHandler):
@@ -527,19 +538,19 @@ def run_server(port: int | None = None, open_window: bool = False):
     candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790]
     for cand in dict.fromkeys(candidates):
         try:
-            httpd = ThreadingHTTPServer((bind_host, cand), KHubHandler)
+            httpd = FastThreadingHTTPServer((bind_host, cand), KHubHandler)
             listen_port = cand
             break
         except OSError:
             if bind_host == "0.0.0.0":
                 try:
-                    httpd = ThreadingHTTPServer(("127.0.0.1", cand), KHubHandler)
+                    httpd = FastThreadingHTTPServer(("127.0.0.1", cand), KHubHandler)
                     listen_port = cand
                     break
                 except OSError:
                     continue
     if httpd is None:
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), KHubHandler)
+        httpd = FastThreadingHTTPServer(("127.0.0.1", 0), KHubHandler)
         listen_port = httpd.server_address[1]
 
     (config.DATA_DIR / "runtime_port.txt").write_text(str(listen_port), encoding="utf-8")
