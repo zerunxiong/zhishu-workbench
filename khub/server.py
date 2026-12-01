@@ -57,14 +57,30 @@ def app_log(msg: str):
 
 
 def _lan_ip() -> str:
+    """优先识别真实局域网网卡 IP（192.168.x.x / 10.x.x.x），自动排除 Clash TUN(198.18.*) 等虚拟网卡。"""
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        ips = [x[4][0] for x in infos if x[4] and not x[4][0].startswith(("127.", "169.254.", "198.18."))]
+        for ip in ips:
+            if ip.startswith("192.168."):
+                return ip
+        for ip in ips:
+            if ip.startswith("10."):
+                return ip
+        if ips:
+            return ips[0]
+    except Exception:
+        pass
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
+        s.connect(("223.5.5.5", 80))
         ip = s.getsockname()[0]
         s.close()
-        return ip
+        if not ip.startswith("198.18."):
+            return ip
     except Exception:
-        return "127.0.0.1"
+        pass
+    return "127.0.0.1"
 
 
 def enqueue_job(kind: str, payload: dict | None = None, idem: str | None = None) -> tuple[int, bool]:
