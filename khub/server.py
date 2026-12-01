@@ -1,0 +1,559 @@
+# -*- coding: utf-8 -*-
+"""知枢工作台 HTTP 核心服务端 + 后台异步队列 Worker + 文件夹/收藏夹定时守候。"""
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import __version__, channels, config, dehydrator, pipeline, weaver, workbench
+from .adapters import douyin as dy_ad
+from .store import Store
+from .vendor import bili as vbili
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+ICON_PATH = config.ROOT_DIR / "assets" / "app.ico"
+
+_tl = threading.local()
+_wake = threading.Event()
+_stop_event = threading.Event()
+_state_lock = threading.Lock()
+_worker_state = {
+    "busy": False,
+    "current_task": "",
+    "last_sync": "",
+    "last_error": "",
+    "recent_logs": [],
+}
+
+
+def get_store() -> Store:
+    if getattr(_tl, "store", None) is None:
+        _tl.store = Store()
+    return _tl.store
+
+
+def app_log(msg: str):
+    ts = time.strftime("%H:%M:%S")
+    line = f"[{ts}] {msg}"
+    with _state_lock:
+        _worker_state["recent_logs"].append(line)
+        if len(_worker_state["recent_logs"]) > 80:
+            _worker_state["recent_logs"] = _worker_state["recent_logs"][-80:]
+    try:
+        with open(config.LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def _lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def enqueue_job(kind: str, payload: dict | None = None, idem: str | None = None) -> tuple[int, bool]:
+    jid, reused = get_store().enqueue(kind, payload, idem=idem)
+    _wake.set()
+    return jid, reused
+
+
+def _execute_job(st: Store, job: dict):
+    jid = job["id"]
+    kind = job["kind"]
+    payload = json.loads(job.get("payload_json") or "{}") if job.get("payload_json") else {}
+    desc_map = {
+        "ingest": f"正在脱水收录：{str(payload.get('input', ''))[:55]}",
+        "sync_all": "正在静默同步全部开启的收藏夹…",
+        "sync_lane": f"正在同步渠道：{payload.get('lane', '')}",
+        "backfill": f"正在批量补齐存量 AI 脱水（本批 {payload.get('limit', 15)} 条）…",
+    }
+    with _state_lock:
+        _worker_state["busy"] = True
+        _worker_state["current_task"] = desc_map.get(kind, f"执行任务 {kind}")
+
+    try:
+        if kind == "ingest":
+            res = pipeline.ingest_batch(
+                payload.get("input") or "",
+                store=st,
+                force=bool(payload.get("force")),
+                source=payload.get("source") or "ui",
+                interactive=False,
+                log=app_log,
+            )
+            st.finish_job(jid, "done", result=res)
+        elif kind == "sync_all":
+            res = channels.sync_all_enabled(store=st, interactive=False, log=app_log)
+            st.finish_job(jid, "done", result=res)
+            with _state_lock:
+                _worker_state["last_sync"] = time.strftime("%H:%M")
+        elif kind == "sync_lane":
+            res = channels.sync_single_lane(
+                payload.get("lane") or "",
+                store=st,
+                interactive=bool(payload.get("interactive", False)),
+                log=app_log,
+            )
+            st.finish_job(jid, "done", result=res)
+            with _state_lock:
+                _worker_state["last_sync"] = time.strftime("%H:%M")
+        elif kind == "backfill":
+            res = pipeline.backfill_dehydrate(store=st, limit=int(payload.get("limit") or 15), log=app_log)
+            st.finish_job(jid, "done", result=res)
+        else:
+            st.finish_job(jid, "skipped", result={"reason": f"未知任务 {kind}"})
+    except Exception as e:
+        err_msg = f"{type(e).__name__}: {e}"
+        app_log(f"任务 #{jid}({kind}) 异常：{err_msg}")
+        with _state_lock:
+            _worker_state["last_error"] = err_msg
+        st.fail_job(jid, err_msg)
+    finally:
+        with _state_lock:
+            _worker_state["busy"] = False
+            _worker_state["current_task"] = ""
+
+
+def _worker_loop():
+    st = get_store()
+    recovered = st.recover_stale_jobs()
+    if recovered:
+        app_log(f"启动恢复了 {recovered} 个上次未完成的队列任务")
+    last_auto_sync = time.time() - 60  # 启动后先给界面留1分钟安静期，不抢资源
+    while not _stop_event.is_set():
+        job = None
+        try:
+            job = st.claim_job()
+        except Exception as e:
+            app_log(f"队列读取异常：{e}")
+        if job:
+            _execute_job(st, job)
+            continue
+
+        s = config.load_settings()
+        poll_sec = float(s.get("poll_minutes") or 0) * 60
+        if poll_sec > 0 and (time.time() - last_auto_sync >= poll_sec):
+            enqueue_job("sync_all", {}, idem="auto-sync-all")
+            last_auto_sync = time.time()
+
+        # 检查本地收件箱文件夹是否有新文件
+        ch = s.get("channels") or {}
+        if ch.get("folder_watch", True):
+            try:
+                has_files = any(
+                    p.is_file() and not p.name.startswith(".")
+                    for p in config.INBOX_DIR.iterdir()
+                )
+                if has_files:
+                    enqueue_job("sync_lane", {"lane": "folder_watch"}, idem="inbox-folder")
+            except Exception:
+                pass
+
+        _wake.wait(timeout=2.0)
+        _wake.clear()
+
+
+def _check_wewe_rss() -> bool:
+    try:
+        req = urllib.request.Request("http://127.0.0.1:4000/feeds/all.rss", method="GET")
+        with urllib.request.urlopen(req, timeout=1.5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+class KHubHandler(BaseHTTPRequestHandler):
+    server_version = f"KnowledgeStudio/{__version__}"
+
+    def log_message(self, fmt, *args):
+        pass  # 保持后台安静，不刷控制台
+
+    def _send_json(self, obj, code: int = 200):
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_file(self, path: Path, content_type: str):
+        if not path.is_file():
+            self.send_error(404)
+            return
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(min(length, 60 * 1024 * 1024))
+        return json.loads(raw.decode("utf-8"))
+
+    # ---------------------------------------------------------- GET
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        q1 = lambda k, d=None: (qs.get(k) or [d])[0]
+
+        if path in ("/", "/index.html"):
+            return self._send_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
+        if path == "/static/styles.css":
+            return self._send_file(STATIC_DIR / "styles.css", "text/css; charset=utf-8")
+        if path == "/static/app.js":
+            return self._send_file(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
+        if path == "/favicon.ico":
+            return self._send_file(ICON_PATH, "image/x-icon")
+
+        st = get_store()
+        try:
+            if path == "/api/ping":
+                return self._send_json({"ok": True, "version": __version__, "pid": os.getpid()})
+
+            if path == "/api/summary":
+                s = config.load_settings()
+                stats = st.dashboard_stats()
+                with _state_lock:
+                    ws = dict(_worker_state)
+                return self._send_json({
+                    "stats": stats,
+                    "worker": ws,
+                    "lan_url": f"http://{_lan_ip()}:{s.get('port', 8795)}/",
+                    "vault_dir": str(config.VAULT_DIR),
+                    "has_llm_key": bool((s.get("llm_api_key") or "").strip()),
+                })
+
+            if path == "/api/records":
+                rows = st.list_records(
+                    tier=q1("tier"),
+                    platform=q1("platform"),
+                    content_type=q1("content_type"),
+                    horizon_dim=q1("horizon_dim"),
+                    workbench_state=q1("workbench_state"),
+                    category=q1("category"),
+                    tag=q1("tag"),
+                    q=q1("q"),
+                    starred_only=q1("starred") == "1",
+                    exclude_low=q1("exclude_low") == "1",
+                    limit=int(q1("limit", "100")),
+                    offset=int(q1("offset", "0")),
+                )
+                return self._send_json({
+                    "items": [r.to_dict(include_transcript=False) for r in rows],
+                    "count": len(rows),
+                })
+
+            if path == "/api/record":
+                rid = q1("id", "")
+                rec = st.get(rid, with_segments=True)
+                if not rec:
+                    return self._send_json({"error": "记录不存在"}, 404)
+                return self._send_json({
+                    "record": rec.to_dict(include_transcript=True),
+                    "steps": st.list_action_steps(rid),
+                    "deliverables": st.list_deliverables(rid),
+                    "discussions": st.list_discussions(rid),
+                    "related_kb": workbench.find_related_kb_records(st, rec, limit=5),
+                })
+
+            if path == "/api/steps":
+                return self._send_json({
+                    "items": st.list_action_steps(record_id=q1("record_id"), status=q1("status")),
+                })
+
+            if path == "/api/deliverables":
+                return self._send_json({
+                    "items": st.list_deliverables(record_id=q1("record_id"), limit=int(q1("limit", "40"))),
+                })
+
+            if path == "/api/topics":
+                return self._send_json(weaver.build_topic_clusters(st))
+
+            if path == "/api/channels":
+                s = config.load_settings()
+                ch_cfg = s.get("channels") or {}
+                health = st.list_channel_health()
+                items = []
+                for m in channels.CHANNEL_META:
+                    h = health.get(m["key"]) or {"state": "ready", "message": "就绪，等待同步", "last_run_at": "", "stats": {}}
+                    items.append({
+                        **m,
+                        "enabled": bool(ch_cfg.get(m["setting_key"], False)),
+                        "health": h,
+                    })
+                return self._send_json({
+                    "channels": items,
+                    "wewe_rss_alive": _check_wewe_rss(),
+                    "has_bili_cookie": bool((s.get("bilibili_cookie") or "").strip()),
+                })
+
+            if path == "/api/jobs":
+                return self._send_json({"items": st.list_jobs(status=q1("status"), limit=35)})
+
+            if path == "/api/settings":
+                s = config.load_settings()
+                safe = dict(s)
+                safe["llm_api_key_masked"] = (
+                    (s["llm_api_key"][:6] + "••••" + s["llm_api_key"][-4:])
+                    if len(s.get("llm_api_key") or "") >= 10 else ("已配置" if s.get("llm_api_key") else "")
+                )
+                return self._send_json(safe)
+
+            self._send_json({"error": f"未知路径 {path}"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    # ---------------------------------------------------------- POST
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        st = get_store()
+        try:
+            body = self._read_json()
+
+            if path == "/api/ingest":
+                raw_in = (body.get("input") or "").strip()
+                if not raw_in:
+                    return self._send_json({"error": "请输入分享链接、口令或文件路径"}, 400)
+                if body.get("sync_now"):
+                    res = pipeline.ingest_batch(
+                        raw_in, store=st, force=bool(body.get("force")),
+                        source=body.get("source") or "ui", interactive=False, log=app_log,
+                    )
+                    return self._send_json({"queued": False, "result": res})
+                idem = None if body.get("force") else f"ingest:{hash(raw_in)}"
+                jid, reused = enqueue_job("ingest", {
+                    "input": raw_in,
+                    "force": bool(body.get("force")),
+                    "source": body.get("source") or "ui",
+                }, idem=idem)
+                app_log(f"收到投递已入队 #{jid}：{raw_in[:60]}")
+                return self._send_json({"queued": True, "job_id": jid, "reused": reused})
+
+            if path == "/api/upload":
+                fname = os.path.basename(body.get("filename") or "upload.bin")
+                b64 = body.get("data_base64") or ""
+                if not b64:
+                    return self._send_json({"error": "文件内容为空"}, 400)
+                config.ensure_dirs()
+                dest = config.INBOX_DONE_DIR / f"{int(time.time())}_{fname}"
+                dest.write_bytes(base64.b64decode(b64))
+                jid, _ = enqueue_job("ingest", {"input": str(dest), "source": "drag_drop"})
+                return self._send_json({"queued": True, "job_id": jid, "saved_path": str(dest)})
+
+            if path == "/api/record/state":
+                rid = body.get("record_id") or ""
+                wb = body.get("workbench_state") or "inbox"
+                st.set_workbench_state(rid, wb, body.get("starred"))
+                return self._send_json({"ok": True})
+
+            if path == "/api/record/star":
+                rid = body.get("record_id") or ""
+                nv = st.toggle_star(rid)
+                return self._send_json({"ok": True, "starred": nv})
+
+            if path == "/api/record/rehydrate":
+                rid = body.get("record_id") or ""
+                rec = st.get(rid, with_segments=True)
+                if not rec:
+                    return self._send_json({"error": "记录不存在"}, 404)
+                rec = dehydrator.dehydrate_record(rec, log=app_log)
+                st.upsert(rec)
+                pipeline._post_dehydrate_hooks(st, rec)
+                return self._send_json({"ok": True, "record": rec.to_dict(include_transcript=True)})
+
+            if path == "/api/record/delete":
+                ok = st.delete_record(body.get("record_id") or "")
+                return self._send_json({"ok": ok})
+
+            if path == "/api/workbench/execute":
+                res = workbench.execute_workbench_action(
+                    st,
+                    record_id=body.get("record_id") or "",
+                    action_kind=body.get("action_kind") or "verify",
+                    custom_prompt=body.get("prompt") or "",
+                    extra_record_ids=body.get("extra_record_ids") or [],
+                )
+                return self._send_json(res)
+
+            if path == "/api/workbench/chat":
+                res = workbench.discuss_record(
+                    st,
+                    record_id=body.get("record_id") or "",
+                    user_message=body.get("message") or "",
+                    with_web=bool(body.get("with_web")),
+                )
+                return self._send_json(res)
+
+            if path == "/api/steps/add":
+                sid = st.add_action_step(
+                    body.get("record_id") or "",
+                    title=body.get("title") or "",
+                    detail=body.get("detail") or "",
+                )
+                return self._send_json({"ok": True, "step_id": sid, "steps": st.list_action_steps(body.get("record_id"))})
+
+            if path == "/api/steps/toggle":
+                item = st.toggle_action_step(int(body["step_id"]), body.get("done"))
+                return self._send_json({"ok": True, "step": item})
+
+            if path == "/api/steps/delete":
+                ok = st.delete_action_step(int(body["step_id"]))
+                return self._send_json({"ok": ok})
+
+            if path == "/api/topics/digest":
+                res = weaver.generate_horizon_digest(st)
+                return self._send_json(res)
+
+            if path == "/api/channels/sync":
+                lane = body.get("lane")
+                if lane:
+                    jid, reused = enqueue_job("sync_lane", {
+                        "lane": lane,
+                        "interactive": bool(body.get("interactive", False)),
+                    }, idem=f"sync-{lane}")
+                else:
+                    jid, reused = enqueue_job("sync_all", {}, idem="manual-sync-all")
+                return self._send_json({"queued": True, "job_id": jid, "reused": reused})
+
+            if path == "/api/channels/login":
+                plat = body.get("platform") or ""
+                if plat == "douyin":
+                    def _dy_login():
+                        try:
+                            ok = dy_ad.interactive_login(log=app_log)
+                            if ok:
+                                st2 = Store()
+                                st2.update_channel_health("douyin_collection", "ok", "抖音扫码登录成功")
+                                st2.update_channel_health("douyin_dm", "ok", "抖音扫码登录成功")
+                        except Exception as e:
+                            app_log(f"抖音扫码未完成：{e}")
+                    threading.Thread(target=_dy_login, daemon=True).start()
+                    return self._send_json({"ok": True, "message": "已打开抖音登录窗口，请用手机抖音 App 扫码"})
+                if plat == "bilibili":
+                    def _bili_login():
+                        try:
+                            ck = vbili.cookie_header(log=app_log, interactive=True)
+                            if ck:
+                                st2 = Store()
+                                st2.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
+                                st2.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
+                        except Exception as e:
+                            app_log(f"B站扫码未完成：{e}")
+                    threading.Thread(target=_bili_login, daemon=True).start()
+                    return self._send_json({"ok": True, "message": "已打开 B 站登录窗口，请扫码登录"})
+                return self._send_json({"error": f"不支持扫码的平台：{plat}"}, 400)
+
+            if path == "/api/maintenance/backfill":
+                limit = int(body.get("limit") or 15)
+                jid, reused = enqueue_job("backfill", {"limit": limit}, idem="backfill-dehydrate")
+                return self._send_json({"queued": True, "job_id": jid, "reused": reused})
+
+            if path == "/api/maintenance/purge_media":
+                res = pipeline.purge_media_cache(int(body.get("keep_days") or 0))
+                return self._send_json(res)
+
+            if path == "/api/maintenance/backup":
+                bpath = st.create_backup()
+                return self._send_json({"ok": True, "backup_path": bpath})
+
+            if path == "/api/jobs/retry":
+                cnt = st.retry_failed_jobs(body.get("job_id"))
+                _wake.set()
+                return self._send_json({"ok": True, "retried": cnt})
+
+            if path == "/api/settings":
+                # 若前端没改密码框（传空或不传），保留原 api_key
+                if "llm_api_key" in body and not str(body["llm_api_key"]).strip():
+                    body.pop("llm_api_key")
+                saved = config.save_settings(body)
+                return self._send_json({"ok": True, "settings": saved})
+
+            if path == "/api/open_local":
+                target = Path(body.get("path") or str(config.VAULT_DIR)).resolve()
+                # 安全校验：只允许打开本软件目录内的文件或文件夹
+                if config.ROOT_DIR.resolve() not in (target, *target.parents):
+                    return self._send_json({"error": "仅允许打开软件工作区内的目录"}, 403)
+                if sys.platform == "win32" and target.exists():
+                    os.startfile(str(target))
+                return self._send_json({"ok": True})
+
+            if path == "/api/shutdown":
+                self._send_json({"ok": True, "shutting_down": True})
+                _stop_event.set()
+                _wake.set()
+                threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+                return
+
+            self._send_json({"error": f"未知接口 {path}"}, 404)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+def run_server(port: int | None = None, open_window: bool = False):
+    config.ensure_dirs()
+    s = config.load_settings()
+    listen_port = int(port or s.get("port") or 8795)
+    bind_host = "0.0.0.0" if s.get("lan_access", True) else "127.0.0.1"
+
+    # 启动时触发一次 Store 初始化（含首次无损导入 397 条记录）
+    st = Store()
+    stats = st.dashboard_stats()
+    app_log(f"知枢工作台已就绪：http://127.0.0.1:{listen_port}/ （馆藏 {stats['total_records']} 条）")
+
+    t = threading.Thread(target=_worker_loop, daemon=True, name="khub-worker")
+    t.start()
+
+    httpd = ThreadingHTTPServer((bind_host, listen_port), KHubHandler)
+    if open_window and sys.platform == "win32":
+        url = f"http://127.0.0.1:{listen_port}/"
+        threading.Thread(target=lambda: (time.sleep(0.4), _launch_app_window(url)), daemon=True).start()
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop_event.set()
+        httpd.server_close()
+
+
+def _launch_app_window(url: str):
+    edges = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
+    ]
+    for exe in edges:
+        if exe.is_file():
+            subprocess.Popen([
+                str(exe),
+                f"--app={url}",
+                f"--user-data-dir={config.APP_WINDOW_DIR}",
+                "--window-size=1460,920",
+            ])
+            return
+    import webbrowser
+    webbrowser.open(url)

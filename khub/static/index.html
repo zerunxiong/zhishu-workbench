@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>知枢工作台 · Knowledge Studio</title>
+  <link rel="icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- 全局拖拽上传遮罩 -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-box">
+      <div class="drop-icon">📥</div>
+      <div class="drop-title">松开鼠标即可收录并自动脱水</div>
+      <div class="drop-sub">支持视频(.mp4/.mkv)、音频(.mp3/.m4a)、图文截图(.png/.jpg)、字幕/文档(.srt/.md/.txt)</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- 左侧桌面导航栏 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">枢</div>
+        <div class="brand-text">
+          <div class="brand-title">知枢工作台</div>
+          <div class="brand-sub">多源脱水 · 思考与行动落地</div>
+        </div>
+      </div>
+
+      <button class="btn-capture" id="btn-open-capture">
+        <span>＋ 投递链接 / 本地文件</span>
+      </button>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="workbench">
+          <span class="nav-icon">🛠️</span>
+          <span class="nav-label">落地工作台</span>
+          <span class="nav-badge" id="badge-wb">0</span>
+        </button>
+        <button class="nav-item" data-view="feed">
+          <span class="nav-icon">🔥</span>
+          <span class="nav-label">脱水收件流</span>
+          <span class="nav-badge muted" id="badge-total">0</span>
+        </button>
+        <button class="nav-item" data-view="horizon">
+          <span class="nav-icon">🧭</span>
+          <span class="nav-label">深度与宽度</span>
+          <span class="nav-badge accent" id="badge-deliv">0</span>
+        </button>
+        <button class="nav-item" data-view="channels">
+          <span class="nav-icon">📡</span>
+          <span class="nav-label">渠道与管家</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span>
+          <span class="nav-label">偏好与模型设置</span>
+        </button>
+      </nav>
+
+      <!-- 左下角后台实时运行胶囊 -->
+      <div class="sidebar-footer">
+        <div class="worker-pill" id="worker-pill">
+          <span class="status-dot idle" id="worker-dot"></span>
+          <span class="worker-text" id="worker-text">后台静默守候中</span>
+        </div>
+        <div class="quick-stats" id="sidebar-stats">
+          馆藏 <b id="st-total">-</b> · 待办步骤 <b id="st-steps">-</b>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主内容视图区 -->
+    <main class="main-stage">
+      <!-- ==================== 视图 1：落地工作台 ==================== -->
+      <section class="view-panel active" id="view-workbench">
+        <div class="wb-layout">
+          <!-- 左栏：课题队列 -->
+          <div class="wb-queue-col">
+            <div class="col-header">
+              <div class="seg-tabs" id="wb-filter-tabs">
+                <button class="seg-btn active" data-wb="open_wb">推进中</button>
+                <button class="seg-btn" data-wb="starred">星标</button>
+                <button class="seg-btn" data-wb="archived">已归档</button>
+                <button class="seg-btn" data-wb="all_high">高密池</button>
+              </div>
+              <input type="search" id="wb-search" class="input-sm" placeholder="筛选工作台课题…" />
+            </div>
+            <div class="wb-queue-list" id="wb-queue-list"></div>
+          </div>
+
+          <!-- 中栏：脱水精华卡片 + 可勾选落地清单 + 原文字稿 -->
+          <div class="wb-center-col" id="wb-center-col">
+            <div class="empty-state" id="wb-empty">
+              <div class="empty-icon">🛠️</div>
+              <h3>选择左侧一条课题，或从「脱水收件流」送入工作台</h3>
+              <p>在这里对照脱水干货，让右侧 AI 根据视频类型帮你核实论据、拆解实操步骤、评估工具或合成专题。</p>
+            </div>
+
+            <div class="wb-detail hidden" id="wb-detail">
+              <div class="detail-topbar">
+                <div class="detail-badges" id="wb-badges"></div>
+                <div class="detail-actions">
+                  <button class="btn-ghost btn-xs" id="btn-wb-star" title="星标收藏">☆ 星标</button>
+                  <button class="btn-ghost btn-xs" id="btn-wb-rehydrate" title="用大模型重新脱水分析">✨ 重新脱水</button>
+                  <button class="btn-ghost btn-xs" id="btn-wb-open-md" title="打开本地 Markdown 文件">📄 本地笔记</button>
+                  <select id="sel-wb-state" class="select-xs">
+                    <option value="inbox">📥 待推进</option>
+                    <option value="active">⚡ 进行中</option>
+                    <option value="archived">✅ 已落地归档</option>
+                    <option value="none">移出工作台</option>
+                  </select>
+                </div>
+              </div>
+
+              <h1 class="detail-title" id="wb-title"></h1>
+              <div class="detail-meta" id="wb-meta"></div>
+
+              <div class="oneliner-box" id="wb-oneliner-box">
+                <span class="oneliner-tag">一句话脱水</span>
+                <span id="wb-oneliner"></span>
+              </div>
+
+              <!-- 落地步骤勾选清单 -->
+              <div class="card-section steps-card">
+                <div class="section-head">
+                  <span>☑️ 落地执行步骤清单</span>
+                  <span class="muted-sm" id="wb-steps-progress">0/0</span>
+                </div>
+                <div id="wb-steps-list" class="steps-list"></div>
+                <div class="step-add-row">
+                  <input type="text" id="inp-new-step" class="input-sm" placeholder="手动添加一步落地行动（回车保存）…" />
+                  <button class="btn-secondary btn-xs" id="btn-add-step">添加</button>
+                </div>
+              </div>
+
+              <!-- 脱水摘要与核心要点 -->
+              <div class="card-section">
+                <div class="section-head"><span>💎 高密度精华提炼</span></div>
+                <p class="summary-text" id="wb-summary"></p>
+                <ul class="keypoints-list" id="wb-keypoints"></ul>
+                <div id="wb-extra-meta" class="extra-chips"></div>
+              </div>
+
+              <!-- 馆藏关联 -->
+              <div class="card-section hidden" id="wb-related-card">
+                <div class="section-head"><span>🔗 你的知识库中关联的历史收藏</span></div>
+                <div id="wb-related-list" class="related-list"></div>
+              </div>
+
+              <!-- 可折叠时间戳原文字稿 -->
+              <details class="card-section transcript-details">
+                <summary class="section-head clickable">
+                  <span>📜 展开原文 / 时间轴对照字稿（<span id="wb-chars">0</span> 字）</span>
+                  <input type="search" id="inp-trans-filter" class="input-xs" placeholder="在字稿中定位词句…" onclick="event.stopPropagation()" />
+                </summary>
+                <div class="transcript-body" id="wb-transcript"></div>
+              </details>
+            </div>
+          </div>
+
+          <!-- 右栏：分体裁 AI 行动引擎 + 思辨对话 -->
+          <div class="wb-right-col" id="wb-right-col">
+            <div class="studio-tabs">
+              <button class="studio-tab active" data-stab="actions">⚡ 让 AI 做事（核实 / 拆解 / 评估）</button>
+              <button class="studio-tab" data-stab="chat">💬 深度思辨讨论</button>
+            </div>
+
+            <!-- 子面板 A：智能行动交办 + 交付成果 -->
+            <div class="studio-pane active" id="spane-actions">
+              <div class="action-rec-header">
+                <span id="wb-type-hint">识别体裁后自动匹配最佳执行建议：</span>
+              </div>
+              <!-- AI 动态生成的针对性动作按钮 -->
+              <div class="suggested-actions-grid" id="wb-suggested-actions"></div>
+
+              <!-- 全功能手动交办条 -->
+              <div class="custom-action-box">
+                <div class="preset-pills">
+                  <button class="pill-btn active" data-akind="verify">⚖️ 事实核查</button>
+                  <button class="pill-btn" data-akind="decompose">🛠️ 拆解SOP</button>
+                  <button class="pill-btn" data-akind="evaluate">🚀 工具评估</button>
+                  <button class="pill-btn" data-akind="deepen">🔭 原理深挖</button>
+                  <button class="pill-btn" data-akind="synthesize">🧩 合成专题</button>
+                </div>
+                <div class="custom-prompt-row">
+                  <input type="text" id="inp-action-prompt" class="input-sm" placeholder="可补充具体要求（如：重点核查第2个观点的数据来源）…" />
+                  <button class="btn-primary btn-sm" id="btn-run-action">执行落地</button>
+                </div>
+              </div>
+
+              <div class="deliverables-header">
+                <span>📂 已产出的落地成果文档</span>
+                <span class="muted-sm" id="wb-deliv-count">0 份</span>
+              </div>
+              <div class="deliverables-list" id="wb-deliverables"></div>
+            </div>
+
+            <!-- 子面板 B：上下文思辨讨论 -->
+            <div class="studio-pane" id="spane-chat">
+              <div class="chat-starters" id="chat-starters">
+                <button class="starter-chip" data-q="请站在挑剔审稿人的角度，指出作者观点里最薄弱的隐含前提或逻辑漏洞。">🧐 挑出逻辑漏洞</button>
+                <button class="starter-chip" data-q="用跨学科的通俗类比帮我把里面的核心概念彻底讲透，并告诉我应该延伸了解什么。">🌉 跨界类比讲透</button>
+                <button class="starter-chip" data-q="如果我只有周末 1 小时业余时间，怎么把这条内容变成一个最小可验证的个人实践？">⏱️ 1小时最小实践</button>
+              </div>
+              <div class="chat-messages" id="wb-chat-list"></div>
+              <div class="chat-composer">
+                <label class="web-toggle">
+                  <input type="checkbox" id="chk-chat-web" />
+                  <span>🌐 联网检索核实</span>
+                </label>
+                <div class="chat-input-row">
+                  <textarea id="inp-chat-msg" rows="2" placeholder="围绕这篇内容提问、反驳或探讨落地细节（Ctrl+Enter 发送）…"></textarea>
+                  <button class="btn-primary" id="btn-send-chat">发送</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 2：脱水收件流 ==================== -->
+      <section class="view-panel" id="view-feed">
+        <div class="page-header">
+          <div>
+            <h2>🔥 多源信息脱水收件流</h2>
+            <p class="page-sub">自动过滤低密度水文噪音，将各平台收藏夹与随手分享压缩为可速读、可落地的知识卡片</p>
+          </div>
+          <div class="header-btns">
+            <button class="btn-secondary" id="btn-feed-sync">🔄 同步全部收藏夹</button>
+          </div>
+        </div>
+
+        <!-- 顶部快速粘贴投递栏 -->
+        <div class="omni-bar">
+          <input type="text" id="inp-quick-url" placeholder="粘贴抖音 / B站 / 公众号 / 小红书 / 知乎 / YouTube 分享口令或链接，或直接将音视频/图片文件拖入窗口…" />
+          <label class="file-pick-btn">
+            📎 选择本地文件
+            <input type="file" id="inp-quick-file" multiple hidden />
+          </label>
+          <button class="btn-primary" id="btn-quick-ingest">立即脱水收录</button>
+        </div>
+
+        <!-- 漏斗筛选条 -->
+        <div class="filter-bar">
+          <div class="tier-tabs" id="feed-tier-tabs">
+            <button class="tier-tab active" data-tier="curated">✨ 精选视图（已滤除噪音）</button>
+            <button class="tier-tab" data-tier="high">🔥 高密必看</button>
+            <button class="tier-tab" data-tier="medium">⚡ 15秒速读</button>
+            <button class="tier-tab" data-tier="unrated">⏳ 待 AI 精炼存量</button>
+            <button class="tier-tab" data-tier="low">🗑️ 已折叠低密水文</button>
+          </div>
+          <div class="filter-controls">
+            <select id="flt-platform" class="select-sm">
+              <option value="all">全部来源平台</option>
+              <option value="douyin">抖音</option>
+              <option value="bilibili">B站</option>
+              <option value="wechat">微信公众号</option>
+              <option value="xiaohongshu">小红书</option>
+              <option value="zhihu">知乎</option>
+              <option value="youtube">YouTube</option>
+              <option value="web">网页长文</option>
+              <option value="local">本地文件</option>
+            </select>
+            <select id="flt-ctype" class="select-sm">
+              <option value="all">全部内容体裁</option>
+              <option value="claim_opinion">⚖️ 观点·科普</option>
+              <option value="tutorial_method">🛠️ 教程·实操</option>
+              <option value="tool_project">🚀 工具·项目</option>
+              <option value="insight_cross">🔭 跨界·视野</option>
+            </select>
+            <select id="flt-horizon" class="select-sm">
+              <option value="all">深度 + 宽度</option>
+              <option value="depth">🎯 纵向深耕</option>
+              <option value="breadth">🌍 横向拓宽</option>
+            </select>
+            <input type="search" id="flt-q" class="input-sm search-box" placeholder="全文搜索标题 / 观点 / 原话字稿…" />
+          </div>
+        </div>
+
+        <div class="feed-grid" id="feed-grid"></div>
+      </section>
+
+      <!-- ==================== 视图 3：深度与宽度 ==================== -->
+      <section class="view-panel" id="view-horizon">
+        <div class="page-header">
+          <div>
+            <h2>🧭 知识深度专题与视野宽度图谱</h2>
+            <p class="page-sub">拒绝数百条孤立碎片吃灰：自动按母题聚合成深度专题，单独保留高信噪比跨学科灵感</p>
+          </div>
+          <div class="header-btns">
+            <button class="btn-primary" id="btn-gen-digest">✨ 生成《近期深度与宽度盘点简报》</button>
+          </div>
+        </div>
+
+        <div class="horizon-grid">
+          <div class="horizon-col">
+            <h3 class="block-title">📚 自动聚合深度专题夹（点击可跨篇合成综述）</h3>
+            <div id="topic-clusters" class="clusters-list"></div>
+
+            <h3 class="block-title" style="margin-top:24px;">🌍 横向视野拓宽池（打破信息茧房的高密跨界内容）</h3>
+            <div id="breadth-gems" class="gems-list"></div>
+          </div>
+
+          <div class="horizon-col">
+            <h3 class="block-title">📑 已编纂的体系化专题与周期简报</h3>
+            <div id="synth-reports" class="reports-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 4：渠道与管家 ==================== -->
+      <section class="view-panel" id="view-channels">
+        <div class="page-header">
+          <div>
+            <h2>📡 采集渠道状态与零代码运维管家</h2>
+            <p class="page-sub">所有收藏夹后台静默同步（登录过期亮灯提醒，绝不乱弹窗打断你），一键扫码恢复、清理缓存与备份</p>
+          </div>
+          <div class="header-btns">
+            <button class="btn-secondary" id="btn-login-douyin">📱 抖音扫码重连</button>
+            <button class="btn-secondary" id="btn-login-bili">📺 B站扫码重连</button>
+            <button class="btn-primary" id="btn-sync-all">🔄 立即同步开启渠道</button>
+          </div>
+        </div>
+
+        <!-- 存量数据脱水补齐卡片 -->
+        <div class="maint-banner" id="backfill-banner">
+          <div>
+            <strong>📦 存量知识库 AI 脱水补齐</strong>
+            <p class="muted-sm" id="backfill-desc">正在检查存量待精炼条目…</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn-secondary btn-sm" data-batch="10" onclick="triggerBackfill(10)">精炼 10 条</button>
+            <button class="btn-primary btn-sm" data-batch="30" onclick="triggerBackfill(30)">批量精炼 30 条</button>
+          </div>
+        </div>
+
+        <div class="channels-grid" id="channels-grid"></div>
+
+        <div class="maint-tools-row">
+          <div class="maint-card">
+            <h4>🧹 磁盘空间与缓存管家</h4>
+            <p class="muted-sm">当前临时媒体缓存：<b id="maint-media-mb">0</b> MB · 纯文本笔记库：<b id="maint-vault-mb">0</b> MB</p>
+            <div class="btn-row">
+              <button class="btn-secondary btn-sm" id="btn-purge-media">立即清空临时音视频缓存</button>
+              <button class="btn-ghost btn-sm" id="btn-open-vault">📂 打开本地笔记目录</button>
+            </div>
+          </div>
+          <div class="maint-card">
+            <h4>💾 数据安全备份与手机协同</h4>
+            <p class="muted-sm">局域网手机投递地址：<code id="maint-lan-url">http://127.0.0.1:8795/</code></p>
+            <div class="btn-row">
+              <button class="btn-secondary btn-sm" id="btn-backup-db">一键全量备份数据库与导出快照</button>
+              <button class="btn-ghost btn-sm" id="btn-retry-jobs">重试失败队列任务</button>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="block-title" style="margin-top:20px;">📋 近期后台任务队列与运行日志</h3>
+        <div class="jobs-log-grid">
+          <div class="jobs-box" id="jobs-list"></div>
+          <pre class="log-box" id="server-logs"></pre>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 5：偏好与模型设置 ==================== -->
+      <section class="view-panel" id="view-settings">
+        <div class="page-header">
+          <div>
+            <h2>⚙️ 认知偏好与模型引擎设置</h2>
+            <p class="page-sub">配置你的深耕主题锚点、大模型 API 以及各平台高级 Cookie 兜底</p>
+          </div>
+          <button class="btn-primary" id="btn-save-settings">💾 保存全部设置</button>
+        </div>
+
+        <div class="settings-form">
+          <div class="form-card">
+            <h3>🎯 1. 信息脱水与个人认知锚点</h3>
+            <label class="field-label">长期深耕主题（AI 判断「纵向深度」与高相关度的依据）</label>
+            <textarea id="set-focus-topics" rows="2" class="input-full"></textarea>
+            <div class="switches-grid">
+              <label class="chk-row"><input type="checkbox" id="set-auto-dehydrate" /> 入库自动执行 AI 脱水评分与体裁分类</label>
+              <label class="chk-row"><input type="checkbox" id="set-auto-workbench" /> 高密度内容（≥70分）自动送入落地工作台</label>
+              <label class="chk-row"><input type="checkbox" id="set-breadth-mode" /> 保护横向视野宽度（跨领域高密内容不误杀）</label>
+              <label class="chk-row"><input type="checkbox" id="set-auto-clean" /> 转写完成后立即自动清理临时视频释放硬盘</label>
+            </div>
+          </div>
+
+          <div class="form-card">
+            <h3>🧠 2. AI 大模型接口（脱水与工作台执行大脑）</h3>
+            <div class="form-row-3">
+              <div>
+                <label class="field-label">接口协议</label>
+                <select id="set-llm-provider" class="select-full">
+                  <option value="openai_compat">OpenAI 兼容接口（千问/DeepSeek/智谱/硅基等）</option>
+                  <option value="anthropic">Anthropic Claude 原生接口</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Base URL</label>
+                <input type="text" id="set-llm-base" class="input-full" placeholder="https://api.deepseek.com/v1" />
+              </div>
+              <div>
+                <label class="field-label">模型名称</label>
+                <input type="text" id="set-llm-model" class="input-full" placeholder="deepseek-chat / qwen3.8-flash" />
+              </div>
+            </div>
+            <label class="field-label">API Key（当前：<span id="set-key-hint">未配置</span>；留空则保持原密钥不变）</label>
+            <input type="password" id="set-llm-key" class="input-full" placeholder="输入新的 API Key 覆盖，不修改请留空" />
+          </div>
+
+          <div class="form-card">
+            <h3>🎙️ 3. 本地语音识别与定时轮询</h3>
+            <div class="form-row-3">
+              <div>
+                <label class="field-label">本地 Whisper 模型尺寸</label>
+                <select id="set-whisper" class="select-full">
+                  <option value="small">small（极速）</option>
+                  <option value="medium">medium（推荐，已缓存本地）</option>
+                  <option value="large-v3">large-v3（最高精度）</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">收藏夹自动同步间隔（分钟，0=仅手动）</label>
+                <input type="number" id="set-poll-min" class="input-full" min="0" max="1440" />
+              </div>
+              <div>
+                <label class="field-label">单条视频最大转写时长（分钟）</label>
+                <input type="number" id="set-max-min" class="input-full" min="5" max="180" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-card">
+            <h3>🔐 4. 平台可选高级凭证（扫码之外的备用兜底）</h3>
+            <label class="field-label">RSS 订阅源列表（每行一个 URL，默认连接本地公众号 wewe-rss）</label>
+            <textarea id="set-rss-feeds" rows="2" class="input-full"></textarea>
+            <label class="field-label">B站 Cookie（含 SESSDATA，支持换行填多账号防风控轮换）</label>
+            <textarea id="set-bili-cookie" rows="2" class="input-full" placeholder="SESSDATA=xxx; bili_jct=yyy"></textarea>
+            <div class="form-row-2">
+              <div>
+                <label class="field-label">小红书 Cookie（可选，遇登录墙时提升抓取率）</label>
+                <input type="text" id="set-xhs-cookie" class="input-full" />
+              </div>
+              <div>
+                <label class="field-label">知乎 Cookie（可选，遇安全验证时使用）</label>
+                <input type="text" id="set-zhihu-cookie" class="input-full" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 投递模态弹窗 -->
+  <div class="modal-backdrop hidden" id="capture-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📥 投递内容到知枢脱水漏斗</h3>
+        <button class="btn-icon" id="btn-close-capture">✕</button>
+      </div>
+      <p class="muted-sm">可直接粘贴整段手机分享口令（支持一次粘贴多条抖音、B站、公众号、小红书、知乎、YouTube链接）：</p>
+      <textarea id="modal-capture-text" rows="5" class="input-full" placeholder="例如：7.25 复制打开抖音，看看【某某的作品】https://v.douyin.com/xxxx/ 或 https://www.bilibili.com/video/BVxxxx"></textarea>
+      <div class="modal-foot">
+        <label class="chk-row"><input type="checkbox" id="modal-force" /> 强制重新抓取与脱水（覆盖已有记录）</label>
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-cancel-capture">取消</button>
+          <button class="btn-primary" id="btn-submit-capture">开始脱水收录</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
