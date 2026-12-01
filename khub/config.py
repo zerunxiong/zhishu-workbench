@@ -38,7 +38,7 @@ if not RUNTIME_PYTHON.is_file():
     RUNTIME_PYTHON = Path(sys.executable)
 
 DEFAULT_SETTINGS = {
-    "port": 8795,
+    "port": 18790,
     "lan_access": True,                  # 允许同一局域网手机投递与浏览
     "poll_minutes": 30,                  # 后台自动拉取收藏夹间隔（0=仅手动）
     "whisper_model": "medium",           # faster-whisper 本地模型尺寸

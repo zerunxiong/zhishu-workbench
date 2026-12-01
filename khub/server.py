@@ -522,12 +522,31 @@ def run_server(port: int | None = None, open_window: bool = False):
     # 启动时触发一次 Store 初始化（含首次无损导入 397 条记录）
     st = Store()
     stats = st.dashboard_stats()
+    # 自动避让 Windows Hyper-V / WSL 保留端口区间（WinError 10013）
+    httpd = None
+    candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790]
+    for cand in dict.fromkeys(candidates):
+        try:
+            httpd = ThreadingHTTPServer((bind_host, cand), KHubHandler)
+            listen_port = cand
+            break
+        except OSError:
+            if bind_host == "0.0.0.0":
+                try:
+                    httpd = ThreadingHTTPServer(("127.0.0.1", cand), KHubHandler)
+                    listen_port = cand
+                    break
+                except OSError:
+                    continue
+    if httpd is None:
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), KHubHandler)
+        listen_port = httpd.server_address[1]
+
+    (config.DATA_DIR / "runtime_port.txt").write_text(str(listen_port), encoding="utf-8")
     app_log(f"知枢工作台已就绪：http://127.0.0.1:{listen_port}/ （馆藏 {stats['total_records']} 条）")
 
     t = threading.Thread(target=_worker_loop, daemon=True, name="khub-worker")
     t.start()
-
-    httpd = ThreadingHTTPServer((bind_host, listen_port), KHubHandler)
     if open_window and sys.platform == "win32":
         url = f"http://127.0.0.1:{listen_port}/"
         threading.Thread(target=lambda: (time.sleep(0.4), _launch_app_window(url)), daemon=True).start()

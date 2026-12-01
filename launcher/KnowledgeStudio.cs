@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -89,8 +90,8 @@ namespace KnowledgeStudio
         private readonly NotifyIcon _tray;
         private readonly string _rootDir;
         private readonly string _exePath;
-        private readonly int _port;
-        private readonly string _baseUrl;
+        private int _port;
+        private string _baseUrl;
         private Process _serverProc;
         private EventWaitHandle _wakeEvent;
         private Thread _wakeThread;
@@ -194,13 +195,42 @@ namespace KnowledgeStudio
                             }
                             int p;
                             if (int.TryParse(sb.ToString(), out p) && p > 1000 && p < 65535)
-                                return p;
+                                return PickBindablePort(p);
                         }
                     }
                 }
             }
             catch { }
-            return 8795;
+            return PickBindablePort(18790);
+        }
+
+        private int PickBindablePort(int preferred)
+        {
+            int[] cands = new int[] { preferred, 18790, 18791, 18792, 8790, 28790, 38790 };
+            foreach (int c in cands)
+            {
+                // 如果该端口已有我们的知枢实例在监听，直接复用它！
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + c + "/api/ping");
+                    req.Timeout = 400;
+                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                    {
+                        if (r.StatusCode == HttpStatusCode.OK) return c;
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    TcpListener l = new TcpListener(IPAddress.Loopback, c);
+                    l.Start();
+                    l.Stop();
+                    return c;
+                }
+                catch { }
+            }
+            return preferred;
         }
 
         private void WakeLoop()
