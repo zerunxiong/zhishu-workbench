@@ -101,6 +101,7 @@ namespace KnowledgeStudio
 
         public StudioTrayContext(bool trayOnly)
         {
+            WebRequest.DefaultWebProxy = null; // 禁用 .NET 默认 WPAD 代理自动探测阻塞，实现毫秒级本地通信
             _exePath = Application.ExecutablePath;
             _rootDir = Path.GetDirectoryName(_exePath);
             _port = ReadConfiguredPort(_rootDir);
@@ -209,24 +210,26 @@ namespace KnowledgeStudio
             int[] cands = new int[] { preferred, 18790, 18791, 18792, 8790, 28790, 38790 };
             foreach (int c in cands)
             {
-                // 如果该端口已有我们的知枢实例在监听，直接复用它！
-                try
-                {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + c + "/api/ping");
-                    req.Timeout = 400;
-                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
-                    {
-                        if (r.StatusCode == HttpStatusCode.OK) return c;
-                    }
-                }
-                catch { }
-
+                // 1) 先用毫秒级 TcpListener 检测端口是否空闲可用
                 try
                 {
                     TcpListener l = new TcpListener(IPAddress.Loopback, c);
                     l.Start();
                     l.Stop();
                     return c;
+                }
+                catch { }
+
+                // 2) 若端口已被占用，检查是不是已在运行的知枢实例
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + c + "/api/ping");
+                    req.Proxy = null;
+                    req.Timeout = 500;
+                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                    {
+                        if (r.StatusCode == HttpStatusCode.OK) return c;
+                    }
                 }
                 catch { }
             }
