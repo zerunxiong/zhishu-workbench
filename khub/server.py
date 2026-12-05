@@ -359,6 +359,23 @@ class KHubHandler(BaseHTTPRequestHandler):
                     cols[col_key] = enriched
                 return self._send_json(cols)
 
+            if path == "/api/gtd/overview":
+                aid = q1("area_id")
+                return self._send_json(st.gtd_overview(
+                    context_filter=q1("context", ""),
+                    area_id=int(aid) if (aid and aid.isdigit()) else None,
+                    energy_filter=q1("energy", ""),
+                ))
+
+            if path == "/api/gtd/tasks":
+                pid = q1("project_id")
+                return self._send_json({
+                    "items": st.list_gtd_tasks(
+                        status=q1("status"),
+                        project_id=int(pid) if (pid and pid.isdigit()) else None,
+                    )
+                })
+
             if path == "/api/records":
                 rows = st.list_records(
                     tier=q1("tier"),
@@ -555,6 +572,109 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/steps/delete":
                 ok = st.delete_action_step(int(body["step_id"]))
                 return self._send_json({"ok": ok})
+
+            # ---- Mindwtr GTD 信息处理引擎接口
+            if path == "/api/gtd/quick_add":
+                from .gtd import parse_quick_add
+                lines = [ln.strip() for ln in str(body.get("input") or "").splitlines() if ln.strip()]
+                if not lines:
+                    return self._send_json({"error": "请输入至少一条待处理事项"}, 400)
+                created = []
+                default_status = body.get("status") or "inbox"
+                for ln in lines:
+                    p = parse_quick_add(ln)
+                    t = st.create_gtd_task(
+                        title=p["title"],
+                        notes=body.get("notes") or "",
+                        status=default_status,
+                        project_id=body.get("project_id"),
+                        area_id=body.get("area_id"),
+                        record_id=body.get("record_id") or "",
+                        contexts=p["contexts"],
+                        tags=p["tags"],
+                        priority=p["priority"],
+                        energy_level=p["energy_level"],
+                        est_minutes=p["est_minutes"],
+                        due_date=p["due_date"],
+                    )
+                    created.append(t)
+                return self._send_json({"ok": True, "created": created, "count": len(created)})
+
+            if path == "/api/gtd/task/update":
+                tid = int(body["task_id"])
+                patch = {k: v for k, v in body.items() if k != "task_id"}
+                item = st.update_gtd_task(tid, patch)
+                return self._send_json({"ok": bool(item), "task": item})
+
+            if path == "/api/gtd/task/delete":
+                ok = st.delete_gtd_task(int(body["task_id"]))
+                return self._send_json({"ok": ok})
+
+            if path == "/api/gtd/clarify":
+                tid = int(body["task_id"])
+                dest = body.get("destination") or "next"
+                patch = {
+                    "title": body.get("title"),
+                    "notes": body.get("notes"),
+                    "contexts": body.get("contexts"),
+                    "priority": body.get("priority"),
+                    "energy_level": body.get("energy_level"),
+                    "est_minutes": body.get("est_minutes"),
+                    "due_date": body.get("due_date"),
+                    "waiting_for": body.get("waiting_for"),
+                    "area_id": body.get("area_id"),
+                }
+                patch = {k: v for k, v in patch.items() if v is not None}
+                if dest == "project":
+                    proj_title = (body.get("project_title") or body.get("title") or "").strip()
+                    proj = st.create_gtd_project(
+                        title=proj_title,
+                        outcome=body.get("project_outcome") or "",
+                        area_id=body.get("area_id"),
+                        mode=body.get("project_mode") or "sequential",
+                        record_id=body.get("record_id") or "",
+                    )
+                    patch["status"] = "next"
+                    patch["project_id"] = proj["id"]
+                    if body.get("first_action"):
+                        patch["title"] = body["first_action"].strip()
+                    task = st.update_gtd_task(tid, patch)
+                    return self._send_json({"ok": True, "task": task, "project": proj})
+                patch["status"] = dest
+                if body.get("project_id"):
+                    patch["project_id"] = int(body["project_id"])
+                task = st.update_gtd_task(tid, patch)
+                return self._send_json({"ok": bool(task), "task": task})
+
+            if path == "/api/gtd/from_record":
+                rid = body.get("record_id") or ""
+                if body.get("as_project"):
+                    res = st.push_record_steps_to_gtd_project(rid, mode=body.get("mode") or "sequential")
+                    return self._send_json({"ok": True, **res})
+                task = st.send_record_to_gtd_inbox(rid)
+                return self._send_json({"ok": True, "task": task})
+
+            if path == "/api/gtd/project/create":
+                proj = st.create_gtd_project(
+                    title=body.get("title") or "",
+                    outcome=body.get("outcome") or "",
+                    area_id=body.get("area_id"),
+                    mode=body.get("mode") or "sequential",
+                    record_id=body.get("record_id") or "",
+                )
+                return self._send_json({"ok": True, "project": proj})
+
+            if path == "/api/gtd/project/update":
+                proj = st.update_gtd_project(int(body["project_id"]), body)
+                return self._send_json({"ok": bool(proj), "project": proj})
+
+            if path == "/api/gtd/area/create":
+                area = st.add_gtd_area(body.get("name") or "", body.get("color") or "#2c5b6d")
+                return self._send_json({"ok": True, "area": area})
+
+            if path == "/api/gtd/review":
+                rev = st.save_gtd_review(body.get("notes") or "")
+                return self._send_json({"ok": True, "review": rev})
 
             if path == "/api/topics/digest":
                 res = weaver.generate_horizon_digest(st)

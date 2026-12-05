@@ -536,3 +536,66 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 .toast { background: var(--ink-main); color: var(--bg-surface); padding: 10px 16px; border-radius: 9px; font-size: 13px; box-shadow: var(--shadow-md); animation: fadeup 0.18s var(--ease); }
 .toast.err { background: var(--danger); color: #fff; }
 @keyframes fadeup { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+/* ==================== Mindwtr GTD 信息处理中心 ==================== */
+.gtd-subnav {
+  display: flex; gap: 6px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 18px;
+}
+.gtd-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 14px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: var(--ink-sec); font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: all 0.14s;
+}
+.gtd-tab:hover { background: var(--bg-inset); color: var(--ink-main); }
+.gtd-tab.active { background: var(--bg-surface); border-color: var(--border-strong); color: var(--ink-main); box-shadow: var(--shadow-xs); }
+.gtd-tab .cnt { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: var(--bg-inset); color: var(--ink-sec); }
+.gtd-tab.active .cnt { background: var(--accent-soft); color: var(--accent); }
+
+.clarify-stage {
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg); padding: 22px 24px; box-shadow: var(--shadow-sm);
+  margin-bottom: 18px;
+}
+.clarify-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.timer-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber);
+  padding: 5px 12px; border-radius: 99px; font-family: Consolas, monospace; font-size: 13px; font-weight: 700;
+}
+.clarify-actions-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
+.c-choice {
+  padding: 11px 12px; border-radius: 9px; border: 1px solid var(--border-strong);
+  background: var(--bg-canvas); text-align: left; cursor: pointer; transition: all 0.14s;
+}
+.c-choice:hover { border-color: var(--accent); background: var(--accent-soft); }
+.c-choice strong { display: block; font-size: 13px; color: var(--ink-main); margin-bottom: 2px; }
+.c-choice span { font-size: 11.5px; color: var(--ink-sec); }
+
+.gtd-task-list { display: flex; flex-direction: column; gap: 8px; }
+.gtd-row {
+  display: flex; align-items: flex-start; gap: 10px;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 14px; transition: border-color 0.14s;
+}
+.gtd-row:hover { border-color: var(--border-strong); }
+.gtd-row.focused { border-left: 3px solid var(--amber); }
+.gtd-row-main { flex: 1; min-width: 0; }
+.gtd-row-title { font-weight: 600; font-size: 14px; line-height: 1.45; }
+.gtd-row-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; align-items: center; }
+
+.pomo-card {
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 14px 18px; margin-bottom: 16px;
+  display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;
+}
+.pomo-clock { font-family: Consolas, monospace; font-size: 26px; font-weight: 700; color: var(--accent); letter-spacing: 1px; }
+
+.review-step {
+  display: flex; align-items: flex-start; gap: 12px;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px;
+}
+.review-step.checked { opacity: 0.65; }
+

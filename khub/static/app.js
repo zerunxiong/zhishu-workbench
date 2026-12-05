@@ -12,6 +12,18 @@ const state = {
   archiveMode: "curated",
   noiseExpanded: false,
   summary: null,
+  gtdTab: "inbox",
+  gtdData: null,
+  gtdFocusCtx: "all",
+  gtdFocusEnergy: "all",
+  gtdFocusArea: "",
+  clarifying: false,
+  clarifyTask: null,
+  twominLeft: 120,
+  twominTimer: null,
+  pomoLeft: 25 * 60,
+  pomoTimer: null,
+  pomoTask: null,
 };
 
 const PLAT = {
@@ -104,6 +116,7 @@ function switchView(viewName) {
     p.classList.toggle("active", p.id === `view-${viewName}`);
   });
   if (viewName === "briefing") loadBriefing();
+  if (viewName === "gtd") loadGtd();
   if (viewName === "kanban") loadKanban();
   if (viewName === "archive") loadArchive();
   if (viewName === "horizon") loadHorizon();
@@ -120,6 +133,11 @@ async function pollSummary() {
     document.getElementById("badge-main").textContent = st.main_records ?? st.total_records ?? 0;
     const vc = document.getElementById("arc-vocab-cnt");
     if (vc) vc.textContent = st.vocab_records ?? 0;
+    try {
+      const gov = await api("/api/gtd/overview");
+      const bg = document.getElementById("badge-gtd");
+      if (bg) bg.textContent = gov.counts?.inbox ?? 0;
+    } catch (_) {}
 
     const w = d.worker || {};
     const dot = document.getElementById("worker-dot");
@@ -176,7 +194,8 @@ function renderSkimCard(r, showReadBtn = true) {
         <div class="btn-row">
           ${showReadBtn && !isRead ? `<button class="btn-ghost btn-xs" onclick="markRead('${esc(r.record_id)}')">${svg("i-check")} 已阅清零</button>` : ""}
           ${r.density_tier === "unrated" && r.source !== "codex-vocab" ? `<button class="btn-ghost btn-xs" onclick="rehydrateCard('${esc(r.record_id)}')">${svg("i-spark")} AI脱水</button>` : ""}
-          <button class="btn-secondary btn-xs" onclick="sendToWorkbenchAndOpen('${esc(r.record_id)}')">送入工作台 ${svg("i-arrow-right")}</button>
+          <button class="btn-ghost btn-xs" onclick="sendRecordToGtd('${esc(r.record_id)}')">送入 GTD 厘清</button>
+          <button class="btn-secondary btn-xs" onclick="sendToWorkbenchAndOpen('${esc(r.record_id)}')">AI 工作台 ${svg("i-arrow-right")}</button>
         </div>
       </div>
     </article>`;
@@ -973,7 +992,530 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("drop", (e) => { e.preventDefault(); depth = 0; ov.classList.add("hidden"); if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files); });
 
   // 首次启动加载「今日知枢简报」
+  bindGtdEvents();
   pollSummary();
   loadBriefing();
   setInterval(pollSummary, 4000);
 });
+
+// ==================== Mindwtr GTD 信息处理中心前端逻辑 ====================
+const ENERGY_LBL = { low: "低精力", medium: "中精力", high: "高精力" };
+const PRIO_LBL = { urgent: "紧急", high: "高优", medium: "普通", low: "低优" };
+
+async function sendRecordToGtd(recordId) {
+  await api("/api/gtd/from_record", { method: "POST", body: { record_id: recordId } });
+  toast("已送入 Mindwtr GTD 收集箱等待厘清");
+  pollSummary();
+}
+
+function switchGtdTab(tab) {
+  state.gtdTab = tab;
+  document.querySelectorAll("#gtd-subnav .gtd-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.gtab === tab);
+  });
+  ["inbox", "focus", "projects", "waiting", "review"].forEach((k) => {
+    document.getElementById(`gpane-${k}`).classList.toggle("hidden", k !== tab);
+  });
+  loadGtd();
+}
+
+async function loadGtd() {
+  const qs = new URLSearchParams();
+  if (state.gtdFocusCtx && state.gtdFocusCtx !== "all") qs.set("context", state.gtdFocusCtx);
+  if (state.gtdFocusEnergy && state.gtdFocusEnergy !== "all") qs.set("energy", state.gtdFocusEnergy);
+  if (state.gtdFocusArea) qs.set("area_id", state.gtdFocusArea);
+
+  const d = await api(`/api/gtd/overview?${qs.toString()}`);
+  state.gtdData = d;
+  const c = d.counts || {};
+  document.getElementById("gc-inbox").textContent = c.inbox ?? 0;
+  document.getElementById("gc-focus").textContent = c.focus ?? 0;
+  document.getElementById("gc-proj").textContent = c.projects_active ?? 0;
+  document.getElementById("gc-wait").textContent = (c.waiting ?? 0) + (c.someday ?? 0);
+  const bg = document.getElementById("badge-gtd");
+  if (bg) bg.textContent = c.inbox ?? 0;
+
+  // 填充 Area 与 Project 下拉菜单
+  const areaOpts = `<option value="">未指定专注领域</option>` + (d.areas || []).map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+  ["cl-area", "new-proj-area"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = areaOpts;
+  });
+  const fa = document.getElementById("focus-area");
+  if (fa) {
+    fa.innerHTML = `<option value="">全部专注领域</option>` + (d.areas || []).map((a) => `<option value="${a.id}" ${String(a.id) === String(state.gtdFocusArea) ? "selected" : ""}>${esc(a.name)}</option>`).join("");
+  }
+  const clProj = document.getElementById("cl-project");
+  if (clProj) {
+    clProj.innerHTML = `<option value="">独立行动（不归入项目）</option>` +
+      (d.projects || []).filter((p) => p.status === "active").map((p) => `<option value="${p.id}">${esc(p.title)} (${p.mode === "sequential" ? "串行" : "并行"})</option>`).join("");
+  }
+
+  renderGtdInbox(d.inbox || []);
+  renderGtdFocus(d);
+  renderGtdProjects(d.projects || []);
+  renderGtdWaitingSomeday(d.waiting || [], d.someday || []);
+  renderGtdReview(d);
+
+  if (state.clarifying) {
+    openClarifyNext();
+  }
+}
+
+function renderGtdInbox(items) {
+  const box = document.getElementById("gtd-inbox-list");
+  if (!items.length) {
+    box.innerHTML = `<div class="card-box muted-sm" style="text-align:center;padding:32px;">收集箱已清空（Inbox Zero）。大脑保持如水般清澈，可切换到「今日聚焦」开始行动。</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map(
+      (t) => `
+    <div class="gtd-row">
+      <div class="gtd-row-main">
+        <div class="gtd-row-title">${esc(t.title)}</div>
+        ${t.notes ? `<div class="muted-sm" style="margin-top:2px;">${esc(t.notes)}</div>` : ""}
+        <div class="gtd-row-meta">
+          ${(t.contexts || []).map((ctx) => `<span class="badge plat">${esc(ctx)}</span>`).join("")}
+          ${t.record_id ? `<span class="badge breadth">关联知识卡</span>` : ""}
+          ${t.due_date ? `<span class="badge unrated">截止 ${esc(t.due_date)}</span>` : ""}
+        </div>
+      </div>
+      <div class="btn-row">
+        ${t.record_id ? `<button class="btn-ghost btn-xs" onclick="openStudio('${esc(t.record_id)}', true)">打开 AI 画布</button>` : ""}
+        <button class="btn-secondary btn-xs" onclick="startClarifyOn(${t.id})">厘清</button>
+        <button class="btn-ghost btn-xs" onclick="quickGtdStatus(${t.id}, 'done')">完成</button>
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function startClarifyOn(taskId = null) {
+  const inbox = (state.gtdData && state.gtdData.inbox) || [];
+  if (!inbox.length) return toast("收集箱已清空，无需厘清");
+  state.clarifying = true;
+  state.clarifyTask = taskId ? (inbox.find((x) => x.id === taskId) || inbox[0]) : inbox[0];
+  document.getElementById("clarify-stage").classList.remove("hidden");
+  renderClarifyStage();
+}
+
+function openClarifyNext() {
+  const inbox = (state.gtdData && state.gtdData.inbox) || [];
+  if (!inbox.length) {
+    state.clarifying = false;
+    state.clarifyTask = null;
+    document.getElementById("clarify-stage").classList.add("hidden");
+    toast("收集箱全部厘清完毕（Inbox Zero）");
+    return;
+  }
+  state.clarifyTask = inbox[0];
+  renderClarifyStage();
+}
+
+function renderClarifyStage() {
+  const t = state.clarifyTask;
+  const inbox = (state.gtdData && state.gtdData.inbox) || [];
+  if (!t) return;
+  document.getElementById("cl-remaining").textContent = `收集箱剩余 ${inbox.length} 条待厘清`;
+  document.getElementById("cl-title").value = t.title || "";
+  document.getElementById("cl-notes").value = t.notes || "";
+  document.getElementById("cl-context").value = (t.contexts && t.contexts[0]) || "@电脑";
+  document.getElementById("cl-energy").value = t.energy_level || "medium";
+  document.getElementById("cl-priority").value = t.priority || "medium";
+  document.getElementById("cl-est").value = String(t.est_minutes || 15);
+  document.getElementById("cl-due").value = t.due_date || "";
+  document.getElementById("cl-waiting").value = t.waiting_for || "";
+
+  const linkEl = document.getElementById("cl-record-link");
+  if (t.record_id) {
+    linkEl.classList.remove("hidden");
+    linkEl.innerHTML = `<button class="btn-secondary btn-xs" onclick="openStudio('${esc(t.record_id)}', true)">打开关联的脱水知识卡与 5:5 AI 核查画布 →</button>`;
+  } else {
+    linkEl.classList.add("hidden");
+  }
+  resetTwoMinTimer();
+}
+
+async function submitClarify(dest) {
+  const t = state.clarifyTask;
+  if (!t) return;
+  const body = {
+    task_id: t.id,
+    destination: dest,
+    title: document.getElementById("cl-title").value.trim() || t.title,
+    notes: document.getElementById("cl-notes").value.trim(),
+    contexts: [document.getElementById("cl-context").value],
+    energy_level: document.getElementById("cl-energy").value,
+    priority: document.getElementById("cl-priority").value,
+    est_minutes: Number(document.getElementById("cl-est").value || 15),
+    due_date: document.getElementById("cl-due").value,
+    waiting_for: document.getElementById("cl-waiting").value.trim(),
+    area_id: document.getElementById("cl-area").value ? Number(document.getElementById("cl-area").value) : null,
+    project_id: document.getElementById("cl-project").value ? Number(document.getElementById("cl-project").value) : null,
+    record_id: t.record_id || "",
+    project_mode: "sequential",
+  };
+  await api("/api/gtd/clarify", { method: "POST", body });
+  const msgMap = {
+    done: "2分钟内已搞定", next: "已排入今日聚焦下一步", project: "已升级为串行项目",
+    waiting: "已转入等待中列表", someday: "已收入将来/也许", reference: "已归档为参考资料", trash: "已移入废纸篓",
+  };
+  toast(msgMap[dest] || "已处理");
+  await loadGtd();
+}
+
+function renderGtdFocus(d) {
+  const ctxTabs = document.getElementById("focus-ctx-tabs");
+  const allCtx = ["all", ...(d.contexts || [])];
+  ctxTabs.innerHTML = allCtx
+    .map((c) => `<button class="ptab ${c === state.gtdFocusCtx ? "active" : ""}" onclick="setFocusCtx('${esc(c)}')">${c === "all" ? "全部情境" : esc(c)}</button>`)
+    .join("");
+
+  const items = d.focus || [];
+  const box = document.getElementById("gtd-focus-list");
+  if (!items.length) {
+    box.innerHTML = `<div class="card-box muted-sm" style="text-align:center;padding:32px;">当前情境与精力条件下暂无可执行行动。去收集箱厘清几条，或放宽上方筛选条件。</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map(
+      (t) => `
+    <div class="gtd-row ${t.is_focused ? "focused" : ""}">
+      <input type="checkbox" style="margin-top:4px;" onchange="quickGtdStatus(${t.id}, 'done')" />
+      <div class="gtd-row-main">
+        <div class="gtd-row-title">${esc(t.title)}</div>
+        ${t.notes ? `<div class="muted-sm" style="margin-top:2px;">${esc(t.notes)}</div>` : ""}
+        <div class="gtd-row-meta">
+          ${t.project_title ? `<span class="badge ctype">${t.project_mode === "sequential" ? "串行下一步 · " : ""}${esc(t.project_title)}</span>` : ""}
+          ${(t.contexts || []).map((ctx) => `<span class="badge plat">${esc(ctx)}</span>`).join("")}
+          <span class="badge plat">${esc(ENERGY_LBL[t.energy_level] || "中精力")} · ${t.est_minutes || 15}m</span>
+          ${t.priority === "urgent" || t.priority === "high" ? `<span class="badge unrated">${esc(PRIO_LBL[t.priority])}</span>` : ""}
+          ${t.due_date ? `<span class="badge high">截止 ${esc(t.due_date)}</span>` : ""}
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn-ghost btn-xs" onclick="bindPomodoro(${t.id}, '${esc(t.title)}')">番茄专注</button>
+        <button class="btn-ghost btn-xs" onclick="toggleGtdFocus(${t.id}, ${!t.is_focused})">${t.is_focused ? "取消星标" : "今日星标"}</button>
+        ${t.record_id ? `<button class="btn-secondary btn-xs" onclick="openStudio('${esc(t.record_id)}', true)">AI 执行室</button>` : ""}
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function setFocusCtx(ctx) {
+  state.gtdFocusCtx = ctx;
+  loadGtd();
+}
+
+function renderGtdProjects(projects) {
+  const box = document.getElementById("gtd-projects-grid");
+  if (!projects.length) {
+    box.innerHTML = `<div class="card-box muted-sm" style="grid-column:1/-1;text-align:center;padding:32px;">暂无 GTD 项目。在上方新建，或在 5:5 AI 工作台点击「转为 GTD 串行项目」。</div>`;
+    return;
+  }
+  box.innerHTML = projects
+    .map((p) => {
+      const pct = p.tasks_total ? Math.round((p.tasks_done / p.tasks_total) * 100) : 0;
+      const isSeq = p.mode === "sequential";
+      return `
+      <div class="skim-card">
+        <div class="skim-head">
+          <div class="skim-badges">
+            ${p.area_name ? `<span class="badge plat">${esc(p.area_name)}</span>` : ""}
+            <span class="badge ${isSeq ? "ctype" : "breadth"}">${isSeq ? "串行 Sequential" : "并行 Parallel"}</span>
+            ${p.tasks_next === 0 && p.status === "active" ? '<span class="badge unrated">缺下一步</span>' : ""}
+          </div>
+          <span class="muted-sm">${p.tasks_done}/${p.tasks_total} 完成</span>
+        </div>
+        <div style="font-size:15.5px;font-weight:700;">${esc(p.title)}</div>
+        ${p.outcome ? `<div class="muted-sm">${esc(p.outcome)}</div>` : ""}
+        <div class="prog-bar"><div class="prog-fill" style="width:${pct}%"></div></div>
+        <div class="step-add" style="margin-top:4px;">
+          <input type="text" id="proj-add-${p.id}" class="input-xs" style="flex:1;" placeholder="为该项目追加一步行动（回车添加）…" onkeydown="if(event.key==='Enter') addProjectTask(${p.id})" />
+          <button class="btn-secondary btn-xs" onclick="addProjectTask(${p.id})">添加</button>
+        </div>
+        <div class="skim-foot">
+          <button class="btn-ghost btn-xs" onclick="toggleProjMode(${p.id}, '${isSeq ? "parallel" : "sequential"}')">切换为${isSeq ? "并行" : "串行"}</button>
+          <div class="btn-row">
+            ${p.record_id ? `<button class="btn-ghost btn-xs" onclick="openStudio('${esc(p.record_id)}', true)">打开关联知识卡</button>` : ""}
+            <button class="btn-ghost btn-xs" onclick="archiveProj(${p.id}, '${p.status === "active" ? "archived" : "active"}')">${p.status === "active" ? "归档项目" : "重新激活"}</button>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+async function addProjectTask(pid) {
+  const inp = document.getElementById(`proj-add-${pid}`);
+  const v = (inp?.value || "").trim();
+  if (!v) return;
+  inp.value = "";
+  await api("/api/gtd/quick_add", { method: "POST", body: { input: v, status: "next", project_id: pid } });
+  toast("已添加到项目行动列表");
+  loadGtd();
+}
+
+async function toggleProjMode(pid, mode) {
+  await api("/api/gtd/project/update", { method: "POST", body: { project_id: pid, mode } });
+  toast(`项目模式已切换为${mode === "sequential" ? "串行（仅露出第一步）" : "并行"}`);
+  loadGtd();
+}
+
+async function archiveProj(pid, status) {
+  await api("/api/gtd/project/update", { method: "POST", body: { project_id: pid, status } });
+  loadGtd();
+}
+
+function renderGtdWaitingSomeday(waiting, someday) {
+  const wBox = document.getElementById("gtd-waiting-list");
+  wBox.innerHTML = waiting.length
+    ? waiting
+        .map(
+          (t) => `
+        <div class="gtd-row">
+          <div class="gtd-row-main">
+            <div class="gtd-row-title">${esc(t.title)}</div>
+            <div class="muted-sm">等待：${esc(t.waiting_for || "外部反馈 / AI 进展")}</div>
+          </div>
+          <div class="btn-row">
+            <button class="btn-secondary btn-xs" onclick="quickGtdStatus(${t.id}, 'next')">转为下一步</button>
+            <button class="btn-ghost btn-xs" onclick="quickGtdStatus(${t.id}, 'done')">已完成</button>
+          </div>
+        </div>`
+        )
+        .join("")
+    : `<div class="card-box muted-sm">暂无等待中事项</div>`;
+
+  const sBox = document.getElementById("gtd-someday-list");
+  sBox.innerHTML = someday.length
+    ? someday
+        .map(
+          (t) => `
+        <div class="gtd-row">
+          <div class="gtd-row-main">
+            <div class="gtd-row-title">${esc(t.title)}</div>
+            ${t.notes ? `<div class="muted-sm">${esc(t.notes)}</div>` : ""}
+          </div>
+          <div class="btn-row">
+            <button class="btn-secondary btn-xs" onclick="quickGtdStatus(${t.id}, 'next')">激活行动</button>
+            ${t.record_id ? `<button class="btn-ghost btn-xs" onclick="openStudio('${esc(t.record_id)}', false)">查看原卡</button>` : ""}
+          </div>
+        </div>`
+        )
+        .join("")
+    : `<div class="card-box muted-sm">暂无将来/也许孵化条目</div>`;
+}
+
+function renderGtdReview(d) {
+  const c = d.counts || {};
+  const steps = [
+    { t: `1. 清空收集箱（当前剩余 ${c.inbox || 0} 条）`, d: "确保所有新脱水内容与灵感都已厘清归位，实现 Inbox Zero。", tab: "inbox" },
+    { t: `2. 巡检「等待中」列表（当前 ${c.waiting || 0} 条）`, d: "跟进卡住的外部回复，或把已就绪的事项转为下一步行动。", tab: "waiting" },
+    { t: `3. 激活停滞的活跃项目（当前 ${c.stalled_projects || 0} 个项目缺少下一步）`, d: "为每个活跃项目至少补齐 1 个明确的可执行下一步。", tab: "projects" },
+    { t: `4. 扫视「将来/也许」灵感池（当前 ${c.someday || 0} 条）`, d: "挑出 1~2 个本周末真正想动手探索的跨界点子激活。", tab: "waiting" },
+    { t: "5. 写下本周认知与落地复盘", d: "在下方记录收获并存档，也可前往「深度与宽度」一键生成 AI 周期简报。", tab: "" },
+  ];
+  document.getElementById("gtd-review-steps").innerHTML = steps
+    .map(
+      (s, i) => `
+    <div class="review-step">
+      <input type="checkbox" style="margin-top:4px;" onchange="this.closest('.review-step').classList.toggle('checked', this.checked)" />
+      <div style="flex:1;">
+        <div style="font-weight:700;font-size:14px;">${esc(s.t)}</div>
+        <div class="muted-sm">${esc(s.d)}</div>
+      </div>
+      ${s.tab ? `<button class="btn-ghost btn-xs" onclick="switchGtdTab('${s.tab}')">前往处理 →</button>` : ""}
+    </div>`
+    )
+    .join("");
+  const lr = d.last_review;
+  document.getElementById("last-review-label").textContent = lr ? `上次完成周回顾：${lr.created_at}` : "尚未完成首次周回顾";
+}
+
+async function quickGtdStatus(taskId, status) {
+  await api("/api/gtd/task/update", { method: "POST", body: { task_id: taskId, status } });
+  toast(status === "done" ? "已完成并归档" : "状态已更新");
+  loadGtd();
+  pollSummary();
+}
+
+async function toggleGtdFocus(taskId, focused) {
+  await api("/api/gtd/task/update", { method: "POST", body: { task_id: taskId, is_focused: focused } });
+  loadGtd();
+}
+
+// 2分钟法则计时器 & Mindwtr 番茄钟
+function renderTwoMinClock() {
+  const m = String(Math.floor(state.twominLeft / 60)).padStart(2, "0");
+  const s = String(state.twominLeft % 60).padStart(2, "0");
+  document.getElementById("twomin-clock").textContent = `${m}:${s}`;
+}
+function resetTwoMinTimer() {
+  clearInterval(state.twominTimer);
+  state.twominTimer = null;
+  state.twominLeft = 120;
+  renderTwoMinClock();
+  const btn = document.getElementById("btn-twomin-toggle");
+  if (btn) btn.textContent = "开始";
+}
+
+function renderPomoClock() {
+  const m = String(Math.floor(state.pomoLeft / 60)).padStart(2, "0");
+  const s = String(state.pomoLeft % 60).padStart(2, "0");
+  document.getElementById("pomo-clock").textContent = `${m}:${s}`;
+}
+function bindPomodoro(id, title) {
+  state.pomoTask = { id, title };
+  document.getElementById("pomo-task-name").textContent = title;
+  toast(`番茄钟已绑定：${title}`);
+}
+
+function bindGtdEvents() {
+  document.querySelectorAll("#gtd-subnav .gtd-tab").forEach((b) => {
+    b.addEventListener("click", () => switchGtdTab(b.dataset.gtab));
+  });
+
+  const qAdd = async () => {
+    const inp = document.getElementById("inp-gtd-quick");
+    const v = inp.value.trim();
+    if (!v) return;
+    inp.value = "";
+    await api("/api/gtd/quick_add", { method: "POST", body: { input: v, status: "inbox" } });
+    toast("已录入 GTD 收集箱");
+    loadGtd();
+  };
+  document.getElementById("btn-gtd-quick-add").addEventListener("click", qAdd);
+  document.getElementById("inp-gtd-quick").addEventListener("keydown", (e) => { if (e.key === "Enter") qAdd(); });
+
+  document.getElementById("btn-start-clarify").addEventListener("click", () => {
+    switchGtdTab("inbox");
+    setTimeout(() => startClarifyOn(), 120);
+  });
+  document.getElementById("btn-close-clarify").addEventListener("click", () => {
+    state.clarifying = false;
+    resetTwoMinTimer();
+    document.getElementById("clarify-stage").classList.add("hidden");
+  });
+
+  // 2 分钟倒计时
+  document.getElementById("btn-twomin-toggle").addEventListener("click", () => {
+    const btn = document.getElementById("btn-twomin-toggle");
+    if (state.twominTimer) {
+      clearInterval(state.twominTimer);
+      state.twominTimer = null;
+      btn.textContent = "继续";
+    } else {
+      btn.textContent = "暂停";
+      state.twominTimer = setInterval(() => {
+        state.twominLeft = Math.max(0, state.twominLeft - 1);
+        renderTwoMinClock();
+        if (state.twominLeft === 0) {
+          clearInterval(state.twominTimer);
+          state.twominTimer = null;
+          btn.textContent = "开始";
+          toast("2 分钟已到：建议排入下一步行动或拆成项目");
+        }
+      }, 1000);
+    }
+  });
+  document.getElementById("btn-twomin-reset").addEventListener("click", resetTwoMinTimer);
+
+  // 番茄钟控制
+  document.getElementById("pomo-preset").addEventListener("change", (e) => {
+    clearInterval(state.pomoTimer);
+    state.pomoTimer = null;
+    state.pomoLeft = Number(e.target.value || 25) * 60;
+    document.getElementById("btn-pomo-toggle").textContent = "开始专注";
+    renderPomoClock();
+  });
+  document.getElementById("btn-pomo-toggle").addEventListener("click", () => {
+    const btn = document.getElementById("btn-pomo-toggle");
+    if (state.pomoTimer) {
+      clearInterval(state.pomoTimer);
+      state.pomoTimer = null;
+      btn.textContent = "继续专注";
+    } else {
+      btn.textContent = "暂停";
+      state.pomoTimer = setInterval(() => {
+        state.pomoLeft = Math.max(0, state.pomoLeft - 1);
+        renderPomoClock();
+        if (state.pomoLeft === 0) {
+          clearInterval(state.pomoTimer);
+          state.pomoTimer = null;
+          btn.textContent = "开始专注";
+          toast("一个番茄专注周期完成！休息 5 分钟");
+        }
+      }, 1000);
+    }
+  });
+  document.getElementById("btn-pomo-reset").addEventListener("click", () => {
+    clearInterval(state.pomoTimer);
+    state.pomoTimer = null;
+    state.pomoLeft = Number(document.getElementById("pomo-preset").value || 25) * 60;
+    document.getElementById("btn-pomo-toggle").textContent = "开始专注";
+    renderPomoClock();
+  });
+
+  // 聚焦过滤
+  document.getElementById("focus-energy").addEventListener("change", (e) => { state.gtdFocusEnergy = e.target.value; loadGtd(); });
+  document.getElementById("focus-area").addEventListener("change", (e) => { state.gtdFocusArea = e.target.value; loadGtd(); });
+
+  // 新建项目
+  document.getElementById("btn-create-proj").addEventListener("click", async () => {
+    const t = document.getElementById("new-proj-title").value.trim();
+    if (!t) return toast("请输入项目名称", true);
+    await api("/api/gtd/project/create", {
+      method: "POST",
+      body: {
+        title: t,
+        area_id: document.getElementById("new-proj-area").value ? Number(document.getElementById("new-proj-area").value) : null,
+        mode: document.getElementById("new-proj-mode").value,
+      },
+    });
+    document.getElementById("new-proj-title").value = "";
+    toast("已创建 GTD 项目");
+    loadGtd();
+  });
+
+  // 保存每周回顾
+  document.getElementById("btn-save-review").addEventListener("click", async () => {
+    const notes = document.getElementById("inp-review-notes").value.trim();
+    await api("/api/gtd/review", { method: "POST", body: { notes } });
+    document.getElementById("inp-review-notes").value = "";
+    toast("本周回顾已存档");
+    loadGtd();
+  });
+
+  // 5:5 工作台一键转为 GTD 串行项目
+  const btnPush = document.getElementById("btn-push-gtd-proj");
+  if (btnPush) {
+    btnPush.addEventListener("click", async () => {
+      if (!state.activeRecordId) return;
+      const r = await api("/api/gtd/from_record", {
+        method: "POST",
+        body: { record_id: state.activeRecordId, as_project: true, mode: "sequential" },
+      });
+      toast(`已生成 GTD 串行项目《${r.project.title}》（${r.tasks_created} 步），第一步已推入今日聚焦`);
+      pollSummary();
+    });
+  }
+
+  // Mind Sweep 清空大脑弹窗
+  const msModal = document.getElementById("mindsweep-modal");
+  const closeMs = () => msModal.classList.add("hidden");
+  document.getElementById("btn-open-mindsweep").addEventListener("click", () => { msModal.classList.remove("hidden"); document.getElementById("ms-text").focus(); });
+  document.getElementById("btn-close-ms").addEventListener("click", closeMs);
+  document.getElementById("btn-cancel-ms").addEventListener("click", closeMs);
+  document.getElementById("btn-submit-ms").addEventListener("click", async () => {
+    const raw = document.getElementById("ms-text").value.trim();
+    if (!raw) return toast("请输入至少一行想法", true);
+    const r = await api("/api/gtd/quick_add", { method: "POST", body: { input: raw, status: "inbox" } });
+    document.getElementById("ms-text").value = "";
+    closeMs();
+    toast(`Mind Sweep 完成：已倒入 ${r.count} 条到收集箱`);
+    loadGtd();
+  });
+}

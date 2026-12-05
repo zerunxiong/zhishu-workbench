@@ -72,10 +72,15 @@
           <svg class="ic"><use href="#i-brief"/></svg>
           <span class="nav-label">今日简报</span>
         </button>
-        <button class="nav-item" data-view="kanban" title="落地工作台看板">
+        <button class="nav-item" data-view="gtd" title="Mindwtr GTD 信息处理中心">
+          <svg class="ic"><use href="#i-list"/></svg>
+          <span class="nav-label">信息处理 · GTD</span>
+          <span class="nav-badge" id="badge-gtd">0</span>
+        </button>
+        <button class="nav-item" data-view="kanban" title="课题阶段看板">
           <svg class="ic"><use href="#i-kanban"/></svg>
-          <span class="nav-label">落地工作台</span>
-          <span class="nav-badge" id="badge-wb">0</span>
+          <span class="nav-label">落地看板</span>
+          <span class="nav-badge muted" id="badge-wb">0</span>
         </button>
         <button class="nav-item" data-view="archive" title="全量馆藏与检索">
           <svg class="ic"><use href="#i-archive"/></svg>
@@ -175,6 +180,216 @@
         </div>
       </section>
 
+      <!-- ==================== 视图 1.5：Mindwtr GTD 信息处理中心 ==================== -->
+      <section class="view-panel" id="view-gtd">
+        <div class="container-editorial" style="max-width:1120px;">
+          <div class="page-head">
+            <div>
+              <h1>信息处理中心 · Mindwtr GTD</h1>
+              <p class="sub">移植 Mindwtr 完整 GTD 工作流：收集箱逐条厘清（2 分钟法则）→ 情境/精力今日聚焦（内置番茄钟）→ 串行/并行项目 → 引导式周回顾</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn-secondary btn-sm" id="btn-open-mindsweep">清空大脑 (Mind Sweep)</button>
+              <button class="btn-primary btn-sm" id="btn-start-clarify">开始逐条厘清</button>
+            </div>
+          </div>
+
+          <!-- Mindwtr 五大子视图切换 -->
+          <div class="gtd-subnav" id="gtd-subnav">
+            <button class="gtd-tab active" data-gtab="inbox">收集箱与厘清 <span class="cnt" id="gc-inbox">0</span></button>
+            <button class="gtd-tab" data-gtab="focus">今日聚焦与番茄钟 <span class="cnt" id="gc-focus">0</span></button>
+            <button class="gtd-tab" data-gtab="projects">项目与专注领域 <span class="cnt" id="gc-proj">0</span></button>
+            <button class="gtd-tab" data-gtab="waiting">等待与将来/也许 <span class="cnt" id="gc-wait">0</span></button>
+            <button class="gtd-tab" data-gtab="review">每周回顾向导</button>
+          </div>
+
+          <!-- 子页 1：收集箱与双模式厘清向导 -->
+          <div id="gpane-inbox">
+            <div class="omni-capture" style="margin-bottom:18px;">
+              <input type="text" id="inp-gtd-quick" placeholder="自然语言快录：如「核查睡眠法论文 @电脑 #健康 !高 ~低精力 15m due:明天」（回车直入收集箱）…" />
+              <button class="btn-primary btn-sm" id="btn-gtd-quick-add">加入收集箱</button>
+            </div>
+
+            <!-- 逐条厘清向导舞台（引导/极速双模式 + 2 分钟倒计时） -->
+            <div class="clarify-stage hidden" id="clarify-stage">
+              <div class="clarify-top">
+                <div class="btn-row">
+                  <span class="badge unrated" id="cl-remaining">剩余 0 条待厘清</span>
+                  <div class="canvas-mode-tabs">
+                    <button class="cm-tab active" data-clmode="guided">引导模式</button>
+                    <button class="cm-tab" data-clmode="quick">一屏极速</button>
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <span class="timer-pill">
+                    <span>2分钟法则</span>
+                    <span id="twomin-clock">02:00</span>
+                    <button class="btn-ghost btn-xs" id="btn-twomin-toggle" style="color:inherit;">开始</button>
+                    <button class="btn-ghost btn-xs" id="btn-twomin-reset" style="color:inherit;">重置</button>
+                  </span>
+                  <button class="btn-ghost btn-xs" id="btn-close-clarify">退出厘清</button>
+                </div>
+              </div>
+
+              <input type="text" id="cl-title" class="input-full" style="font-size:16px;font-weight:700;margin-bottom:8px;" />
+              <textarea id="cl-notes" rows="2" class="input-full" style="margin-bottom:10px;" placeholder="补充行动备注或核心要点…"></textarea>
+              <div id="cl-record-link" class="hidden" style="margin-bottom:12px;"></div>
+
+              <!-- 可选属性配置条（情境 / 精力 / 优先级 / 截止日 / 所属领域） -->
+              <div class="form-row-3" style="margin-bottom:6px;">
+                <div>
+                  <label class="field-label">情境 (@Context)</label>
+                  <select id="cl-context" class="select-full" style="margin-bottom:6px;">
+                    <option value="@电脑">@电脑</option>
+                    <option value="@手机">@手机</option>
+                    <option value="@周末">@周末</option>
+                    <option value="@阅读">@阅读</option>
+                    <option value="@AI代办">@AI代办</option>
+                    <option value="@外出">@外出</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">精力需求 (Energy)</label>
+                  <select id="cl-energy" class="select-full" style="margin-bottom:6px;">
+                    <option value="low">低精力（碎片时间也能做）</option>
+                    <option value="medium" selected>中等精力</option>
+                    <option value="high">高精力（需要深度专注）</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">优先级与预估耗时</label>
+                  <div style="display:flex;gap:6px;margin-top:5px;">
+                    <select id="cl-priority" class="select-sm" style="flex:1;">
+                      <option value="low">低</option>
+                      <option value="medium" selected>中</option>
+                      <option value="high">高</option>
+                      <option value="urgent">紧急</option>
+                    </select>
+                    <select id="cl-est" class="select-sm" style="flex:1;">
+                      <option value="5">5分钟</option>
+                      <option value="15" selected>15分钟</option>
+                      <option value="30">30分钟</option>
+                      <option value="60">1小时</option>
+                      <option value="120">2小时</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-row-2" style="margin-bottom:8px;">
+                <div>
+                  <label class="field-label">专注领域 (Area) / 归入已有项目</label>
+                  <div style="display:flex;gap:6px;margin-top:5px;">
+                    <select id="cl-area" class="select-sm" style="flex:1;"></select>
+                    <select id="cl-project" class="select-sm" style="flex:1;"></select>
+                  </div>
+                </div>
+                <div>
+                  <label class="field-label">截止日期 / 等待对象（委派或等待时填写）</label>
+                  <div style="display:flex;gap:6px;margin-top:5px;">
+                    <input type="date" id="cl-due" class="input-sm" style="flex:1;" />
+                    <input type="text" id="cl-waiting" class="input-sm" style="flex:1;" placeholder="如：等某人回复/等AI核查" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="clarify-actions-grid">
+                <button class="c-choice" onclick="submitClarify('done')"><strong>2分钟内已做完</strong><span>立刻勾选完成并清空</span></button>
+                <button class="c-choice" onclick="submitClarify('next')"><strong>下一步行动 (Next)</strong><span>进入今日聚焦可执行清单</span></button>
+                <button class="c-choice" onclick="submitClarify('project')"><strong>升级为串行项目</strong><span>多步课题，仅露出第一步</span></button>
+                <button class="c-choice" onclick="submitClarify('waiting')"><strong>等待中 (Waiting)</strong><span>委派他人或等待外部进展</span></button>
+                <button class="c-choice" onclick="submitClarify('someday')"><strong>将来/也许 (Someday)</strong><span>暂不行动，周回顾时再看</span></button>
+                <button class="c-choice" onclick="submitClarify('reference')"><strong>仅存参考 (Reference)</strong><span>无需行动，归入资料库</span></button>
+                <button class="c-choice" onclick="submitClarify('trash')"><strong>丢弃 (Trash)</strong><span>无价值，彻底移除</span></button>
+              </div>
+            </div>
+
+            <div class="gtd-task-list" id="gtd-inbox-list"></div>
+          </div>
+
+          <!-- 子页 2：今日聚焦与内置番茄钟 -->
+          <div id="gpane-focus" class="hidden">
+            <div class="pomo-card">
+              <div>
+                <div style="font-size:12px;color:var(--ink-muted);margin-bottom:2px;">Mindwtr 专注番茄钟 · 当前绑定任务</div>
+                <div style="font-weight:700;font-size:14.5px;" id="pomo-task-name">点击下方任意行动项的「专注」按钮绑定</div>
+              </div>
+              <div class="btn-row">
+                <div class="pomo-clock" id="pomo-clock">25:00</div>
+                <select id="pomo-preset" class="select-xs">
+                  <option value="25">25分钟标准</option>
+                  <option value="15">15分钟快冲</option>
+                  <option value="50">50分钟深度</option>
+                </select>
+                <button class="btn-primary btn-sm" id="btn-pomo-toggle">开始专注</button>
+                <button class="btn-ghost btn-sm" id="btn-pomo-reset">重置</button>
+              </div>
+            </div>
+
+            <div class="archive-filters" style="margin-bottom:14px;">
+              <div class="pill-tabs" id="focus-ctx-tabs"></div>
+              <div class="btn-row">
+                <select id="focus-energy" class="select-sm">
+                  <option value="all">全部精力等级</option>
+                  <option value="low">低精力（碎片轻松）</option>
+                  <option value="medium">中等精力</option>
+                  <option value="high">高精力（深度攻克）</option>
+                </select>
+                <select id="focus-area" class="select-sm"></select>
+              </div>
+            </div>
+
+            <div class="gtd-task-list" id="gtd-focus-list"></div>
+          </div>
+
+          <!-- 子页 3：项目与专注领域 -->
+          <div id="gpane-projects" class="hidden">
+            <div class="card-box" style="margin-bottom:16px;">
+              <div style="font-weight:700;margin-bottom:10px;">新建 GTD 项目（支持串行 Sequential / 并行 Parallel）</div>
+              <div class="form-row-3">
+                <input type="text" id="new-proj-title" class="input-sm" placeholder="项目名称（如：系统掌握 RAG 混合检索）" />
+                <select id="new-proj-area" class="select-sm"></select>
+                <div style="display:flex;gap:6px;">
+                  <select id="new-proj-mode" class="select-sm" style="flex:1;">
+                    <option value="sequential">串行（只把第一步推到聚焦）</option>
+                    <option value="parallel">并行（全部步骤同时可见）</option>
+                  </select>
+                  <button class="btn-primary btn-sm" id="btn-create-proj">创建项目</button>
+                </div>
+              </div>
+            </div>
+            <div class="skim-grid" id="gtd-projects-grid"></div>
+          </div>
+
+          <!-- 子页 4：等待中 & 将来/也许 -->
+          <div id="gpane-waiting" class="hidden">
+            <div class="two-col-grid">
+              <div>
+                <div class="sec-header" style="margin-top:0;"><span class="sec-title">等待中 (Waiting For)</span></div>
+                <div class="gtd-task-list" id="gtd-waiting-list"></div>
+              </div>
+              <div>
+                <div class="sec-header" style="margin-top:0;"><span class="sec-title">将来 / 也许 (Someday / Maybe)</span></div>
+                <div class="gtd-task-list" id="gtd-someday-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 子页 5：Mindwtr 5 步引导式每周回顾 -->
+          <div id="gpane-review" class="hidden">
+            <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;" id="gtd-review-steps"></div>
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:8px;">本周复盘总结与下周重心</div>
+              <textarea id="inp-review-notes" rows="3" class="input-full" placeholder="记下本周最有收获的 1~2 个认知突破，或下周决定放弃不做的事…"></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="muted-sm" id="last-review-label">尚未完成首次周回顾</span>
+                <button class="btn-primary btn-sm" id="btn-save-review">完成本次每周回顾并存档</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== 视图 2：三列轻量阶段看板 ==================== -->
       <section class="view-panel" id="view-kanban">
         <div class="container-editorial" style="max-width:1200px;">
@@ -262,7 +477,10 @@
               <div class="editorial-card">
                 <h3>
                   <span>落地执行步骤清单</span>
-                  <span class="muted-sm" id="st-steps-prog">0/0</span>
+                  <div class="btn-row">
+                    <span class="muted-sm" id="st-steps-prog">0/0</span>
+                    <button class="btn-ghost btn-xs" id="btn-push-gtd-proj">转为 GTD 串行项目</button>
+                  </div>
                 </h3>
                 <div class="steps-list" id="st-steps-list"></div>
                 <div class="step-add">
@@ -592,6 +810,25 @@
         <div class="btn-row">
           <button class="btn-ghost" id="btn-cancel-capture">取消</button>
           <button class="btn-primary" id="btn-submit-capture">立即脱水收录</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mind Sweep 清空大脑快录弹窗 -->
+  <div class="modal-backdrop hidden" id="mindsweep-modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="font-weight:700;font-size:15px;">Mind Sweep · 清空大脑批量录入</div>
+        <button class="icon-btn" id="btn-close-ms"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <p class="muted-sm" style="margin-bottom:8px;">把脑子里所有悬而未决的念头、待查概念或琐事按行倾倒进去（每行自动成为一条收集箱条目，稍后逐条厘清）：</p>
+      <textarea id="ms-text" rows="6" class="input-full" placeholder="例如：&#10;验证刚才那篇 RAG 文章里的重排模型 @电脑 #AI&#10;周末整理健身动作清单 @周末 ~低精力&#10;买一本推荐的认知心理学书 due:周末"></textarea>
+      <div class="modal-foot">
+        <span class="muted-sm">支持 @情境、#标签、!高、~低精力、due:明天</span>
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-cancel-ms">取消</button>
+          <button class="btn-primary" id="btn-submit-ms">全部倒入收集箱</button>
         </div>
       </div>
     </div>

@@ -164,12 +164,41 @@ def test_http_api():
     print("  [OK] HTTP 桌面接口与前端静态资源服务")
 
 
+def test_mindwtr_gtd():
+    from khub.gtd import parse_quick_add
+    p = parse_quick_add("核查睡眠法论文 @电脑 #健康 !高 ~低精力 20m due:明天")
+    assert p["title"] == "核查睡眠法论文", p
+    assert "@电脑" in p["contexts"] and "健康" in p["tags"]
+    assert p["priority"] == "high" and p["energy_level"] == "low" and p["est_minutes"] == 20 and p["due_date"]
+
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(db_path=Path(td) / "gtd.db", auto_migrate_legacy=False)
+        proj = st.create_gtd_project("掌握 RAG 检索", mode="sequential")
+        t1 = st.create_gtd_task("步骤1：通读核心架构", status="next", project_id=proj["id"], contexts=["@电脑"], energy_level="low", sort_order=1)
+        t2 = st.create_gtd_task("步骤2：实操跑通检索", status="next", project_id=proj["id"], contexts=["@电脑"], energy_level="high", sort_order=2)
+
+        # 串行项目只应露出第 1 步
+        ov1 = st.gtd_overview(context_filter="@电脑")
+        assert len(ov1["focus"]) == 1 and ov1["focus"][0]["id"] == t1["id"], ov1["focus"]
+
+        # 完成第 1 步后，第 2 步自动浮出到今日聚焦！
+        st.update_gtd_task(t1["id"], {"status": "done"})
+        ov2 = st.gtd_overview(context_filter="@电脑", energy_filter="high")
+        assert len(ov2["focus"]) == 1 and ov2["focus"][0]["id"] == t2["id"], ov2["focus"]
+
+        rev = st.save_gtd_review("本周跑通串行项目流")
+        assert rev["id"] > 0
+        st.con.close()
+    print("  [OK] Mindwtr GTD 自然语言快录、串行/并行项目聚焦、精力过滤与周回顾")
+
+
 def run_all_tests() -> bool:
     print("=== 运行知枢工作台自动化测试套件 ===")
     test_adapters_and_extract()
     test_store_dehydrator_and_workbench()
+    test_mindwtr_gtd()
     test_http_api()
-    print("=== ALL TESTS PASSED (3/3 模块全绿) ===")
+    print("=== ALL TESTS PASSED (4/4 模块全绿) ===")
     return True
 
 

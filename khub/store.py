@@ -121,6 +121,56 @@ CREATE TABLE IF NOT EXISTS meta (
   k TEXT PRIMARY KEY,
   v TEXT
 );
+
+CREATE TABLE IF NOT EXISTS gtd_areas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  color TEXT DEFAULT '#2c5b6d',
+  sort_order INTEGER DEFAULT 0,
+  created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS gtd_projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  outcome TEXT DEFAULT '',
+  area_id INTEGER,
+  mode TEXT DEFAULT 'sequential',
+  status TEXT DEFAULT 'active',
+  record_id TEXT DEFAULT '',
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gtd_proj_status ON gtd_projects(status, area_id);
+
+CREATE TABLE IF NOT EXISTS gtd_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  notes TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'inbox',
+  project_id INTEGER,
+  area_id INTEGER,
+  record_id TEXT DEFAULT '',
+  contexts_json TEXT DEFAULT '[]',
+  tags_json TEXT DEFAULT '[]',
+  priority TEXT DEFAULT 'normal',
+  due_date TEXT DEFAULT '',
+  waiting_for TEXT DEFAULT '',
+  is_focused INTEGER DEFAULT 0,
+  est_minutes INTEGER DEFAULT 15,
+  sort_order INTEGER DEFAULT 0,
+  created_at TEXT,
+  updated_at TEXT,
+  done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gtd_tasks_status ON gtd_tasks(status, project_id);
+
+CREATE TABLE IF NOT EXISTS gtd_reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  notes TEXT DEFAULT '',
+  stats_json TEXT DEFAULT '{}',
+  created_at TEXT
+);
 """
 
 RECORD_COLS = (
@@ -198,15 +248,20 @@ class Store:
             self.con.executescript(SCHEMA)
             self._migrate_columns()
             self._init_fts()
+            self._seed_gtd_defaults()
             self.con.commit()
             if auto_migrate_legacy and self.db_path == config.DB_PATH:
                 self.import_legacy_mkb_if_needed()
+                self._bridge_workbench_to_gtd_once()
 
     def _migrate_columns(self):
-        """幂等列迁移：增量补充 is_read（15秒速读卡已阅归档状态）。"""
+        """幂等列迁移：增量补充 is_read 与 Mindwtr energy_level。"""
         cols = {r[1] for r in self.con.execute("PRAGMA table_info(records)")}
         if "is_read" not in cols:
             self.con.execute("ALTER TABLE records ADD COLUMN is_read INTEGER DEFAULT 0")
+        gcols = {r[1] for r in self.con.execute("PRAGMA table_info(gtd_tasks)")}
+        if gcols and "energy_level" not in gcols:
+            self.con.execute("ALTER TABLE gtd_tasks ADD COLUMN energy_level TEXT DEFAULT 'medium'")
 
     def _init_fts(self):
         row = self.con.execute(
@@ -1057,3 +1112,346 @@ class Store:
         ]
         jsonl.write_text("\n".join(rows) + "\n", encoding="utf-8")
         return str(dest)
+
+    # ---------------------------------------------------------- Mindwtr GTD 信息处理引擎
+    def _seed_gtd_defaults(self):
+        from .gtd import DEFAULT_AREAS
+        cnt = self.con.execute("SELECT COUNT(*) c FROM gtd_areas").fetchone()["c"]
+        if cnt == 0:
+            for idx, a in enumerate(DEFAULT_AREAS, 1):
+                self.con.execute(
+                    "INSERT OR IGNORE INTO gtd_areas(name,color,sort_order,created_at) VALUES(?,?,?,?)",
+                    (a["name"], a["color"], idx, now_iso()),
+                )
+
+    def _bridge_workbench_to_gtd_once(self):
+        done = self.con.execute("SELECT v FROM meta WHERE k='gtd_bridged_v1'").fetchone()
+        if done:
+            return
+        rows = self.con.execute(
+            "SELECT record_id, title, one_liner, summary, platform FROM records "
+            "WHERE workbench_state IN ('inbox', 'active') AND NOT (source='codex-vocab' OR category='语言与词汇积累') "
+            "ORDER BY updated_at DESC LIMIT 20"
+        ).fetchall()
+        for r in rows:
+            exists = self.con.execute(
+                "SELECT id FROM gtd_tasks WHERE record_id=? LIMIT 1", (r["record_id"],)
+            ).fetchone()
+            if not exists:
+                self.con.execute(
+                    "INSERT INTO gtd_tasks(title,notes,status,record_id,contexts_json,tags_json,priority,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        r["title"] or r["record_id"],
+                        r["one_liner"] or (r["summary"] or "")[:180],
+                        "inbox",
+                        r["record_id"],
+                        json.dumps(["@电脑"], ensure_ascii=False),
+                        json.dumps([r["platform"]], ensure_ascii=False),
+                        "normal",
+                        now_iso(),
+                        now_iso(),
+                    ),
+                )
+        self.con.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('gtd_bridged_v1', ?)", (now_iso(),))
+        self.con.commit()
+
+    def _row_to_gtd_task(self, r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["contexts"] = json.loads(d.pop("contexts_json") or "[]")
+        d["tags"] = json.loads(d.pop("tags_json") or "[]")
+        d["is_focused"] = bool(d.get("is_focused"))
+        return d
+
+    def list_gtd_areas(self) -> list[dict]:
+        return [dict(r) for r in self.con.execute("SELECT * FROM gtd_areas ORDER BY sort_order ASC, id ASC")]
+
+    def add_gtd_area(self, name: str, color: str = "#2c5b6d") -> dict:
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("专注领域名称不能为空")
+        with _lock:
+            self.con.execute(
+                "INSERT OR IGNORE INTO gtd_areas(name,color,created_at) VALUES(?,?,?)",
+                (name, color or "#2c5b6d", now_iso()),
+            )
+            self.con.commit()
+            row = self.con.execute("SELECT * FROM gtd_areas WHERE name=?", (name,)).fetchone()
+            return dict(row)
+
+    def list_gtd_projects(self, status: str | None = None) -> list[dict]:
+        sql = "SELECT p.*, a.name AS area_name, a.color AS area_color FROM gtd_projects p LEFT JOIN gtd_areas a ON p.area_id=a.id WHERE 1=1"
+        args = []
+        if status and status != "all":
+            sql += " AND p.status=?"
+            args.append(status)
+        sql += " ORDER BY CASE WHEN p.status='active' THEN 0 ELSE 1 END, p.updated_at DESC, p.id DESC"
+        rows = [dict(r) for r in self.con.execute(sql, args)]
+        for p in rows:
+            c = self.con.execute(
+                "SELECT COUNT(*) AS total, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done, "
+                "SUM(CASE WHEN status='next' THEN 1 ELSE 0 END) AS next_cnt "
+                "FROM gtd_tasks WHERE project_id=? AND status != 'trash'",
+                (p["id"],),
+            ).fetchone()
+            p["tasks_total"] = c["total"] or 0
+            p["tasks_done"] = c["done"] or 0
+            p["tasks_next"] = c["next_cnt"] or 0
+        return rows
+
+    def create_gtd_project(self, title: str, *, outcome: str = "", area_id: int | None = None,
+                           mode: str = "sequential", record_id: str = "") -> dict:
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("项目名称不能为空")
+        if mode not in ("sequential", "parallel"):
+            mode = "sequential"
+        now = now_iso()
+        with _lock:
+            cur = self.con.execute(
+                "INSERT INTO gtd_projects(title,outcome,area_id,mode,status,record_id,created_at,updated_at) "
+                "VALUES(?,?,?,?,'active',?,?,?)",
+                (title, outcome or "", area_id, mode, record_id or "", now, now),
+            )
+            self.con.commit()
+            pid = cur.lastrowid
+        return next(p for p in self.list_gtd_projects("all") if p["id"] == pid)
+
+    def update_gtd_project(self, project_id: int, patch: dict) -> dict | None:
+        allowed = {"title", "outcome", "area_id", "mode", "status"}
+        sets, args = [], []
+        for k, v in patch.items():
+            if k in allowed:
+                sets.append(f"{k}=?")
+                args.append(v)
+        if not sets:
+            return None
+        sets.append("updated_at=?")
+        args.append(now_iso())
+        args.append(int(project_id))
+        with _lock:
+            self.con.execute(f"UPDATE gtd_projects SET {', '.join(sets)} WHERE id=?", args)
+            self.con.commit()
+        return next((p for p in self.list_gtd_projects("all") if p["id"] == int(project_id)), None)
+
+    def list_gtd_tasks(self, *, status: str | None = None, project_id: int | None = None,
+                       limit: int = 300) -> list[dict]:
+        sql = (
+            "SELECT t.*, r.title AS record_title, r.platform AS record_platform, r.density_score AS record_score "
+            "FROM gtd_tasks t LEFT JOIN records r ON t.record_id=r.record_id WHERE 1=1"
+        )
+        args = []
+        if status and status != "all":
+            sql += " AND t.status=?"
+            args.append(status)
+        else:
+            sql += " AND t.status != 'trash'"
+        if project_id is not None:
+            sql += " AND t.project_id=?"
+            args.append(int(project_id))
+        sql += " ORDER BY t.sort_order ASC, t.id DESC LIMIT ?"
+        args.append(limit)
+        return [self._row_to_gtd_task(r) for r in self.con.execute(sql, args)]
+
+    def create_gtd_task(self, title: str, *, notes: str = "", status: str = "inbox",
+                        project_id: int | None = None, area_id: int | None = None,
+                        record_id: str = "", contexts: list[str] | None = None,
+                        tags: list[str] | None = None, priority: str = "medium",
+                        energy_level: str = "medium",
+                        due_date: str = "", waiting_for: str = "", is_focused: bool = False,
+                        est_minutes: int = 15, sort_order: int = 0) -> dict:
+        from .gtd import GTD_STATUSES
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("任务标题不能为空")
+        if status not in GTD_STATUSES:
+            status = "inbox"
+        now = now_iso()
+        with _lock:
+            cur = self.con.execute(
+                "INSERT INTO gtd_tasks(title,notes,status,project_id,area_id,record_id,contexts_json,tags_json,"
+                "priority,energy_level,due_date,waiting_for,is_focused,est_minutes,sort_order,created_at,updated_at,done_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    title, notes or "", status, project_id, area_id, record_id or "",
+                    json.dumps(contexts or [], ensure_ascii=False),
+                    json.dumps(tags or [], ensure_ascii=False),
+                    priority or "medium", energy_level or "medium", due_date or "", waiting_for or "",
+                    1 if is_focused else 0, int(est_minutes or 15), int(sort_order or 0),
+                    now, now, now if status == "done" else None,
+                ),
+            )
+            self.con.commit()
+            tid = cur.lastrowid
+        row = self.con.execute(
+            "SELECT t.*, r.title AS record_title, r.platform AS record_platform, r.density_score AS record_score "
+            "FROM gtd_tasks t LEFT JOIN records r ON t.record_id=r.record_id WHERE t.id=?",
+            (tid,),
+        ).fetchone()
+        return self._row_to_gtd_task(row)
+
+    def update_gtd_task(self, task_id: int, patch: dict) -> dict | None:
+        sets, args = [], []
+        scalar = {"title", "notes", "status", "project_id", "area_id", "record_id",
+                  "priority", "energy_level", "due_date", "waiting_for", "est_minutes", "sort_order"}
+        for k, v in patch.items():
+            if k in scalar:
+                sets.append(f"{k}=?")
+                args.append(v)
+            elif k == "contexts":
+                sets.append("contexts_json=?")
+                args.append(json.dumps(v or [], ensure_ascii=False))
+            elif k == "tags":
+                sets.append("tags_json=?")
+                args.append(json.dumps(v or [], ensure_ascii=False))
+            elif k == "is_focused":
+                sets.append("is_focused=?")
+                args.append(1 if v else 0)
+        if not sets:
+            return None
+        if patch.get("status") == "done":
+            sets.append("done_at=?")
+            args.append(now_iso())
+        elif "status" in patch and patch.get("status") != "done":
+            sets.append("done_at=NULL")
+        sets.append("updated_at=?")
+        args.append(now_iso())
+        args.append(int(task_id))
+        with _lock:
+            self.con.execute(f"UPDATE gtd_tasks SET {', '.join(sets)} WHERE id=?", args)
+            self.con.commit()
+        row = self.con.execute(
+            "SELECT t.*, r.title AS record_title, r.platform AS record_platform, r.density_score AS record_score "
+            "FROM gtd_tasks t LEFT JOIN records r ON t.record_id=r.record_id WHERE t.id=?",
+            (int(task_id),),
+        ).fetchone()
+        return self._row_to_gtd_task(row) if row else None
+
+    def delete_gtd_task(self, task_id: int) -> bool:
+        with _lock:
+            cur = self.con.execute("DELETE FROM gtd_tasks WHERE id=?", (int(task_id),))
+            self.con.commit()
+            return cur.rowcount > 0
+
+    def send_record_to_gtd_inbox(self, record_id: str) -> dict:
+        rec = self.get(record_id, with_segments=False)
+        if not rec:
+            raise ValueError(f"记录不存在：{record_id}")
+        existing = self.con.execute(
+            "SELECT id FROM gtd_tasks WHERE record_id=? AND status NOT IN ('done','trash') LIMIT 1",
+            (record_id,),
+        ).fetchone()
+        if existing:
+            row = self.con.execute(
+                "SELECT t.*, r.title AS record_title, r.platform AS record_platform, r.density_score AS record_score "
+                "FROM gtd_tasks t LEFT JOIN records r ON t.record_id=r.record_id WHERE t.id=?",
+                (existing["id"],),
+            ).fetchone()
+            return self._row_to_gtd_task(row)
+        return self.create_gtd_task(
+            title=rec.title or rec.record_id,
+            notes=rec.one_liner or (rec.summary or "")[:200],
+            status="inbox",
+            record_id=rec.record_id,
+            contexts=["@电脑"],
+            tags=[rec.platform] + (rec.tags[:2] if rec.tags else []),
+        )
+
+    def push_record_steps_to_gtd_project(self, record_id: str, mode: str = "sequential") -> dict:
+        """把 5:5 工作台里 AI 拆解出的 SOP 步骤一键转化为 Mindwtr GTD 串行/并行项目！"""
+        rec = self.get(record_id, with_segments=False)
+        if not rec:
+            raise ValueError(f"记录不存在：{record_id}")
+        steps = self.list_action_steps(record_id)
+        proj = self.create_gtd_project(
+            title=rec.title[:40] or rec.record_id,
+            outcome=rec.one_liner or "将知识转化为落地实践成果",
+            mode=mode,
+            record_id=record_id,
+        )
+        created = []
+        if steps:
+            for idx, st in enumerate(steps, 1):
+                t = self.create_gtd_task(
+                    title=st["title"],
+                    notes=st.get("detail") or "",
+                    status="done" if st["status"] == "done" else "next",
+                    project_id=proj["id"],
+                    record_id=record_id,
+                    contexts=["@电脑"],
+                    sort_order=idx,
+                )
+                created.append(t)
+        else:
+            t = self.create_gtd_task(
+                title=f"拆解并实践：{rec.title[:30]}",
+                status="next",
+                project_id=proj["id"],
+                record_id=record_id,
+                contexts=["@电脑"],
+                sort_order=1,
+            )
+            created.append(t)
+        return {"project": proj, "tasks_created": len(created)}
+
+    def save_gtd_review(self, notes: str = "") -> dict:
+        ov = self.gtd_overview()
+        with _lock:
+            cur = self.con.execute(
+                "INSERT INTO gtd_reviews(notes,stats_json,created_at) VALUES(?,?,?)",
+                (notes or "", json.dumps(ov["counts"], ensure_ascii=False), now_iso()),
+            )
+            self.con.commit()
+            rid = cur.lastrowid
+        r = self.con.execute("SELECT * FROM gtd_reviews WHERE id=?", (rid,)).fetchone()
+        d = dict(r)
+        d["stats"] = json.loads(d.pop("stats_json") or "{}")
+        return d
+
+    def gtd_overview(self, context_filter: str = "", area_id: int | None = None,
+                     energy_filter: str = "") -> dict:
+        from .gtd import DEFAULT_CONTEXTS, compute_focus_tasks
+        areas = self.list_gtd_areas()
+        projects = self.list_gtd_projects("all")
+        proj_map = {p["id"]: p for p in projects}
+        all_tasks = self.list_gtd_tasks(status="all", limit=500)
+
+        inbox = [t for t in all_tasks if t["status"] == "inbox"]
+        focus = compute_focus_tasks(
+            all_tasks, proj_map,
+            context_filter=context_filter, area_id=area_id, energy_filter=energy_filter,
+        )
+        waiting = [t for t in all_tasks if t["status"] == "waiting"]
+        someday = [t for t in all_tasks if t["status"] == "someday"]
+        done_recent = [t for t in all_tasks if t["status"] == "done"][:25]
+
+        # 巡检无下一步行动的活跃项目（Mindwtr 周回顾核心提醒！）
+        stalled_projects = [p for p in projects if p["status"] == "active" and p["tasks_next"] == 0]
+
+        used_ctxs = set(DEFAULT_CONTEXTS)
+        for t in all_tasks:
+            for c in t.get("contexts") or []:
+                used_ctxs.add(c)
+
+        last_rev = self.con.execute("SELECT * FROM gtd_reviews ORDER BY id DESC LIMIT 1").fetchone()
+        return {
+            "areas": areas,
+            "projects": projects,
+            "stalled_projects": stalled_projects,
+            "contexts": sorted(used_ctxs),
+            "inbox": inbox,
+            "focus": focus,
+            "waiting": waiting,
+            "someday": someday,
+            "done_recent": done_recent,
+            "last_review": dict(last_rev) if last_rev else None,
+            "counts": {
+                "inbox": len(inbox),
+                "focus": len(focus),
+                "waiting": len(waiting),
+                "someday": len(someday),
+                "projects_active": sum(1 for p in projects if p["status"] == "active"),
+                "stalled_projects": len(stalled_projects),
+                "done": len(done_recent),
+            },
+        }
