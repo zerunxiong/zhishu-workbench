@@ -10,8 +10,8 @@ from .vendor import llm as _llm
 
 
 def build_topic_clusters(store: Store, min_items: int = 2) -> dict:
-    """自动聚合全库高/中密度记录，生成「纵向深度专题」与「横向跨界视野池」。"""
-    rows = store.list_records(exclude_low=True, limit=600)
+    """自动聚合全库高/中密度综合记录（排除独立英语词汇子库），生成「纵向深度专题」与「横向跨界视野池」。"""
+    rows = store.list_records(exclude_low=True, vocab_mode="exclude", limit=600)
 
     by_cat: dict[str, list] = defaultdict(list)
     tag_counter: Counter = Counter()

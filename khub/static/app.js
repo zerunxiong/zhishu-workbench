@@ -1,68 +1,59 @@
-// 知枢工作台 Knowledge Studio 前端交互主控（零外部 CDN 依赖，离线可用）
+// 知枢工作台 v2 · 温润书房风交互主控（今日简报 / 三列看板 / 两态 5:5 交付画布 / 词汇子库隔离）
 const state = {
-  view: "workbench",
-  wbFilter: "open_wb",
-  wbSearch: "",
+  view: "briefing",
+  prevView: "briefing",
+  splitOpen: false,
+  canvasMode: "canvas", // canvas | chat
+  selectedActionKind: "verify",
   activeRecordId: null,
   activeRecord: null,
-  selectedActionKind: "verify",
-  feedTier: "curated",
+  activeDeliverables: [],
+  activeDeliverableIdx: 0,
+  archiveMode: "curated",
+  noiseExpanded: false,
   summary: null,
-  settings: null,
 };
 
-const PLAT_LABELS = {
-  douyin: "抖音",
-  bilibili: "B站",
-  wechat: "公众号",
-  xiaohongshu: "小红书",
-  zhihu: "知乎",
-  youtube: "YouTube",
-  web: "网页",
-  local: "本地",
+const PLAT = {
+  douyin: "抖音", bilibili: "B站", wechat: "公众号", xiaohongshu: "小红书",
+  zhihu: "知乎", youtube: "YouTube", web: "网页", local: "本地",
 };
 
-const TIER_LABELS = {
-  high: "🔥 高密精选",
-  medium: "⚡ 15秒速读",
-  low: "🗑️ 低密折叠",
-  unrated: "⏳ 待AI精炼",
+const TIER = {
+  high: "高密精选", medium: "15秒速读", low: "低密折叠", unrated: "待AI精炼",
 };
 
 function esc(s) {
   return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-// 轻量安全 Markdown 渲染器
+function svg(id, cls = "ic ic-sm") {
+  return `<svg class="${cls}"><use href="#${id}"/></svg>`;
+}
+
+function fmtSec(sec) {
+  if (sec == null) return "00:00";
+  const t = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
 function renderMarkdown(md) {
   if (!md) return "";
   const lines = String(md).split(/\r?\n/);
   let html = "";
   let inList = false;
-  for (let raw of lines) {
-    let line = esc(raw);
-    line = line
+  for (const raw of lines) {
+    let line = esc(raw)
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-
-    if (/^####\s+(.+)/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h4>${line.replace(/^####\s+/, "")}</h4>`;
-    } else if (/^###\s+(.+)/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h3>${line.replace(/^###\s+/, "")}</h3>`;
-    } else if (/^##\s+(.+)/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h2>${line.replace(/^##\s+/, "")}</h2>`;
-    } else if (/^#\s+(.+)/.test(line)) {
-      if (inList) { html += "</ul>"; inList = false; }
-      html += `<h1>${line.replace(/^#\s+/, "")}</h1>`;
-    } else if (/^\s*[-*]\s+(.+)/.test(line) || /^\s*\d+\.\s+(.+)/.test(line)) {
+    if (/^####\s+/.test(line)) { if (inList) { html += "</ul>"; inList = false; } html += `<h4>${line.replace(/^####\s+/, "")}</h4>`; }
+    else if (/^###\s+/.test(line)) { if (inList) { html += "</ul>"; inList = false; } html += `<h3>${line.replace(/^###\s+/, "")}</h3>`; }
+    else if (/^##\s+/.test(line)) { if (inList) { html += "</ul>"; inList = false; } html += `<h2>${line.replace(/^##\s+/, "")}</h2>`; }
+    else if (/^#\s+/.test(line)) { if (inList) { html += "</ul>"; inList = false; } html += `<h1>${line.replace(/^#\s+/, "")}</h1>`; }
+    else if (/^\s*[-*]\s+/.test(line) || /^\s*\d+\.\s+/.test(line)) {
       if (!inList) { html += "<ul>"; inList = true; }
       html += `<li>${line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "")}</li>`;
     } else if (!line.trim()) {
@@ -82,32 +73,29 @@ function toast(msg, isErr = false) {
   el.className = "toast" + (isErr ? " err" : "");
   el.textContent = msg;
   box.appendChild(el);
-  setTimeout(() => el.remove(), 3600);
+  setTimeout(() => el.remove(), 3400);
 }
 
 async function api(path, opts = {}) {
   const init = { headers: { "Content-Type": "application/json" }, ...opts };
-  if (init.body && typeof init.body !== "string") {
-    init.body = JSON.stringify(init.body);
-  }
+  if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
   const r = await fetch(path, init);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    throw new Error(data.error || `请求失败 (${r.status})`);
-  }
+  if (!r.ok) throw new Error(data.error || `请求失败 (${r.status})`);
   return data;
 }
 
-function fmtSec(sec) {
-  if (sec == null) return "00:00";
-  const t = Math.max(0, Math.floor(sec));
-  const m = Math.floor(t / 60);
-  const s = t % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+// ==================== 主题与导航 ====================
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("khub_theme", theme);
+  const isDark = theme === "dark";
+  document.getElementById("theme-icon").innerHTML = `<use href="#${isDark ? "i-sun" : "i-moon"}"/>`;
+  document.getElementById("theme-label").textContent = isDark ? "日间" : "夜间";
 }
 
-// ==================== 顶部导航与全局状态轮询 ====================
 function switchView(viewName) {
+  if (state.view !== "studio") state.prevView = state.view;
   state.view = viewName;
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewName);
@@ -115,8 +103,9 @@ function switchView(viewName) {
   document.querySelectorAll(".view-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `view-${viewName}`);
   });
-  if (viewName === "workbench") loadWorkbenchQueue();
-  if (viewName === "feed") loadFeed();
+  if (viewName === "briefing") loadBriefing();
+  if (viewName === "kanban") loadKanban();
+  if (viewName === "archive") loadArchive();
   if (viewName === "horizon") loadHorizon();
   if (viewName === "channels") loadChannels();
   if (viewName === "settings") loadSettings();
@@ -128,10 +117,9 @@ async function pollSummary() {
     state.summary = d;
     const st = d.stats || {};
     document.getElementById("badge-wb").textContent = st.workbench_open ?? 0;
-    document.getElementById("badge-total").textContent = st.total_records ?? 0;
-    document.getElementById("badge-deliv").textContent = st.deliverables_count ?? 0;
-    document.getElementById("st-total").textContent = st.total_records ?? 0;
-    document.getElementById("st-steps").textContent = st.steps_open ?? 0;
+    document.getElementById("badge-main").textContent = st.main_records ?? st.total_records ?? 0;
+    const vc = document.getElementById("arc-vocab-cnt");
+    if (vc) vc.textContent = st.vocab_records ?? 0;
 
     const w = d.worker || {};
     const dot = document.getElementById("worker-dot");
@@ -141,538 +129,590 @@ async function pollSummary() {
       txt.textContent = w.current_task;
     } else {
       dot.className = "status-dot idle";
-      txt.textContent = w.last_sync ? `已同步 (${w.last_sync}) · 静默守候` : "后台静默守候中";
+      txt.textContent = w.last_sync ? `已同步 ${w.last_sync}` : "后台静默守候";
     }
 
     if (state.view === "channels") {
-      const unrated = (st.tiers || {}).unrated || 0;
-      document.getElementById("backfill-desc").textContent =
-        unrated > 0
-          ? `当前共有 ${unrated} 条导入的历史记录尚未经过 AI 脱水打分，可按批精炼升级为速读卡与行动建议。`
-          : `太棒了！全部 ${st.total_records} 条馆藏均已完成信息密度评级。`;
-      document.getElementById("maint-media-mb").textContent = st.media_mb ?? 0;
-      document.getElementById("maint-vault-mb").textContent = st.vault_mb ?? 0;
-      document.getElementById("maint-lan-url").textContent = d.lan_url || "";
-      const logBox = document.getElementById("server-logs");
-      if (logBox) logBox.textContent = (w.recent_logs || []).slice(-35).join("\n") || "暂无运行日志";
+      document.getElementById("ch-backfill-desc").textContent =
+        st.unrated_main > 0
+          ? `综合馆藏中还有 ${st.unrated_main} 条历史记录尚未经过大模型脱水评分，可按批升级为 15 秒速读卡。`
+          : `综合馆藏已全部完成脱水评级。`;
+      document.getElementById("m-media-mb").textContent = st.media_mb ?? 0;
+      document.getElementById("m-vault-mb").textContent = st.vault_mb ?? 0;
+      document.getElementById("m-lan-url").textContent = d.lan_url || "";
+      document.getElementById("ch-logs").textContent = (w.recent_logs || []).slice(-30).join("\n") || "暂无运行日志";
     }
   } catch (_) {}
 }
 
-// ==================== 视图 1：落地工作台 ====================
-async function loadWorkbenchQueue() {
-  const params = new URLSearchParams({ limit: "120" });
-  if (state.wbFilter === "open_wb") params.set("workbench_state", "open_wb");
-  else if (state.wbFilter === "archived") params.set("workbench_state", "archived");
-  else if (state.wbFilter === "starred") params.set("starred", "1");
-  else if (state.wbFilter === "all_high") params.set("tier", "high");
-  if (state.wbSearch) params.set("q", state.wbSearch);
+// ==================== 15 秒速读卡渲染器（简报与馆藏共用） ====================
+function renderSkimCard(r, showReadBtn = true) {
+  const plat = PLAT[r.platform] || r.platform;
+  const tierLbl = TIER[r.density_tier] || r.density_tier;
+  const pts = (r.key_points || []).slice(0, 3);
+  const bodyBlock = r.one_liner
+    ? `<div class="skim-oneliner">${esc(r.one_liner)}</div>`
+    : r.noise_reason
+    ? `<div class="muted-sm">折叠说明：${esc(r.noise_reason)}</div>`
+    : `<div class="muted-sm">${esc(r.summary || r.transcript_preview || "")}</div>`;
 
-  let d = await api(`/api/records?${params.toString()}`);
-  let items = d.items || [];
-  // 若推进中队列首次为空，智能兜底展示最值得看的前 25 条精选记录
-  if (items.length === 0 && state.wbFilter === "open_wb" && !state.wbSearch) {
-    const fallback = await api("/api/records?exclude_low=1&limit=25");
-    items = fallback.items || [];
-  }
-
-  const listEl = document.getElementById("wb-queue-list");
-  if (!items.length) {
-    listEl.innerHTML = `<div class="muted-sm" style="padding:18px;text-align:center;">该分类暂无课题卡片</div>`;
-    return;
-  }
-
-  listEl.innerHTML = items
-    .map((r) => {
-      const active = r.record_id === state.activeRecordId ? "active" : "";
-      const plat = PLAT_LABELS[r.platform] || r.platform;
-      return `
-      <div class="q-card ${active}" onclick="openRecordInWorkbench('${esc(r.record_id)}')">
-        <div class="q-card-top">
-          <span><span class="badge plat">${esc(plat)}</span> <span class="badge ${esc(r.density_tier)}">${r.density_score}分</span></span>
-          <span>${esc(r.content_type_icon || "")} ${r.starred ? "⭐" : ""}</span>
+  const isRead = !!(r.extra && r.extra._is_read);
+  return `
+    <article class="skim-card" style="${isRead ? "opacity:0.72;" : ""}">
+      <div class="skim-head">
+        <div class="skim-badges">
+          <span class="badge plat">${esc(plat)}</span>
+          <span class="badge ${esc(r.density_tier)}">${esc(tierLbl)} · ${r.density_score}</span>
+          <span class="badge ctype">${esc(r.content_type_label || "")}</span>
+          ${r.horizon_dim === "breadth" ? '<span class="badge breadth">跨界视野</span>' : ""}
         </div>
-        <div class="q-card-title">${esc(r.title)}</div>
-        <div class="q-card-sub">${esc(r.one_liner || r.summary || r.transcript_preview || "")}</div>
-      </div>`;
-    })
+        <span class="muted-sm">${r.transcript_chars || 0}字</span>
+      </div>
+      <div class="skim-title" onclick="openStudio('${esc(r.record_id)}', false)">${esc(r.title)}</div>
+      ${bodyBlock}
+      ${pts.length ? `<ul class="skim-points">${pts.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      <div class="skim-foot">
+        <span class="muted-sm">${esc(r.author || "")}</span>
+        <div class="btn-row">
+          ${showReadBtn && !isRead ? `<button class="btn-ghost btn-xs" onclick="markRead('${esc(r.record_id)}')">${svg("i-check")} 已阅清零</button>` : ""}
+          ${r.density_tier === "unrated" && r.source !== "codex-vocab" ? `<button class="btn-ghost btn-xs" onclick="rehydrateCard('${esc(r.record_id)}')">${svg("i-spark")} AI脱水</button>` : ""}
+          <button class="btn-secondary btn-xs" onclick="sendToWorkbenchAndOpen('${esc(r.record_id)}')">送入工作台 ${svg("i-arrow-right")}</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+// ==================== 视图 1：今日知枢简报 ====================
+async function loadBriefing() {
+  const hr = new Date().getHours();
+  const greet = hr < 12 ? "早安，今日知枢简报" : hr < 18 ? "午后好，今日知枢简报" : "晚安书房，今日知枢简报";
+  document.getElementById("brief-greeting").textContent = greet;
+
+  const d = await api("/api/briefing");
+  const st = d.stats || {};
+  document.getElementById("brief-sub").textContent =
+    `综合馆藏 ${st.main_records ?? 0} 条 · 已自动挡掉 ${st.low_main ?? 0} 条低密水文 · 手头待推进 ${st.workbench_open ?? 0} 项课题`;
+
+  // 温和内联提示条 (Q9-A)
+  const alertsEl = document.getElementById("briefing-alerts");
+  alertsEl.innerHTML = (d.alerts || [])
+    .map(
+      (a) => `
+      <div class="alert-bar">
+        <div class="alert-msg">${svg("i-alert")}<span>${esc(a.message)}</span></div>
+        <button class="btn-secondary btn-xs" onclick="switchView('${esc(a.action_target)}')">${esc(a.action_label)}</button>
+      </div>`
+    )
     .join("");
 
-  if (!state.activeRecordId && items[0]) {
-    openRecordInWorkbench(items[0].record_id);
+  // 今日 15 秒速读精选
+  const picksBox = document.getElementById("brief-picks");
+  const picks = d.picks || [];
+  picksBox.innerHTML = picks.length
+    ? picks.map((r) => renderSkimCard(r, true)).join("")
+    : `<div class="card-box muted-sm" style="grid-column:1/-1;text-align:center;padding:28px;">今日精选已全部消化清零。可前往「全量馆藏」查阅或粘贴新链接。</div>`;
+
+  // 正在推进的落地课题
+  const actBox = document.getElementById("brief-active");
+  const acts = d.active_tasks || [];
+  actBox.innerHTML = acts.length
+    ? acts
+        .map((r) => {
+          const p = r.progress || { steps_total: 0, steps_done: 0, deliverables: 0 };
+          const pct = p.steps_total ? Math.round((p.steps_done / p.steps_total) * 100) : 0;
+          return `
+          <div class="mini-task-card" onclick="openStudio('${esc(r.record_id)}', true)">
+            <div class="skim-head">
+              <span class="badge ${r.workbench_state === "active" ? "high" : "unrated"}">${r.workbench_state === "active" ? "核查/实操中" : "待深挖"}</span>
+              <span class="muted-sm">${p.steps_total ? `步骤 ${p.steps_done}/${p.steps_total}` : "待拆解"} · 成果 ${p.deliverables}</span>
+            </div>
+            <div style="font-weight:700;font-size:14px;line-height:1.45;">${esc(r.title)}</div>
+            <div class="prog-bar"><div class="prog-fill" style="width:${pct}%"></div></div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="card-box muted-sm" style="grid-column:1/-1;">暂无推进中的课题——点击上方卡片的「送入工作台」即可开始落地。</div>`;
+
+  // 底部低密水文折叠抽屉 (Q6-B)
+  const low = d.folded_low || [];
+  document.getElementById("noise-summary-text").textContent =
+    `已自动折叠 ${low.length} 条低密度 / 无干货内容（点击展开抽查，防误杀）`;
+  const lowList = document.getElementById("noise-list");
+  lowList.innerHTML = low.length
+    ? low
+        .map(
+          (r) => `
+        <div class="noise-row">
+          <div class="noise-row-info">
+            <div class="noise-row-title">[${esc(PLAT[r.platform] || r.platform)}] ${esc(r.title)}</div>
+            <div class="noise-row-reason">${esc(r.noise_reason || "信息密度低于阈值")}</div>
+          </div>
+          <button class="btn-ghost btn-xs" onclick="rescueNoise('${esc(r.record_id)}')">捞回精选</button>
+        </div>`
+        )
+        .join("")
+    : `<div class="muted-sm" style="padding:8px 10px;">当前没有被折叠的低密条目。</div>`;
+}
+
+async function markRead(recordId) {
+  await api("/api/record/read", { method: "POST", body: { record_id: recordId, is_read: true } });
+  toast("已阅归档，保持今日简报清爽");
+  if (state.view === "briefing") loadBriefing();
+  if (state.view === "archive") loadArchive();
+}
+
+async function rescueNoise(recordId) {
+  await api("/api/record/rescue", { method: "POST", body: { record_id: recordId } });
+  toast("已捞回精选流");
+  loadBriefing();
+}
+
+async function sendToWorkbenchAndOpen(recordId) {
+  await api("/api/record/state", { method: "POST", body: { record_id: recordId, workbench_state: "inbox" } });
+  pollSummary();
+  openStudio(recordId, true);
+}
+
+async function rehydrateCard(recordId) {
+  toast("正在调用大模型脱水分析…");
+  try {
+    await api("/api/record/rehydrate", { method: "POST", body: { record_id: recordId } });
+    toast("已完成脱水精炼");
+    if (state.view === "briefing") loadBriefing();
+    if (state.view === "archive") loadArchive();
+    pollSummary();
+  } catch (e) {
+    toast(e.message, true);
   }
 }
 
-async function openRecordInWorkbench(recordId, switchTab = false) {
-  if (switchTab && state.view !== "workbench") {
-    switchView("workbench");
+// ==================== 视图 2：三列轻量阶段看板 ====================
+async function loadKanban() {
+  const d = await api("/api/kanban");
+  for (const col of ["inbox", "active", "archived"]) {
+    const items = d[col] || [];
+    document.getElementById(`kcnt-${col}`).textContent = items.length;
+    const box = document.getElementById(`klist-${col}`);
+    box.innerHTML = items.length
+      ? items
+          .map((r) => {
+            const p = r.progress || { steps_total: 0, steps_done: 0, deliverables: 0 };
+            const pct = p.steps_total ? Math.round((p.steps_done / p.steps_total) * 100) : 0;
+            return `
+            <div class="k-card" onclick="openStudio('${esc(r.record_id)}', true)">
+              <div class="skim-badges">
+                <span class="badge plat">${esc(PLAT[r.platform] || r.platform)}</span>
+                <span class="badge ctype">${esc(r.content_type_label || "")}</span>
+              </div>
+              <div class="k-card-title">${esc(r.title)}</div>
+              ${r.one_liner ? `<div class="muted-sm">${esc(r.one_liner)}</div>` : ""}
+              ${p.steps_total ? `<div class="prog-bar"><div class="prog-fill" style="width:${pct}%"></div></div>` : ""}
+              <div class="k-card-meta">
+                <span>${p.steps_total ? `步骤 ${p.steps_done}/${p.steps_total}` : "点击进入对开执行"}</span>
+                <span>成果 ${p.deliverables} 份</span>
+              </div>
+            </div>`;
+          })
+          .join("")
+      : `<div class="muted-sm" style="text-align:center;padding:24px 8px;">暂无课题</div>`;
   }
+}
+
+// ==================== 视图 3：两态渐进 5:5 对开执行室 (Q2-A + Q7-A) ====================
+function setSplitOpen(open) {
+  state.splitOpen = !!open;
+  document.getElementById("studio-body").classList.toggle("split-open", state.splitOpen);
+  document.getElementById("lbl-toggle-canvas").textContent = state.splitOpen ? "收起右侧画布" : "展开 AI 执行画布";
+}
+
+function setCanvasMode(mode) {
+  state.canvasMode = mode;
+  document.querySelectorAll(".cm-tab").forEach((t) => t.classList.toggle("active", t.dataset.cm === mode));
+  document.getElementById("cm-pane-canvas").classList.toggle("hidden", mode !== "canvas");
+  document.getElementById("cm-pane-chat").classList.toggle("hidden", mode !== "chat");
+  document.getElementById("composer-hint").textContent =
+    mode === "canvas" ? "画布模式：补充核查或拆解要求，生成结构化成果文档" : "思辨模式：围绕原文展开连续追问与反驳";
+  document.getElementById("btn-composer-lbl").textContent = mode === "canvas" ? "执行产出" : "发送追问";
+}
+
+async function openStudio(recordId, openSplit = false) {
+  if (state.view !== "studio") state.prevView = state.view;
   state.activeRecordId = recordId;
-  document.querySelectorAll(".q-card").forEach((el) => {
-    el.classList.toggle("active", el.getAttribute("onclick")?.includes(recordId));
-  });
+  state.view = "studio";
+  document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("active", p.id === "view-studio"));
 
   const d = await api(`/api/record?id=${encodeURIComponent(recordId)}`);
   const rec = d.record;
   state.activeRecord = rec;
+  state.activeDeliverables = d.deliverables || [];
+  state.activeDeliverableIdx = 0;
 
-  document.getElementById("wb-empty").classList.add("hidden");
-  document.getElementById("wb-detail").classList.remove("hidden");
+  // 若已有交付物或明确要求展开，进入 5:5 对开；否则先居中宽屏阅读
+  setSplitOpen(openSplit || state.activeDeliverables.length > 0);
+  setCanvasMode("canvas");
 
-  const plat = PLAT_LABELS[rec.platform] || rec.platform;
-  const tierLbl = TIER_LABELS[rec.density_tier] || rec.density_tier;
-  document.getElementById("wb-badges").innerHTML = `
-    <span class="badge plat">${esc(plat)}</span>
-    <span class="badge ${esc(rec.density_tier)}">${esc(tierLbl)} · ${rec.density_score}分</span>
-    <span class="badge ctype">${esc(rec.content_type_icon)} ${esc(rec.content_type_label)}</span>
-    ${rec.horizon_dim === "breadth" ? '<span class="badge breadth">🌍 跨界拓宽</span>' : '<span class="badge plat">🎯 纵向深耕</span>'}
+  document.getElementById("sel-studio-state").value = rec.workbench_state || "none";
+  document.getElementById("btn-studio-star").querySelector("span").textContent = rec.starred ? "已星标" : "星标";
+
+  document.getElementById("st-badges").innerHTML = `
+    <span class="badge plat">${esc(PLAT[rec.platform] || rec.platform)}</span>
+    <span class="badge ${esc(rec.density_tier)}">${esc(TIER[rec.density_tier] || "")} · ${rec.density_score}分</span>
+    <span class="badge ctype">${esc(rec.content_type_label || "")}</span>
+    ${rec.horizon_dim === "breadth" ? '<span class="badge breadth">横向跨界</span>' : '<span class="badge plat">纵向深耕</span>'}
     ${rec.category ? `<span class="badge plat">${esc(rec.category)}</span>` : ""}
   `;
-
-  document.getElementById("btn-wb-star").textContent = rec.starred ? "⭐ 已星标" : "☆ 星标";
-  document.getElementById("sel-wb-state").value = rec.workbench_state || "none";
-  document.getElementById("wb-title").textContent = rec.title || rec.record_id;
-
+  document.getElementById("st-title").textContent = rec.title || rec.record_id;
   const linkHtml = rec.source_url && rec.source_url.startsWith("http")
-    ? `<a href="${esc(rec.source_url)}" target="_blank" rel="noopener">🔗 打开原内容链接</a>`
-    : "";
-  document.getElementById("wb-meta").innerHTML = `
+    ? `<a href="${esc(rec.source_url)}" target="_blank" rel="noopener">原内容链接 ${svg("i-ext")}</a>` : "";
+  document.getElementById("st-meta").innerHTML = `
     <span>作者：${esc(rec.author || "未知")}</span>
     ${rec.duration_sec ? `<span>时长：${fmtSec(rec.duration_sec)}</span>` : ""}
-    <span>字稿：${rec.transcript_chars || 0} 字 (${esc(rec.text_source || "asr")})</span>
+    <span>字稿：${rec.transcript_chars || 0} 字</span>
     ${linkHtml}
   `;
 
-  const olBox = document.getElementById("wb-oneliner-box");
-  if (rec.one_liner) {
-    olBox.classList.remove("hidden");
-    document.getElementById("wb-oneliner").textContent = rec.one_liner;
-  } else if (rec.density_tier === "unrated") {
-    olBox.classList.remove("hidden");
-    document.getElementById("wb-oneliner").textContent = "该条为导入的存量字稿，点击右上角「✨ 重新脱水」即可生成一句话核心结论与定制行动建议。";
-  } else {
-    olBox.classList.add("hidden");
-  }
+  const ol = document.getElementById("st-oneliner");
+  ol.textContent = rec.one_liner || (rec.density_tier === "unrated" ? "该条为存量字稿，点击顶部「重新脱水」生成一句话核心结论与体裁建议。" : (rec.summary || "").slice(0, 80));
 
-  document.getElementById("wb-summary").textContent =
-    rec.summary || (rec.transcript ? rec.transcript.slice(0, 260) + "…" : "暂无摘要");
+  // 中栏内联触发条（按体裁推荐）
+  document.getElementById("st-type-prompt").textContent = `已识别为「${rec.content_type_label}」· 点击直接展开右侧 AI 画布执行`;
+  const acts = rec.suggested_actions || [];
+  document.getElementById("st-inline-actions").innerHTML = acts
+    .map((a, i) => `<button class="act-chip" onclick="runSuggested(${i})">${svg("i-spark")} ${esc(a.label)}</button>`)
+    .join("");
 
-  const kpEl = document.getElementById("wb-keypoints");
-  kpEl.innerHTML = (rec.key_points || []).map((p) => `<li>${esc(p)}</li>`).join("");
+  renderStudioSteps(d.steps || []);
+  document.getElementById("st-summary").textContent = rec.summary || (rec.transcript || "").slice(0, 280) + "…";
+  document.getElementById("st-points").innerHTML = (rec.key_points || []).map((p) => `<li>${esc(p)}</li>`).join("");
 
   const note = (rec.extra || {}).note || {};
   const chips = [];
-  (rec.tags || []).forEach((t) => chips.push(`<span class="chip">#${esc(t)}</span>`));
-  (note.tools || []).forEach((t) => chips.push(`<span class="chip tool">🧰 ${esc(t.name)}：${esc(t.use || "")}</span>`));
-  (note.concepts || []).forEach((c) => chips.push(`<span class="chip">💡 ${esc(c.term)}：${esc(c.explain || "")}</span>`));
-  document.getElementById("wb-extra-meta").innerHTML = chips.join("");
+  (rec.tags || []).forEach((t) => chips.push(`<span class="badge plat">#${esc(t)}</span>`));
+  (note.tools || []).forEach((t) => chips.push(`<span class="badge breadth">工具 · ${esc(t.name)}</span>`));
+  document.getElementById("st-chips").innerHTML = chips.join("");
 
-  renderSteps(d.steps || []);
-  renderRelatedKb(d.related_kb || []);
-  renderTranscript(rec);
-  renderSuggestedActions(rec);
-  renderDeliverables(d.deliverables || []);
-  renderChatHistory(d.discussions || []);
-}
-
-function renderSteps(steps) {
-  const doneCnt = steps.filter((s) => s.status === "done").length;
-  document.getElementById("wb-steps-progress").textContent = `${doneCnt}/${steps.length} 已完成`;
-  const box = document.getElementById("wb-steps-list");
-  if (!steps.length) {
-    box.innerHTML = `<div class="muted-sm">暂无步骤——可点击右侧「🛠️ 拆解SOP」让 AI 自动拆解，或在下方手动添加。</div>`;
-    return;
-  }
-  box.innerHTML = steps
-    .map(
-      (s) => `
-    <div class="step-row ${s.status === "done" ? "done" : ""}">
-      <input type="checkbox" ${s.status === "done" ? "checked" : ""} onchange="toggleStep(${s.id}, this.checked)" />
-      <div class="step-txt">${esc(s.title)}${s.detail ? ` <span class="muted-sm">(${esc(s.detail)})</span>` : ""}</div>
-      <button class="step-del" onclick="deleteStep(${s.id})" title="删除步骤">✕</button>
-    </div>`
-    )
-    .join("");
-}
-
-function renderRelatedKb(items) {
-  const card = document.getElementById("wb-related-card");
-  if (!items.length) {
-    card.classList.add("hidden");
-    return;
-  }
-  card.classList.remove("hidden");
-  document.getElementById("wb-related-list").innerHTML = items
-    .map(
-      (r) => `
-    <div class="rel-item" onclick="openRecordInWorkbench('${esc(r.record_id)}')">
-      <span><strong>[${esc(PLAT_LABELS[r.platform] || r.platform)}]</strong> ${esc(r.title)}</span>
-      <span class="muted-sm">查看 →</span>
-    </div>`
-    )
-    .join("");
-}
-
-function renderTranscript(rec, filterKw = "") {
-  document.getElementById("wb-chars").textContent = rec.transcript_chars || (rec.transcript || "").length;
-  const body = document.getElementById("wb-transcript");
-  const kw = (filterKw || "").trim().toLowerCase();
-  if (rec.segments && rec.segments.length) {
-    const filtered = kw
-      ? rec.segments.filter((s) => (s.text || "").toLowerCase().includes(kw))
-      : rec.segments;
-    body.innerHTML = filtered
-      .map((s) => `<div class="seg-line"><span class="seg-ts">${fmtSec(s.start)}</span>${esc(s.text)}</div>`)
+  const relBox = document.getElementById("st-related-box");
+  const rels = d.related_kb || [];
+  if (rels.length) {
+    relBox.classList.remove("hidden");
+    document.getElementById("st-related-list").innerHTML = rels
+      .map((r) => `<div style="display:flex;justify-content:space-between;padding:6px 8px;border-radius:6px;background:var(--bg-canvas);cursor:pointer;font-size:13px;" onclick="openStudio('${esc(r.record_id)}', false)"><span>[${esc(PLAT[r.platform] || r.platform)}] ${esc(r.title)}</span><span class="muted-sm">查看 →</span></div>`)
       .join("");
   } else {
-    body.textContent = rec.transcript || "暂无原文字稿";
+    relBox.classList.add("hidden");
+  }
+
+  renderStudioTranscript(rec);
+  renderArtifactCanvas();
+  renderStudioChat(d.discussions || []);
+}
+
+function renderStudioSteps(steps) {
+  const doneCnt = steps.filter((s) => s.status === "done").length;
+  document.getElementById("st-steps-prog").textContent = `${doneCnt}/${steps.length} 已完成`;
+  const box = document.getElementById("st-steps-list");
+  box.innerHTML = steps.length
+    ? steps
+        .map(
+          (s) => `
+        <div class="step-row ${s.status === "done" ? "done" : ""}">
+          <input type="checkbox" ${s.status === "done" ? "checked" : ""} onchange="toggleStudioStep(${s.id}, this.checked)" />
+          <div class="step-txt">${esc(s.title)}${s.detail ? ` <span class="muted-sm">(${esc(s.detail)})</span>` : ""}</div>
+          <button class="step-del" onclick="deleteStudioStep(${s.id})">${svg("i-x")}</button>
+        </div>`
+        )
+        .join("")
+    : `<div class="muted-sm">暂无步骤——可让右侧 AI 执行「拆解 SOP 清单」自动填充，或在下方手动添加。</div>`;
+}
+
+function renderStudioTranscript(rec, kw = "") {
+  document.getElementById("st-chars").textContent = rec.transcript_chars || (rec.transcript || "").length;
+  const el = document.getElementById("st-transcript");
+  const f = (kw || "").trim().toLowerCase();
+  if (rec.segments && rec.segments.length) {
+    const arr = f ? rec.segments.filter((s) => (s.text || "").toLowerCase().includes(f)) : rec.segments;
+    el.innerHTML = arr.map((s) => `<div style="margin-bottom:5px;"><span class="seg-ts">${fmtSec(s.start)}</span>${esc(s.text)}</div>`).join("");
+  } else {
+    el.textContent = rec.transcript || "暂无原文字稿";
   }
 }
 
-function renderSuggestedActions(rec) {
-  document.getElementById("wb-type-hint").textContent =
-    `${rec.content_type_icon} 已识别为「${rec.content_type_label}」，为你定制以下落地动作：`;
-  const acts = rec.suggested_actions || [];
-  const box = document.getElementById("wb-suggested-actions");
-  box.innerHTML = acts
-    .map(
-      (a, idx) => `
-    <button class="sug-act-btn" onclick="runSuggestedAction(${idx})">
-      <div class="sug-act-title">▶ ${esc(a.label)}</div>
-      <div class="sug-act-desc">${esc(a.prompt || "")}</div>
-    </button>`
-    )
-    .join("");
-}
+function renderArtifactCanvas() {
+  const list = state.activeDeliverables || [];
+  const tabsEl = document.getElementById("canvas-deliv-tabs");
+  const bodyEl = document.getElementById("canvas-artifact-body");
+  const btnCopy = document.getElementById("btn-copy-artifact");
+  const btnOpen = document.getElementById("btn-open-artifact");
 
-function renderDeliverables(items) {
-  document.getElementById("wb-deliv-count").textContent = `${items.length} 份`;
-  const box = document.getElementById("wb-deliverables");
-  if (!items.length) {
-    box.innerHTML = `<div class="muted-sm" style="padding:16px;text-align:center;background:#fff;border-radius:8px;border:1px dashed #cbd5e1;">点击上方任一行动建议，AI 将联网查证或拆解步骤，在此生成可永久保存的落地报告。</div>`;
-    return;
-  }
-  box.innerHTML = items
-    .map(
-      (d) => `
-    <div class="deliv-card">
-      <div class="deliv-head">
-        <span class="deliv-title">📑 ${esc(d.title)}</span>
-        ${d.md_path ? `<button class="btn-ghost btn-xs" onclick="openLocalPath('${esc(d.md_path.replace(/\\/g, "\\\\"))}')">打开文件</button>` : ""}
-      </div>
-      <div class="md-render">${renderMarkdown(d.markdown)}</div>
-    </div>`
-    )
-    .join("");
-}
-
-function renderChatHistory(items) {
-  const box = document.getElementById("wb-chat-list");
-  if (!items.length) {
-    box.innerHTML = `<div class="muted-sm" style="text-align:center;padding:24px;">点选上方快捷思辨问题，或输入你的疑问开始深度探讨。</div>`;
-    return;
-  }
-  box.innerHTML = items
-    .map((m) => {
-      if (m.role === "user") {
-        return `<div class="msg-bubble user">${esc(m.content)}</div>`;
-      }
-      const firstLine = m.content.split(/\r?\n/).find((l) => l.trim().length > 4) || m.content.slice(0, 40);
-      const cleanStep = firstLine.replace(/^[#*\-\d.\s]+/, "").slice(0, 50);
-      return `
-      <div class="msg-bubble assistant">
-        <div class="md-render">${renderMarkdown(m.content)}</div>
-        <div class="msg-foot">
-          <button class="btn-ghost btn-xs" onclick="promoteTextToStep('${esc(cleanStep)}')">📌 转为待办步骤</button>
-        </div>
+  if (!list.length) {
+    tabsEl.classList.add("hidden");
+    btnCopy.classList.add("hidden");
+    btnOpen.classList.add("hidden");
+    const acts = (state.activeRecord && state.activeRecord.suggested_actions) || [];
+    bodyEl.innerHTML = `
+      <div style="margin-bottom:10px;font-weight:600;font-size:13px;color:var(--ink-sec);">画布就绪：点击下方定制动作，AI 将联网核查或拆解并生成持久化文档</div>
+      <div class="suggested-cards">
+        ${acts
+          .map(
+            (a, i) => `
+          <button class="sug-card" onclick="runSuggested(${i})">
+            <div class="sug-card-t">${esc(a.label)}</div>
+            <div class="sug-card-d">${esc(a.prompt || "")}</div>
+          </button>`
+          )
+          .join("")}
       </div>`;
-    })
+    return;
+  }
+
+  tabsEl.classList.remove("hidden");
+  btnCopy.classList.remove("hidden");
+  btnOpen.classList.remove("hidden");
+  tabsEl.innerHTML = list
+    .map((d, i) => `<button class="deliv-tab ${i === state.activeDeliverableIdx ? "active" : ""}" onclick="selectDeliverable(${i})">${esc(d.title)}</button>`)
     .join("");
-  box.scrollTop = box.scrollHeight;
+  const cur = list[state.activeDeliverableIdx] || list[0];
+  bodyEl.innerHTML = `<div class="artifact-doc">${renderMarkdown(cur.markdown)}</div>`;
 }
 
-async function runSuggestedAction(idx) {
+function selectDeliverable(idx) {
+  state.activeDeliverableIdx = idx;
+  renderArtifactCanvas();
+}
+
+function renderStudioChat(items) {
+  document.getElementById("st-chat-cnt").textContent = items.length;
+  const box = document.getElementById("st-chat-list");
+  box.innerHTML = items.length
+    ? items
+        .map((m) => {
+          if (m.role === "user") return `<div class="chat-msg user">${esc(m.content)}</div>`;
+          const firstLine = (m.content.split(/\r?\n/).find((l) => l.trim().length > 4) || m.content.slice(0, 40)).replace(/^[#*\-\d.\s]+/, "").slice(0, 50);
+          return `
+          <div class="chat-msg assistant">
+            <div class="artifact-doc">${renderMarkdown(m.content)}</div>
+            <div style="margin-top:6px;text-align:right;">
+              <button class="btn-ghost btn-xs" onclick="addStepFromChat('${esc(firstLine)}')">转为待办步骤</button>
+            </div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="muted-sm" style="text-align:center;padding:24px;">点选上方快捷思辨问题，或在底部输入框展开讨论。</div>`;
+}
+
+async function runSuggested(idx) {
   if (!state.activeRecord) return;
   const act = (state.activeRecord.suggested_actions || [])[idx];
   if (!act) return;
-  await executeWorkbenchAction(act.kind, act.prompt);
+  setSplitOpen(true);
+  setCanvasMode("canvas");
+  await runActionExecution(act.kind, act.prompt);
 }
 
-async function executeWorkbenchAction(kind, promptText) {
-  if (!state.activeRecordId) return toast("请先选择一条记录", true);
-  const btn = document.getElementById("btn-run-action");
+async function runActionExecution(kind, promptText) {
+  if (!state.activeRecordId) return;
+  const btn = document.getElementById("btn-composer-go");
   btn.disabled = true;
-  const origTxt = btn.textContent;
-  btn.textContent = "AI 正在执行…";
-  toast("已派发任务，AI 正在检索核实并撰写成果…");
+  toast("AI 正在联网检索核实并撰写成果文档…");
   try {
     const res = await api("/api/workbench/execute", {
       method: "POST",
       body: { record_id: state.activeRecordId, action_kind: kind, prompt: promptText || "" },
     });
-    toast(`✅ 已产出《${res.deliverable.title}》` + (res.added_steps_count ? `，并新增 ${res.added_steps_count} 条执行步骤` : ""));
-    await openRecordInWorkbench(state.activeRecordId);
+    toast(`已生成《${res.deliverable.title}》` + (res.added_steps_count ? `，新增 ${res.added_steps_count} 项步骤` : ""));
+    await openStudio(state.activeRecordId, true);
     pollSummary();
   } catch (e) {
     toast(e.message, true);
   } finally {
     btn.disabled = false;
-    btn.textContent = origTxt;
   }
 }
 
-async function toggleStep(stepId, done) {
-  await api("/api/steps/toggle", { method: "POST", body: { step_id: stepId, done } });
-  const d = await api(`/api/steps?record_id=${encodeURIComponent(state.activeRecordId)}`);
-  renderSteps(d.items || []);
-  pollSummary();
-}
-
-async function deleteStep(stepId) {
-  await api("/api/steps/delete", { method: "POST", body: { step_id: stepId } });
-  const d = await api(`/api/steps?record_id=${encodeURIComponent(state.activeRecordId)}`);
-  renderSteps(d.items || []);
-  pollSummary();
-}
-
-async function promoteTextToStep(title) {
+async function sendStudioChat(overrideText = null) {
   if (!state.activeRecordId) return;
-  await api("/api/steps/add", {
-    method: "POST",
-    body: { record_id: state.activeRecordId, title, detail: "从思辨对话提炼" },
-  });
-  toast("✅ 已加入左侧落地执行步骤清单");
+  const inp = document.getElementById("inp-composer");
+  const msg = overrideText ?? inp.value.trim();
+  if (!msg) return;
+  if (!overrideText) inp.value = "";
+  const btn = document.getElementById("btn-composer-go");
+  btn.disabled = true;
+  try {
+    const res = await api("/api/workbench/chat", {
+      method: "POST",
+      body: {
+        record_id: state.activeRecordId,
+        message: msg,
+        with_web: document.getElementById("chk-canvas-web").checked,
+      },
+    });
+    renderStudioChat(res.history || []);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleStudioStep(sid, done) {
+  await api("/api/steps/toggle", { method: "POST", body: { step_id: sid, done } });
   const d = await api(`/api/steps?record_id=${encodeURIComponent(state.activeRecordId)}`);
-  renderSteps(d.items || []);
+  renderStudioSteps(d.items || []);
   pollSummary();
 }
 
-// ==================== 视图 2：脱水收件流 ====================
-async function loadFeed() {
+async function deleteStudioStep(sid) {
+  await api("/api/steps/delete", { method: "POST", body: { step_id: sid } });
+  const d = await api(`/api/steps?record_id=${encodeURIComponent(state.activeRecordId)}`);
+  renderStudioSteps(d.items || []);
+  pollSummary();
+}
+
+async function addStepFromChat(title) {
+  await api("/api/steps/add", { method: "POST", body: { record_id: state.activeRecordId, title, detail: "源自思辨讨论" } });
+  toast("已加入左侧落地执行步骤");
+  const d = await api(`/api/steps?record_id=${encodeURIComponent(state.activeRecordId)}`);
+  renderStudioSteps(d.items || []);
+  pollSummary();
+}
+
+// ==================== 视图 4：全量馆藏 & 独立词汇子库 ====================
+async function loadArchive() {
   const params = new URLSearchParams({ limit: "120" });
-  if (state.feedTier === "curated") params.set("exclude_low", "1");
-  else params.set("tier", state.feedTier);
-
-  const plat = document.getElementById("flt-platform").value;
-  const ctype = document.getElementById("flt-ctype").value;
-  const hdim = document.getElementById("flt-horizon").value;
-  const q = document.getElementById("flt-q").value.trim();
-
+  if (state.archiveMode === "vocab") {
+    params.set("vocab_mode", "only");
+  } else {
+    params.set("vocab_mode", "exclude");
+    if (state.archiveMode === "curated") params.set("exclude_low", "1");
+    else params.set("tier", state.archiveMode);
+  }
+  const plat = document.getElementById("arc-platform").value;
+  const ct = document.getElementById("arc-ctype").value;
+  const q = document.getElementById("arc-q").value.trim();
   if (plat !== "all") params.set("platform", plat);
-  if (ctype !== "all") params.set("content_type", ctype);
-  if (hdim !== "all") params.set("horizon_dim", hdim);
+  if (ct !== "all") params.set("content_type", ct);
   if (q) params.set("q", q);
 
   const d = await api(`/api/records?${params.toString()}`);
-  const grid = document.getElementById("feed-grid");
+  const grid = document.getElementById("arc-grid");
   const items = d.items || [];
-  if (!items.length) {
-    grid.innerHTML = `<div class="muted-sm" style="grid-column:1/-1;text-align:center;padding:48px;">没有匹配的记录，试试切换筛选条件或在上方粘贴新链接。</div>`;
-    return;
-  }
-
-  grid.innerHTML = items
-    .map((r) => {
-      const platLbl = PLAT_LABELS[r.platform] || r.platform;
-      const tierLbl = TIER_LABELS[r.density_tier] || r.density_tier;
-      const pts = (r.key_points || []).slice(0, 3);
-      const bodyPreview = r.one_liner
-        ? `<div class="fc-oneliner">${esc(r.one_liner)}</div>`
-        : r.noise_reason
-        ? `<div class="muted-sm">折叠原因：${esc(r.noise_reason)}</div>`
-        : `<div class="muted-sm">${esc(r.summary || r.transcript_preview || "")}</div>`;
-
-      return `
-      <div class="feed-card ${r.density_tier === "low" ? "low-card" : ""}">
-        <div class="fc-head">
-          <div>
-            <span class="badge plat">${esc(platLbl)}</span>
-            <span class="badge ${esc(r.density_tier)}">${esc(tierLbl)} · ${r.density_score}</span>
-            <span class="badge ctype">${esc(r.content_type_icon)} ${esc(r.content_type_label)}</span>
-          </div>
-          ${r.horizon_dim === "breadth" ? '<span class="badge breadth">跨界</span>' : ""}
-        </div>
-        <div class="fc-title" onclick="openRecordInWorkbench('${esc(r.record_id)}', true)">${esc(r.title)}</div>
-        ${bodyPreview}
-        ${pts.length ? `<ul class="fc-points">${pts.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
-        <div class="fc-foot">
-          <span>${esc(r.author || "")} · ${r.transcript_chars || 0}字</span>
-          <div class="btn-row">
-            ${r.density_tier === "unrated" ? `<button class="btn-ghost btn-xs" onclick="rehydrateSingle('${esc(r.record_id)}')">✨ AI脱水</button>` : ""}
-            <button class="btn-secondary btn-xs" onclick="sendToWorkbench('${esc(r.record_id)}')">🛠️ 送入工作台</button>
-          </div>
-        </div>
-      </div>`;
-    })
-    .join("");
+  grid.innerHTML = items.length
+    ? items.map((r) => renderSkimCard(r, state.archiveMode !== "vocab")).join("")
+    : `<div class="card-box muted-sm" style="grid-column:1/-1;text-align:center;padding:36px;">暂无匹配记录</div>`;
 }
 
-async function sendToWorkbench(recordId) {
-  await api("/api/record/state", {
-    method: "POST",
-    body: { record_id: recordId, workbench_state: "inbox" },
-  });
-  toast("已加入落地工作台队列");
-  openRecordInWorkbench(recordId, true);
-  pollSummary();
-}
-
-async function rehydrateSingle(recordId) {
-  toast("正在调用大模型对该条内容脱水评分…");
-  try {
-    await api("/api/record/rehydrate", { method: "POST", body: { record_id: recordId } });
-    toast("✅ 脱水精炼完成");
-    loadFeed();
-    pollSummary();
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
-// ==================== 视图 3：深度与宽度 ====================
+// ==================== 视图 5：深度与宽度 ====================
 async function loadHorizon() {
   const d = await api("/api/topics");
-  const clBox = document.getElementById("topic-clusters");
-  const clusters = d.clusters || [];
-  clBox.innerHTML = clusters.length
-    ? clusters
+  const cl = d.clusters || [];
+  document.getElementById("hz-clusters").innerHTML = cl.length
+    ? cl
         .map(
-          (c, i) => `
-      <div class="cluster-card">
-        <div class="cluster-head">
-          <span class="cluster-name">${esc(c.name)}</span>
-          <span class="badge high">${c.count} 篇 · 均分 ${c.avg_density}</span>
-        </div>
-        <div class="cluster-samples">${(c.sample_titles || []).map((t) => `· ${esc(t)}`).join("<br/>")}</div>
-        <div class="btn-row">
-          <button class="btn-primary btn-xs" onclick='synthesizeCluster(${JSON.stringify(c.record_ids)}, ${JSON.stringify(c.name)})'>🧩 跨篇合成专题报告</button>
-        </div>
-      </div>`
+          (c) => `
+        <div class="card-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-weight:700;">${esc(c.name)}</span>
+            <span class="badge high">${c.count} 篇</span>
+          </div>
+          <div class="muted-sm" style="margin-bottom:10px;line-height:1.5;">${(c.sample_titles || []).map((t) => `· ${esc(t)}`).join("<br/>")}</div>
+          <button class="btn-secondary btn-xs" onclick='synthCluster(${JSON.stringify(c.record_ids)}, ${JSON.stringify(c.name)})'>跨篇合成专题</button>
+        </div>`
         )
         .join("")
-    : `<div class="muted-sm">积累更多分类标签后将自动浮现专题簇。</div>`;
+    : `<div class="card-box muted-sm">随着综合馆藏积累与精炼，同主题内容将自动聚合成专题夹。</div>`;
 
-  const gemBox = document.getElementById("breadth-gems");
   const gems = d.breadth_gems || [];
-  gemBox.innerHTML = gems.length
+  document.getElementById("hz-gems").innerHTML = gems.length
     ? gems
-        .slice(0, 12)
+        .slice(0, 10)
         .map(
           (g) => `
-      <div class="gem-card">
-        <div class="fc-head">
-          <span class="badge breadth">🌍 跨界高密 · ${g.density_score}分</span>
-          <span class="badge plat">${esc(PLAT_LABELS[g.platform] || g.platform)}</span>
-        </div>
-        <div class="fc-title" style="margin-top:5px;" onclick="openRecordInWorkbench('${esc(g.record_id)}', true)">${esc(g.title)}</div>
-        <div class="muted-sm" style="margin-top:4px;">${esc(g.one_liner || g.summary || g.transcript_preview || "")}</div>
-      </div>`
+        <div class="card-box" style="cursor:pointer;" onclick="openStudio('${esc(g.record_id)}', false)">
+          <div class="skim-badges" style="margin-bottom:5px;">
+            <span class="badge breadth">跨界 · ${g.density_score}分</span>
+            <span class="badge plat">${esc(PLAT[g.platform] || g.platform)}</span>
+          </div>
+          <div style="font-weight:700;font-size:14px;">${esc(g.title)}</div>
+          <div class="muted-sm" style="margin-top:4px;">${esc(g.one_liner || g.summary || g.transcript_preview || "")}</div>
+        </div>`
         )
         .join("")
-    : `<div class="muted-sm">暂无跨界高密卡片</div>`;
+    : `<div class="card-box muted-sm">暂无跨学科高密灵感记录</div>`;
 
-  const repBox = document.getElementById("synth-reports");
   const reps = d.synthesized_reports || [];
-  repBox.innerHTML = reps.length
+  document.getElementById("hz-reports").innerHTML = reps.length
     ? reps
         .map(
           (r) => `
-      <div class="deliv-card">
-        <div class="deliv-head">
-          <span class="deliv-title">📘 ${esc(r.title)}</span>
-          ${r.md_path ? `<button class="btn-ghost btn-xs" onclick="openLocalPath('${esc(r.md_path.replace(/\\/g, "\\\\"))}')">本地文件</button>` : ""}
-        </div>
-        <div class="md-render">${renderMarkdown(r.markdown)}</div>
-      </div>`
+        <div class="card-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-weight:700;">${esc(r.title)}</span>
+            ${r.md_path ? `<button class="btn-ghost btn-xs" onclick="openLocalPath('${esc(r.md_path.replace(/\\/g, "\\\\"))}')">本地文件</button>` : ""}
+          </div>
+          <div class="artifact-doc">${renderMarkdown(r.markdown)}</div>
+        </div>`
         )
         .join("")
-    : `<div class="muted-sm" style="padding:24px;background:#fff;border-radius:9px;border:1px dashed #cbd5e1;">点击左侧任一专题的「跨篇合成专题报告」，或右上角「生成近期盘点简报」，成果将展示在此并同步落盘到 vault/topics 目录。</div>`;
+    : `<div class="card-box muted-sm">点击左侧专题的「跨篇合成专题」，或右上角生成周期盘点，报告将展示在此并同步落盘。</div>`;
 }
 
-async function synthesizeCluster(recordIds, topicName) {
-  if (!recordIds || !recordIds.length) return;
-  toast(`正在围绕「${topicName}」跨篇比对合成深度专题…`);
+async function synthCluster(ids, name) {
+  toast(`正在围绕「${name}」合成体系化专题综述…`);
   try {
     await api("/api/workbench/execute", {
       method: "POST",
-      body: {
-        record_id: recordIds[0],
-        extra_record_ids: recordIds.slice(1),
-        action_kind: "synthesize",
-        prompt: `围绕主题「${topicName}」整合多篇共识、分歧与落地框架`,
-      },
+      body: { record_id: ids[0], extra_record_ids: ids.slice(1), action_kind: "synthesize", prompt: `整合「${name}」多篇共识与落地框架` },
     });
-    toast(`✅ 专题《${topicName}》合成完毕！`);
+    toast(`专题《${name}》已合成完毕`);
     loadHorizon();
-    pollSummary();
   } catch (e) {
     toast(e.message, true);
   }
 }
 
-// ==================== 视图 4：渠道与管家 ====================
+// ==================== 视图 6：渠道与管家 ====================
 async function loadChannels() {
   await pollSummary();
   const d = await api("/api/channels");
-  const grid = document.getElementById("channels-grid");
-  grid.innerHTML = (d.channels || [])
-    .map((ch) => {
-      const st = ch.health?.state || "ready";
-      const msg = ch.health?.message || "就绪";
+  document.getElementById("ch-grid").innerHTML = (d.channels || [])
+    .map((c) => {
+      const st = c.health?.state || "ready";
+      const msg = c.health?.message || "就绪";
       return `
-      <div class="ch-card">
-        <div class="ch-head">
-          <span class="ch-title"><span class="light ${esc(st)}"></span>${esc(ch.title)}</span>
-          <label class="chk-row" style="font-size:12px;">
-            <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleChannel('${esc(ch.setting_key)}', this.checked)" />
-            自动
-          </label>
+      <div class="card-box" style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-weight:700;display:flex;align-items:center;gap:7px;"><span class="light-dot ${esc(st)}"></span>${esc(c.title)}</span>
+          <label class="chk-row" style="font-size:12px;"><input type="checkbox" ${c.enabled ? "checked" : ""} onchange="toggleChannel('${esc(c.setting_key)}', this.checked)" />自动</label>
         </div>
-        <div class="muted-sm">${esc(ch.desc)}</div>
-        <div class="muted-sm" style="color:#334155;background:#f8fafc;padding:5px 8px;border-radius:5px;">状态：${esc(msg)}</div>
-        <div class="btn-row" style="margin-top:auto;padding-top:4px;">
-          <button class="btn-secondary btn-xs" onclick="syncSingleLane('${esc(ch.key)}')">立即同步此渠道</button>
-        </div>
+        <div class="muted-sm">${esc(c.desc)}</div>
+        <div class="muted-sm" style="background:var(--bg-inset);padding:6px 9px;border-radius:6px;">${esc(msg)}</div>
+        <div style="margin-top:auto;"><button class="btn-secondary btn-xs" onclick="syncLane('${esc(c.key)}')">立即同步</button></div>
       </div>`;
     })
     .join("");
-
-  const jb = await api("/api/jobs");
-  const jbox = document.getElementById("jobs-list");
-  jbox.innerHTML =
-    (jb.items || [])
-      .map(
-        (j) => `
-      <div class="job-row">
-        <span><b>#${j.id}</b> [${esc(j.kind)}]</span>
-        <span class="badge ${j.status === "done" ? "high" : j.status === "failed" ? "low" : "unrated"}">${esc(j.status)}</span>
-      </div>`
-      )
-      .join("") || '<div class="muted-sm">暂无后台队列任务</div>';
 }
 
-async function toggleChannel(settingKey, enabled) {
-  await api("/api/settings", { method: "POST", body: { channels: { [settingKey]: enabled } } });
-  toast("渠道自动同步开关已更新");
+async function toggleChannel(skey, enabled) {
+  await api("/api/settings", { method: "POST", body: { channels: { [skey]: enabled } } });
+  toast("渠道自动同步已更新");
 }
 
-async function syncSingleLane(lane) {
+async function syncLane(lane) {
   await api("/api/channels/sync", { method: "POST", body: { lane, interactive: false } });
-  toast(`已将渠道 ${lane} 加入同步队列`);
+  toast(`已排入同步队列：${lane}`);
   setTimeout(loadChannels, 1200);
 }
 
 async function triggerBackfill(limit) {
   await api("/api/maintenance/backfill", { method: "POST", body: { limit } });
-  toast(`已排入后台队列：批量 AI 脱水精炼 ${limit} 条存量记录`);
+  toast(`已排入后台队列：批量 AI 脱水 ${limit} 条综合存量`);
   pollSummary();
 }
 
-// ==================== 视图 5：偏好与模型设置 ====================
+// ==================== 视图 7：偏好设置 ====================
 async function loadSettings() {
   const s = await api("/api/settings");
-  state.settings = s;
-  document.getElementById("set-focus-topics").value = s.focus_topics || "";
+  document.getElementById("set-focus").value = s.focus_topics || "";
   document.getElementById("set-auto-dehydrate").checked = !!s.auto_dehydrate;
   document.getElementById("set-auto-workbench").checked = !!s.auto_workbench;
   document.getElementById("set-breadth-mode").checked = !!s.breadth_mode;
@@ -692,256 +732,196 @@ async function loadSettings() {
 }
 
 async function saveSettings() {
-  const feeds = document
-    .getElementById("set-rss-feeds")
-    .value.split(/\r?\n/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-  const patch = {
-    focus_topics: document.getElementById("set-focus-topics").value.trim(),
-    auto_dehydrate: document.getElementById("set-auto-dehydrate").checked,
-    auto_workbench: document.getElementById("set-auto-workbench").checked,
-    breadth_mode: document.getElementById("set-breadth-mode").checked,
-    auto_clean_media: document.getElementById("set-auto-clean").checked,
-    llm_provider: document.getElementById("set-llm-provider").value,
-    llm_base_url: document.getElementById("set-llm-base").value.trim(),
-    llm_model: document.getElementById("set-llm-model").value.trim(),
-    llm_api_key: document.getElementById("set-llm-key").value.trim(),
-    whisper_model: document.getElementById("set-whisper").value,
-    poll_minutes: Number(document.getElementById("set-poll-min").value || 0),
-    max_minutes: Number(document.getElementById("set-max-min").value || 35),
-    bilibili_cookie: document.getElementById("set-bili-cookie").value.trim(),
-    xiaohongshu_cookie: document.getElementById("set-xhs-cookie").value.trim(),
-    zhihu_cookie: document.getElementById("set-zhihu-cookie").value.trim(),
-    channels: { rss_feeds: feeds },
-  };
-  await api("/api/settings", { method: "POST", body: patch });
-  toast("✅ 设置已保存生效");
+  const feeds = document.getElementById("set-rss-feeds").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  await api("/api/settings", {
+    method: "POST",
+    body: {
+      focus_topics: document.getElementById("set-focus").value.trim(),
+      auto_dehydrate: document.getElementById("set-auto-dehydrate").checked,
+      auto_workbench: document.getElementById("set-auto-workbench").checked,
+      breadth_mode: document.getElementById("set-breadth-mode").checked,
+      auto_clean_media: document.getElementById("set-auto-clean").checked,
+      llm_provider: document.getElementById("set-llm-provider").value,
+      llm_base_url: document.getElementById("set-llm-base").value.trim(),
+      llm_model: document.getElementById("set-llm-model").value.trim(),
+      llm_api_key: document.getElementById("set-llm-key").value.trim(),
+      whisper_model: document.getElementById("set-whisper").value,
+      poll_minutes: Number(document.getElementById("set-poll-min").value || 0),
+      max_minutes: Number(document.getElementById("set-max-min").value || 35),
+      bilibili_cookie: document.getElementById("set-bili-cookie").value.trim(),
+      xiaohongshu_cookie: document.getElementById("set-xhs-cookie").value.trim(),
+      zhihu_cookie: document.getElementById("set-zhihu-cookie").value.trim(),
+      channels: { rss_feeds: feeds },
+    },
+  });
+  toast("设置已保存生效");
   loadSettings();
 }
 
-// ==================== 本地文件上传与打开本地路径 ====================
-async function uploadFiles(fileList) {
-  for (const file of fileList) {
-    toast(`正在上传并排入脱水队列：${file.name}…`);
-    const buf = await file.arrayBuffer();
-    let binary = "";
-    const bytes = new Uint8Array(buf);
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-    }
-    const b64 = btoa(binary);
-    await api("/api/upload", {
-      method: "POST",
-      body: { filename: file.name, data_base64: b64 },
-    });
-    toast(`✅ 已加入后台脱水处理：${file.name}`);
+// ==================== 上传与本地打开 ====================
+async function uploadFiles(files) {
+  for (const f of files) {
+    toast(`正在上传并排队脱水：${f.name}`);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    await api("/api/upload", { method: "POST", body: { filename: f.name, data_base64: btoa(bin) } });
+    toast(`已加入脱水队列：${f.name}`);
   }
   pollSummary();
 }
 
 async function openLocalPath(p) {
-  try {
-    await api("/api/open_local", { method: "POST", body: { path: p } });
-  } catch (e) {
-    toast(e.message, true);
-  }
+  try { await api("/api/open_local", { method: "POST", body: { path: p } }); }
+  catch (e) { toast(e.message, true); }
 }
 
-// ==================== 事件绑定初始化 ====================
+// ==================== 初始化事件绑定 ====================
 document.addEventListener("DOMContentLoaded", () => {
-  document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  applyTheme(localStorage.getItem("khub_theme") || "light");
+
+  document.getElementById("btn-toggle-theme").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    applyTheme(cur === "dark" ? "light" : "dark");
+  });
+  document.getElementById("btn-toggle-sidebar").addEventListener("click", () => {
+    document.getElementById("sidebar").classList.toggle("collapsed");
   });
 
-  // 工作台队列切换
-  document.querySelectorAll("#wb-filter-tabs .seg-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#wb-filter-tabs .seg-btn").forEach((x) => x.classList.remove("active"));
-      btn.classList.add("active");
-      state.wbFilter = btn.dataset.wb;
-      loadWorkbenchQueue();
-    });
-  });
-  document.getElementById("wb-search").addEventListener("input", (e) => {
-    state.wbSearch = e.target.value.trim();
-    loadWorkbenchQueue();
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    b.addEventListener("click", () => switchView(b.dataset.view));
   });
 
-  // 工作台详情顶栏动作
-  document.getElementById("btn-wb-star").addEventListener("click", async () => {
+  // 简报快速投递与低密抽屉
+  const briefIngest = async () => {
+    const inp = document.getElementById("inp-brief-url");
+    const v = inp.value.trim();
+    if (!v) return toast("请先粘贴链接或分享口令", true);
+    inp.value = "";
+    await api("/api/ingest", { method: "POST", body: { input: v, source: "briefing" } });
+    toast("已送入后台脱水队列");
+    pollSummary();
+  };
+  document.getElementById("btn-brief-ingest").addEventListener("click", briefIngest);
+  document.getElementById("inp-brief-url").addEventListener("keydown", (e) => { if (e.key === "Enter") briefIngest(); });
+  document.getElementById("inp-brief-file").addEventListener("change", (e) => { if (e.target.files?.length) uploadFiles(e.target.files); });
+  document.getElementById("btn-brief-sync").addEventListener("click", async () => {
+    await api("/api/channels/sync", { method: "POST", body: {} });
+    toast("已触发收藏夹静默同步");
+    pollSummary();
+  });
+  document.getElementById("btn-toggle-noise").addEventListener("click", () => {
+    state.noiseExpanded = !state.noiseExpanded;
+    document.getElementById("noise-list").classList.toggle("hidden", !state.noiseExpanded);
+  });
+
+  // 对开执行室事件
+  document.getElementById("btn-studio-back").addEventListener("click", () => switchView(state.prevView || "briefing"));
+  document.getElementById("btn-toggle-canvas").addEventListener("click", () => setSplitOpen(!state.splitOpen));
+  document.getElementById("sel-studio-state").addEventListener("change", async (e) => {
+    if (!state.activeRecordId) return;
+    await api("/api/record/state", { method: "POST", body: { record_id: state.activeRecordId, workbench_state: e.target.value } });
+    toast("课题阶段已更新");
+    pollSummary();
+  });
+  document.getElementById("btn-studio-star").addEventListener("click", async () => {
     if (!state.activeRecordId) return;
     const r = await api("/api/record/star", { method: "POST", body: { record_id: state.activeRecordId } });
-    document.getElementById("btn-wb-star").textContent = r.starred ? "⭐ 已星标" : "☆ 星标";
-    loadWorkbenchQueue();
+    document.getElementById("btn-studio-star").querySelector("span").textContent = r.starred ? "已星标" : "星标";
   });
-
-  document.getElementById("btn-wb-rehydrate").addEventListener("click", async () => {
+  document.getElementById("btn-studio-rehydrate").addEventListener("click", async () => {
     if (!state.activeRecordId) return;
-    toast("正在调用大模型重新脱水并定制行动建议…");
+    toast("正在重新脱水…");
     try {
       await api("/api/record/rehydrate", { method: "POST", body: { record_id: state.activeRecordId } });
-      toast("✅ 已完成深度脱水更新");
-      await openRecordInWorkbench(state.activeRecordId);
-      loadWorkbenchQueue();
-    } catch (e) {
-      toast(e.message, true);
-    }
+      await openStudio(state.activeRecordId, state.splitOpen);
+      toast("脱水已更新");
+    } catch (e) { toast(e.message, true); }
   });
-
-  document.getElementById("btn-wb-open-md").addEventListener("click", () => {
+  document.getElementById("btn-studio-md").addEventListener("click", () => {
     if (state.activeRecord?.md_path) openLocalPath(state.activeRecord.md_path);
   });
 
-  document.getElementById("sel-wb-state").addEventListener("change", async (e) => {
-    if (!state.activeRecordId) return;
-    await api("/api/record/state", {
-      method: "POST",
-      body: { record_id: state.activeRecordId, workbench_state: e.target.value },
-    });
-    toast("工作台状态已更新");
-    loadWorkbenchQueue();
-    pollSummary();
-  });
-
-  // 添加步骤
-  const addStepFn = async () => {
-    const inp = document.getElementById("inp-new-step");
-    const title = inp.value.trim();
-    if (!title || !state.activeRecordId) return;
+  const addStep = async () => {
+    const inp = document.getElementById("inp-step-new");
+    const t = inp.value.trim();
+    if (!t || !state.activeRecordId) return;
     inp.value = "";
-    const res = await api("/api/steps/add", {
-      method: "POST",
-      body: { record_id: state.activeRecordId, title },
-    });
-    renderSteps(res.steps || []);
+    const res = await api("/api/steps/add", { method: "POST", body: { record_id: state.activeRecordId, title: t } });
+    renderStudioSteps(res.steps || []);
     pollSummary();
   };
-  document.getElementById("btn-add-step").addEventListener("click", addStepFn);
-  document.getElementById("inp-new-step").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") addStepFn();
+  document.getElementById("btn-step-add").addEventListener("click", addStep);
+  document.getElementById("inp-step-new").addEventListener("keydown", (e) => { if (e.key === "Enter") addStep(); });
+  document.getElementById("inp-trans-search").addEventListener("input", (e) => {
+    if (state.activeRecord) renderStudioTranscript(state.activeRecord, e.target.value);
   });
 
-  document.getElementById("inp-trans-filter").addEventListener("input", (e) => {
-    if (state.activeRecord) renderTranscript(state.activeRecord, e.target.value);
+  // 右侧画布切换与底部直连指令栏
+  document.querySelectorAll(".cm-tab").forEach((t) => {
+    t.addEventListener("click", () => setCanvasMode(t.dataset.cm));
   });
-
-  // 右侧工作台子标签页
-  document.querySelectorAll(".studio-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".studio-tab").forEach((t) => t.classList.remove("active"));
-      document.querySelectorAll(".studio-pane").forEach((p) => p.classList.remove("active"));
-      tab.classList.add("active");
-      document.getElementById(`spane-${tab.dataset.stab}`).classList.add("active");
+  document.querySelectorAll("#canvas-action-pills .act-chip").forEach((c) => {
+    c.addEventListener("click", () => {
+      document.querySelectorAll("#canvas-action-pills .act-chip").forEach((x) => x.classList.remove("active"));
+      c.classList.add("active");
+      state.selectedActionKind = c.dataset.akind;
     });
   });
-
-  document.querySelectorAll(".pill-btn").forEach((b) => {
-    b.addEventListener("click", () => {
-      document.querySelectorAll(".pill-btn").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      state.selectedActionKind = b.dataset.akind;
-    });
+  document.querySelectorAll(".starter-q").forEach((b) => {
+    b.addEventListener("click", () => sendStudioChat(b.dataset.q));
   });
 
-  document.getElementById("btn-run-action").addEventListener("click", () => {
-    const p = document.getElementById("inp-action-prompt").value.trim();
-    executeWorkbenchAction(state.selectedActionKind, p);
-  });
-
-  // 聊天与思辨
-  const sendChatFn = async (overrideMsg = null) => {
-    if (!state.activeRecordId) return toast("请先在左侧选择一条课题记录", true);
-    const inp = document.getElementById("inp-chat-msg");
-    const msg = overrideMsg ?? inp.value.trim();
-    if (!msg) return;
-    if (!overrideMsg) inp.value = "";
-    const btn = document.getElementById("btn-send-chat");
-    btn.disabled = true;
-    try {
-      const res = await api("/api/workbench/chat", {
-        method: "POST",
-        body: {
-          record_id: state.activeRecordId,
-          message: msg,
-          with_web: document.getElementById("chk-chat-web").checked,
-        },
-      });
-      renderChatHistory(res.history || []);
-    } catch (e) {
-      toast(e.message, true);
-    } finally {
-      btn.disabled = false;
+  const runComposer = () => {
+    const val = document.getElementById("inp-composer").value.trim();
+    if (state.canvasMode === "canvas") {
+      document.getElementById("inp-composer").value = "";
+      runActionExecution(state.selectedActionKind, val);
+    } else {
+      sendStudioChat();
     }
   };
-  document.getElementById("btn-send-chat").addEventListener("click", () => sendChatFn());
-  document.getElementById("inp-chat-msg").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendChatFn();
+  document.getElementById("btn-composer-go").addEventListener("click", runComposer);
+  document.getElementById("inp-composer").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runComposer();
   });
-  document.querySelectorAll(".starter-chip").forEach((chip) => {
-    chip.addEventListener("click", () => sendChatFn(chip.dataset.q));
+  document.getElementById("btn-copy-artifact").addEventListener("click", async () => {
+    const cur = state.activeDeliverables[state.activeDeliverableIdx];
+    if (cur && navigator.clipboard) {
+      await navigator.clipboard.writeText(cur.markdown || "");
+      toast("已复制报告 Markdown");
+    }
+  });
+  document.getElementById("btn-open-artifact").addEventListener("click", () => {
+    const cur = state.activeDeliverables[state.activeDeliverableIdx];
+    if (cur?.md_path) openLocalPath(cur.md_path);
   });
 
-  // 脱水流投递与过滤
-  document.querySelectorAll("#feed-tier-tabs .tier-tab").forEach((t) => {
+  // 全量馆藏筛选
+  document.querySelectorAll("#arc-tabs .ptab").forEach((t) => {
     t.addEventListener("click", () => {
-      document.querySelectorAll("#feed-tier-tabs .tier-tab").forEach((x) => x.classList.remove("active"));
+      document.querySelectorAll("#arc-tabs .ptab").forEach((x) => x.classList.remove("active"));
       t.classList.add("active");
-      state.feedTier = t.dataset.tier;
-      loadFeed();
+      state.archiveMode = t.dataset.mode;
+      loadArchive();
     });
   });
-  ["flt-platform", "flt-ctype", "flt-horizon"].forEach((id) => {
-    document.getElementById(id).addEventListener("change", loadFeed);
-  });
-  let searchTimer = null;
-  document.getElementById("flt-q").addEventListener("input", () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(loadFeed, 260);
-  });
+  ["arc-platform", "arc-ctype"].forEach((id) => document.getElementById(id).addEventListener("change", loadArchive));
+  let qTimer = null;
+  document.getElementById("arc-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(loadArchive, 240); });
 
-  const quickIngestFn = async () => {
-    const inp = document.getElementById("inp-quick-url");
-    const val = inp.value.trim();
-    if (!val) return toast("请先粘贴链接或分享口令", true);
-    inp.value = "";
-    await api("/api/ingest", { method: "POST", body: { input: val, source: "feed_bar" } });
-    toast("✅ 已加入后台脱水队列，处理完成后自动出现在列表");
-    pollSummary();
-  };
-  document.getElementById("btn-quick-ingest").addEventListener("click", quickIngestFn);
-  document.getElementById("inp-quick-url").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") quickIngestFn();
+  // 深度与宽度 / 渠道 / 设置按钮
+  document.getElementById("btn-horizon-digest").addEventListener("click", async () => {
+    toast("正在生成周期深度与宽度盘点简报…");
+    try { await api("/api/topics/digest", { method: "POST", body: {} }); toast("简报已生成"); loadHorizon(); }
+    catch (e) { toast(e.message, true); }
   });
-  document.getElementById("inp-quick-file").addEventListener("change", (e) => {
-    if (e.target.files?.length) uploadFiles(e.target.files);
-  });
-  document.getElementById("btn-feed-sync").addEventListener("click", async () => {
+  document.getElementById("btn-ch-sync-all").addEventListener("click", async () => {
     await api("/api/channels/sync", { method: "POST", body: {} });
-    toast("🔄 已触发全部开启收藏夹后台静默同步");
-    pollSummary();
-  });
-
-  // 深度与宽度简报
-  document.getElementById("btn-gen-digest").addEventListener("click", async () => {
-    toast("正在梳理近期收藏生成《认知深度与视野宽度简报》…");
-    try {
-      await api("/api/topics/digest", { method: "POST", body: {} });
-      toast("✅ 周期认知简报已生成！");
-      loadHorizon();
-    } catch (e) {
-      toast(e.message, true);
-    }
-  });
-
-  // 渠道与管家按钮
-  document.getElementById("btn-sync-all").addEventListener("click", async () => {
-    await api("/api/channels/sync", { method: "POST", body: {} });
-    toast("🔄 已开始后台同步所有开启渠道");
+    toast("已开始静默同步全部开启渠道");
     setTimeout(loadChannels, 1000);
   });
-  document.getElementById("btn-login-douyin").addEventListener("click", async () => {
+  document.getElementById("btn-login-dy").addEventListener("click", async () => {
     const r = await api("/api/channels/login", { method: "POST", body: { platform: "douyin" } });
     toast(r.message);
   });
@@ -951,7 +931,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("btn-purge-media").addEventListener("click", async () => {
     const r = await api("/api/maintenance/purge_media", { method: "POST", body: { keep_days: 0 } });
-    toast(`🧹 已清理 ${r.deleted_files} 个临时缓存文件，释放 ${r.freed_mb} MB`);
+    toast(`已清理 ${r.deleted_files} 个临时缓存，释放 ${r.freed_mb} MB`);
     loadChannels();
   });
   document.getElementById("btn-open-vault").addEventListener("click", () => {
@@ -959,61 +939,41 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.getElementById("btn-backup-db").addEventListener("click", async () => {
     const r = await api("/api/maintenance/backup", { method: "POST", body: {} });
-    toast(`💾 备份成功：${r.backup_path}`);
+    toast(`备份成功：${r.backup_path}`);
   });
   document.getElementById("btn-retry-jobs").addEventListener("click", async () => {
     const r = await api("/api/jobs/retry", { method: "POST", body: {} });
-    toast(`已重新排队 ${r.retried} 个失败任务`);
+    toast(`已重试 ${r.retried} 个失败任务`);
     loadChannels();
   });
-
   document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
 
   // 投递模态框
   const modal = document.getElementById("capture-modal");
-  const closeCap = () => modal.classList.add("hidden");
-  document.getElementById("btn-open-capture").addEventListener("click", () => {
-    modal.classList.remove("hidden");
-    document.getElementById("modal-capture-text").focus();
-  });
-  document.getElementById("btn-close-capture").addEventListener("click", closeCap);
-  document.getElementById("btn-cancel-capture").addEventListener("click", closeCap);
+  const closeM = () => modal.classList.add("hidden");
+  document.getElementById("btn-open-capture").addEventListener("click", () => { modal.classList.remove("hidden"); document.getElementById("modal-capture-text").focus(); });
+  document.getElementById("btn-close-capture").addEventListener("click", closeM);
+  document.getElementById("btn-cancel-capture").addEventListener("click", closeM);
   document.getElementById("btn-submit-capture").addEventListener("click", async () => {
-    const txt = document.getElementById("modal-capture-text").value.trim();
-    if (!txt) return toast("请粘贴至少一条链接或分享口令", true);
-    const force = document.getElementById("modal-force").checked;
-    await api("/api/ingest", { method: "POST", body: { input: txt, force, source: "modal" } });
+    const v = document.getElementById("modal-capture-text").value.trim();
+    if (!v) return toast("请输入有效链接或口令", true);
+    await api("/api/ingest", { method: "POST", body: { input: v, force: document.getElementById("modal-force").checked, source: "modal" } });
     document.getElementById("modal-capture-text").value = "";
-    closeCap();
-    toast("✅ 已送入脱水队列，后台正在处理");
+    closeM();
+    toast("已送入后台脱水队列");
     pollSummary();
   });
 
-  // 全局拖拽上传文件支持
-  const overlay = document.getElementById("drop-overlay");
-  let dragDepth = 0;
-  window.addEventListener("dragenter", (e) => {
-    if (e.dataTransfer?.types?.includes("Files")) {
-      dragDepth++;
-      overlay.classList.remove("hidden");
-    }
-  });
+  // 全局文件拖拽
+  const ov = document.getElementById("drop-overlay");
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types?.includes("Files")) { depth++; ov.classList.remove("hidden"); } });
   window.addEventListener("dragover", (e) => e.preventDefault());
-  window.addEventListener("dragleave", () => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) overlay.classList.add("hidden");
-  });
-  window.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dragDepth = 0;
-    overlay.classList.add("hidden");
-    if (e.dataTransfer?.files?.length) {
-      uploadFiles(e.dataTransfer.files);
-    }
-  });
+  window.addEventListener("dragleave", () => { depth = Math.max(0, depth - 1); if (depth === 0) ov.classList.add("hidden"); });
+  window.addEventListener("drop", (e) => { e.preventDefault(); depth = 0; ov.classList.add("hidden"); if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files); });
 
-  // 初次加载
+  // 首次启动加载「今日知枢简报」
   pollSummary();
-  loadWorkbenchQueue();
-  setInterval(pollSummary, 3500);
+  loadBriefing();
+  setInterval(pollSummary, 4000);
 });

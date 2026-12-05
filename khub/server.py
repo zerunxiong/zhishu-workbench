@@ -194,6 +194,47 @@ def _check_wewe_rss() -> bool:
         return False
 
 
+def _build_health_alerts(st: Store, s: dict, ws: dict) -> list[dict]:
+    """生成顶部温和内联提示条（仅当模型欠费/缺Key 或 已开启渠道掉线时出现）。"""
+    alerts = []
+    if not (s.get("llm_api_key") or "").strip():
+        alerts.append({
+            "kind": "llm",
+            "level": "warn",
+            "message": "尚未配置大模型 API Key，目前仅启用本地转写与启发式初筛",
+            "action_label": "前往设置模型",
+            "action_target": "settings",
+        })
+    else:
+        # 检查最近一条记录是否有欠费/401 错误
+        last_err = (ws.get("last_error") or "")
+        if any(k in last_err for k in ("Arrearage", "欠费", "余额不足", "401", "402", "API Key")):
+            alerts.append({
+                "kind": "llm",
+                "level": "warn",
+                "message": "当前 AI 模型接口余额不足或密钥失效，AI 脱水与工作台核查已暂停",
+                "action_label": "前往更换 Key",
+                "action_target": "settings",
+            })
+    health = st.list_channel_health()
+    ch_cfg = s.get("channels") or {}
+    expired_names = []
+    for m in channels.CHANNEL_META:
+        if ch_cfg.get(m["setting_key"], False):
+            h = health.get(m["key"]) or {}
+            if h.get("state") == "login_required":
+                expired_names.append(m["title"])
+    if expired_names:
+        alerts.append({
+            "kind": "channel",
+            "level": "info",
+            "message": f"{'、'.join(expired_names[:2])} 登录态已过期，后台已静默暂停（不弹窗打扰）",
+            "action_label": "去扫码重连",
+            "action_target": "channels",
+        })
+    return alerts
+
+
 class FastThreadingHTTPServer(ThreadingHTTPServer):
     """跳过标准库 HTTPServer.server_bind 中的 socket.getfqdn 反向 DNS 阻塞，实现毫秒级启动。"""
     allow_reuse_address = True
@@ -264,13 +305,59 @@ class KHubHandler(BaseHTTPRequestHandler):
                 stats = st.dashboard_stats()
                 with _state_lock:
                     ws = dict(_worker_state)
+                alerts = _build_health_alerts(st, s, ws)
                 return self._send_json({
                     "stats": stats,
                     "worker": ws,
-                    "lan_url": f"http://{_lan_ip()}:{s.get('port', 8795)}/",
+                    "alerts": alerts,
+                    "lan_url": f"http://{_lan_ip()}:{s.get('port', 18790)}/",
                     "vault_dir": str(config.VAULT_DIR),
                     "has_llm_key": bool((s.get("llm_api_key") or "").strip()),
                 })
+
+            if path == "/api/briefing":
+                s = config.load_settings()
+                stats = st.dashboard_stats()
+                step_map = st.record_step_counts()
+                # 1) 今日精选 15 秒速读卡（优先高密未读，不含词汇子库与噪音）
+                picks_raw = st.list_records(exclude_low=True, vocab_mode="exclude", unread_only=True, limit=6)
+                picks = []
+                for r in picks_raw:
+                    rd = r.to_dict(include_transcript=False)
+                    rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
+                    picks.append(rd)
+                # 2) 正在推进的落地课题
+                wb_raw = st.list_records(workbench_state="open_wb", vocab_mode="exclude", limit=8)
+                active_tasks = []
+                for r in wb_raw:
+                    rd = r.to_dict(include_transcript=False)
+                    rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
+                    active_tasks.append(rd)
+                # 3) 底部可展开抽查的低密水文折叠列表
+                low_raw = st.list_records(tier="low", vocab_mode="exclude", limit=30)
+                folded_low = [r.to_dict(include_transcript=False) for r in low_raw]
+                with _state_lock:
+                    ws = dict(_worker_state)
+                return self._send_json({
+                    "stats": stats,
+                    "picks": picks,
+                    "active_tasks": active_tasks,
+                    "folded_low": folded_low,
+                    "alerts": _build_health_alerts(st, s, ws),
+                })
+
+            if path == "/api/kanban":
+                step_map = st.record_step_counts()
+                cols = {}
+                for col_key in ("inbox", "active", "archived"):
+                    rows = st.list_records(workbench_state=col_key, vocab_mode="exclude", limit=80)
+                    enriched = []
+                    for r in rows:
+                        rd = r.to_dict(include_transcript=False)
+                        rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
+                        enriched.append(rd)
+                    cols[col_key] = enriched
+                return self._send_json(cols)
 
             if path == "/api/records":
                 rows = st.list_records(
@@ -284,12 +371,20 @@ class KHubHandler(BaseHTTPRequestHandler):
                     q=q1("q"),
                     starred_only=q1("starred") == "1",
                     exclude_low=q1("exclude_low") == "1",
+                    vocab_mode=q1("vocab_mode", "exclude"),
+                    unread_only=q1("unread_only") == "1",
                     limit=int(q1("limit", "100")),
                     offset=int(q1("offset", "0")),
                 )
+                step_map = st.record_step_counts()
+                items = []
+                for r in rows:
+                    rd = r.to_dict(include_transcript=False)
+                    rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
+                    items.append(rd)
                 return self._send_json({
-                    "items": [r.to_dict(include_transcript=False) for r in rows],
-                    "count": len(rows),
+                    "items": items,
+                    "count": len(items),
                 })
 
             if path == "/api/record":
@@ -400,6 +495,17 @@ class KHubHandler(BaseHTTPRequestHandler):
                 rid = body.get("record_id") or ""
                 nv = st.toggle_star(rid)
                 return self._send_json({"ok": True, "starred": nv})
+
+            if path == "/api/record/read":
+                rid = body.get("record_id") or ""
+                is_read = bool(body.get("is_read", True))
+                ok = st.set_read_state(rid, is_read)
+                return self._send_json({"ok": ok, "is_read": is_read})
+
+            if path == "/api/record/rescue":
+                rid = body.get("record_id") or ""
+                ok = st.rescue_from_noise(rid)
+                return self._send_json({"ok": ok})
 
             if path == "/api/record/rehydrate":
                 rid = body.get("record_id") or ""

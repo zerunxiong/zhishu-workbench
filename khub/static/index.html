@@ -8,443 +8,568 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- 全局拖拽上传遮罩 -->
+  <!-- 统一极简线性 SVG 图标库（零彩色 Emoji） -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-brief" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+    <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 7h18M5 7v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 11h6M3 4h18v3H3z"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9m2.8 11.4c-2.3-2.3-2.3-6.1 0-8.5m8.6 0c2.3 2.3 2.3 6.1 0 8.5m2.8-11.4c3.9 3.9 3.9 10.2 0 14.1"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5m-5 4a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
+  </svg>
+
+  <!-- 全局文件拖拽遮罩 -->
   <div id="drop-overlay" class="drop-overlay hidden">
     <div class="drop-box">
-      <div class="drop-icon">📥</div>
-      <div class="drop-title">松开鼠标即可收录并自动脱水</div>
-      <div class="drop-sub">支持视频(.mp4/.mkv)、音频(.mp3/.m4a)、图文截图(.png/.jpg)、字幕/文档(.srt/.md/.txt)</div>
+      <svg class="ic" style="width:42px;height:42px;margin-bottom:10px;"><use href="#i-paperclip"/></svg>
+      <div style="font-size:20px;font-weight:700;margin-bottom:6px;">松开鼠标即可收录并自动脱水</div>
+      <div style="font-size:13.5px;opacity:0.88;">支持视频、音频、图片截图以及字幕/Markdown 文档</div>
     </div>
   </div>
 
   <div class="app-shell">
-    <!-- 左侧桌面导航栏 -->
-    <aside class="sidebar">
+    <!-- 左侧可折叠书房导航栏 -->
+    <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="brand-logo">枢</div>
+        <div class="brand-mark">枢</div>
         <div class="brand-text">
           <div class="brand-title">知枢工作台</div>
-          <div class="brand-sub">多源脱水 · 思考与行动落地</div>
+          <div class="brand-sub">脱水 · 思辨 · 行动落地</div>
         </div>
       </div>
 
-      <button class="btn-capture" id="btn-open-capture">
-        <span>＋ 投递链接 / 本地文件</span>
+      <button class="btn-capture" id="btn-open-capture" title="投递新链接或分享口令">
+        <svg class="ic"><use href="#i-plus"/></svg>
+        <span>投递链接 / 口令</span>
       </button>
 
       <nav class="nav-list">
-        <button class="nav-item active" data-view="workbench">
-          <span class="nav-icon">🛠️</span>
+        <button class="nav-item active" data-view="briefing" title="今日知枢简报">
+          <svg class="ic"><use href="#i-brief"/></svg>
+          <span class="nav-label">今日简报</span>
+        </button>
+        <button class="nav-item" data-view="kanban" title="落地工作台看板">
+          <svg class="ic"><use href="#i-kanban"/></svg>
           <span class="nav-label">落地工作台</span>
           <span class="nav-badge" id="badge-wb">0</span>
         </button>
-        <button class="nav-item" data-view="feed">
-          <span class="nav-icon">🔥</span>
-          <span class="nav-label">脱水收件流</span>
-          <span class="nav-badge muted" id="badge-total">0</span>
+        <button class="nav-item" data-view="archive" title="全量馆藏与检索">
+          <svg class="ic"><use href="#i-archive"/></svg>
+          <span class="nav-label">全量馆藏</span>
+          <span class="nav-badge muted" id="badge-main">0</span>
         </button>
-        <button class="nav-item" data-view="horizon">
-          <span class="nav-icon">🧭</span>
+        <button class="nav-item" data-view="horizon" title="深度专题与视野宽度">
+          <svg class="ic"><use href="#i-compass"/></svg>
           <span class="nav-label">深度与宽度</span>
-          <span class="nav-badge accent" id="badge-deliv">0</span>
         </button>
-        <button class="nav-item" data-view="channels">
-          <span class="nav-icon">📡</span>
+        <button class="nav-item" data-view="channels" title="采集渠道与管家">
+          <svg class="ic"><use href="#i-radio"/></svg>
           <span class="nav-label">渠道与管家</span>
         </button>
-        <button class="nav-item" data-view="settings">
-          <span class="nav-icon">⚙️</span>
-          <span class="nav-label">偏好与模型设置</span>
+        <button class="nav-item" data-view="settings" title="偏好与模型设置">
+          <svg class="ic"><use href="#i-settings"/></svg>
+          <span class="nav-label">偏好设置</span>
         </button>
       </nav>
 
-      <!-- 左下角后台实时运行胶囊 -->
       <div class="sidebar-footer">
-        <div class="worker-pill" id="worker-pill">
+        <div class="worker-pill">
           <span class="status-dot idle" id="worker-dot"></span>
-          <span class="worker-text" id="worker-text">后台静默守候中</span>
+          <span class="worker-text" id="worker-text">后台静默守候</span>
         </div>
-        <div class="quick-stats" id="sidebar-stats">
-          馆藏 <b id="st-total">-</b> · 待办步骤 <b id="st-steps">-</b>
+        <div class="sidebar-tools">
+          <button class="icon-btn" id="btn-toggle-theme" title="切换日间暖白 / 夜间深色模式">
+            <svg class="ic" id="theme-icon"><use href="#i-moon"/></svg>
+            <span class="sidebar-meta" id="theme-label">夜间</span>
+          </button>
+          <button class="icon-btn" id="btn-toggle-sidebar" title="收起/展开侧边栏">
+            <svg class="ic"><use href="#i-sidebar"/></svg>
+          </button>
         </div>
       </div>
     </aside>
 
-    <!-- 主内容视图区 -->
+    <!-- 主内容舞台 -->
     <main class="main-stage">
-      <!-- ==================== 视图 1：落地工作台 ==================== -->
-      <section class="view-panel active" id="view-workbench">
-        <div class="wb-layout">
-          <!-- 左栏：课题队列 -->
-          <div class="wb-queue-col">
-            <div class="col-header">
-              <div class="seg-tabs" id="wb-filter-tabs">
-                <button class="seg-btn active" data-wb="open_wb">推进中</button>
-                <button class="seg-btn" data-wb="starred">星标</button>
-                <button class="seg-btn" data-wb="archived">已归档</button>
-                <button class="seg-btn" data-wb="all_high">高密池</button>
-              </div>
-              <input type="search" id="wb-search" class="input-sm" placeholder="筛选工作台课题…" />
+      <!-- ==================== 视图 1：今日知枢简报（默认首页） ==================== -->
+      <section class="view-panel active" id="view-briefing">
+        <div class="container-editorial">
+          <div id="briefing-alerts" class="alerts-stack"></div>
+
+          <div class="page-head">
+            <div>
+              <h1 id="brief-greeting">今日知枢简报</h1>
+              <p class="sub" id="brief-sub">正在汇总你的最新脱水内容与推进中课题…</p>
             </div>
-            <div class="wb-queue-list" id="wb-queue-list"></div>
+            <div class="btn-row">
+              <button class="btn-secondary" id="btn-brief-sync">
+                <svg class="ic ic-sm"><use href="#i-refresh"/></svg>
+                <span>同步收藏夹</span>
+              </button>
+            </div>
           </div>
 
-          <!-- 中栏：脱水精华卡片 + 可勾选落地清单 + 原文字稿 -->
-          <div class="wb-center-col" id="wb-center-col">
-            <div class="empty-state" id="wb-empty">
-              <div class="empty-icon">🛠️</div>
-              <h3>选择左侧一条课题，或从「脱水收件流」送入工作台</h3>
-              <p>在这里对照脱水干货，让右侧 AI 根据视频类型帮你核实论据、拆解实操步骤、评估工具或合成专题。</p>
+          <!-- 居中快速投递条 -->
+          <div class="omni-capture">
+            <input type="text" id="inp-brief-url" placeholder="粘贴抖音 / B站 / 公众号 / 小红书 / 知乎 / YouTube 链接或分享口令，回车立即脱水…" />
+            <label class="file-chip">
+              <svg class="ic ic-sm"><use href="#i-paperclip"/></svg>
+              <span>本地文件</span>
+              <input type="file" id="inp-brief-file" multiple hidden />
+            </label>
+            <button class="btn-primary btn-sm" id="btn-brief-ingest">脱水收录</button>
+          </div>
+
+          <!-- 区块 1：今日 15 秒速读精选 -->
+          <div class="sec-header">
+            <div class="sec-title">
+              <svg class="ic"><use href="#i-spark"/></svg>
+              <span>值得一看 · 15 秒速读精选</span>
+            </div>
+            <button class="btn-ghost btn-xs" onclick="switchView('archive')">查看全量馆藏 →</button>
+          </div>
+          <div class="skim-grid" id="brief-picks"></div>
+
+          <!-- 区块 2：正在推进的落地课题 -->
+          <div class="sec-header">
+            <div class="sec-title">
+              <svg class="ic"><use href="#i-kanban"/></svg>
+              <span>手头正在推进的落地课题</span>
+            </div>
+            <button class="btn-ghost btn-xs" onclick="switchView('kanban')">进入看板总览 →</button>
+          </div>
+          <div class="active-strip-grid" id="brief-active"></div>
+
+          <!-- 区块 3：底部低密水文折叠抽屉 (Q6-B) -->
+          <div class="noise-drawer" id="noise-drawer">
+            <button class="noise-toggle" id="btn-toggle-noise">
+              <span id="noise-summary-text">已自动折叠 0 条低密度/无干货内容（点击展开抽查防误杀）</span>
+              <svg class="ic ic-sm" id="noise-chevron"><use href="#i-chevron"/></svg>
+            </button>
+            <div class="noise-list hidden" id="noise-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 2：三列轻量阶段看板 ==================== -->
+      <section class="view-panel" id="view-kanban">
+        <div class="container-editorial" style="max-width:1200px;">
+          <div class="page-head">
+            <div>
+              <h1>落地工作台</h1>
+              <p class="sub">按推进阶段管理你的高价值课题，点击任意卡片进入 5:5 对开阅读与 AI 执行室</p>
+            </div>
+            <button class="btn-secondary" onclick="switchView('archive')">从馆藏挑选新课题</button>
+          </div>
+
+          <div class="kanban-grid">
+            <div class="kanban-col">
+              <div class="kcol-head">
+                <span class="kcol-title"><span class="kcol-dot inbox"></span>待深挖</span>
+                <span class="sec-count" id="kcnt-inbox">0</span>
+              </div>
+              <div id="klist-inbox" style="display:flex;flex-direction:column;gap:10px;"></div>
             </div>
 
-            <div class="wb-detail hidden" id="wb-detail">
-              <div class="detail-topbar">
-                <div class="detail-badges" id="wb-badges"></div>
-                <div class="detail-actions">
-                  <button class="btn-ghost btn-xs" id="btn-wb-star" title="星标收藏">☆ 星标</button>
-                  <button class="btn-ghost btn-xs" id="btn-wb-rehydrate" title="用大模型重新脱水分析">✨ 重新脱水</button>
-                  <button class="btn-ghost btn-xs" id="btn-wb-open-md" title="打开本地 Markdown 文件">📄 本地笔记</button>
-                  <select id="sel-wb-state" class="select-xs">
-                    <option value="inbox">📥 待推进</option>
-                    <option value="active">⚡ 进行中</option>
-                    <option value="archived">✅ 已落地归档</option>
-                    <option value="none">移出工作台</option>
-                  </select>
+            <div class="kanban-col">
+              <div class="kcol-head">
+                <span class="kcol-title"><span class="kcol-dot active"></span>核查与实操中</span>
+                <span class="sec-count" id="kcnt-active">0</span>
+              </div>
+              <div id="klist-active" style="display:flex;flex-direction:column;gap:10px;"></div>
+            </div>
+
+            <div class="kanban-col">
+              <div class="kcol-head">
+                <span class="kcol-title"><span class="kcol-dot archived"></span>已落地沉淀</span>
+                <span class="sec-count" id="kcnt-archived">0</span>
+              </div>
+              <div id="klist-archived" style="display:flex;flex-direction:column;gap:10px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 3：两态渐进 5:5 对开执行室 ==================== -->
+      <section class="view-panel" id="view-studio">
+        <div class="studio-topbar">
+          <div class="btn-row">
+            <button class="btn-ghost btn-sm" id="btn-studio-back">
+              <svg class="ic ic-sm"><use href="#i-arrow-left"/></svg>
+              <span>返回</span>
+            </button>
+            <select id="sel-studio-state" class="select-xs">
+              <option value="inbox">待深挖</option>
+              <option value="active">核查与实操中</option>
+              <option value="archived">已落地沉淀</option>
+              <option value="none">移出工作台</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button class="btn-ghost btn-xs" id="btn-studio-star"><svg class="ic ic-sm"><use href="#i-star"/></svg> <span>星标</span></button>
+            <button class="btn-ghost btn-xs" id="btn-studio-rehydrate"><svg class="ic ic-sm"><use href="#i-spark"/></svg> <span>重新脱水</span></button>
+            <button class="btn-ghost btn-xs" id="btn-studio-md"><svg class="ic ic-sm"><use href="#i-file"/></svg> <span>本地笔记</span></button>
+            <button class="btn-secondary btn-xs" id="btn-toggle-canvas">
+              <svg class="ic ic-sm"><use href="#i-panel-right"/></svg>
+              <span id="lbl-toggle-canvas">展开 AI 执行画布</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="studio-body" id="studio-body">
+          <!-- 左半屏：温润宽屏阅读 + 可打勾步骤 + 原文字稿 -->
+          <div class="studio-read-pane">
+            <div class="read-inner">
+              <div class="skim-badges" id="st-badges"></div>
+              <h1 class="editorial-title" id="st-title"></h1>
+              <div class="editorial-meta" id="st-meta"></div>
+
+              <div class="editorial-callout" id="st-oneliner"></div>
+
+              <!-- 快捷触发右侧 AI 行动的入口条（收起画布时尤为直观） -->
+              <div class="editorial-card" id="st-quick-triggers">
+                <h3>
+                  <span id="st-type-prompt">按当前体裁推荐的 AI 落地动作</span>
+                </h3>
+                <div class="action-pills-bar" id="st-inline-actions"></div>
+              </div>
+
+              <!-- 可勾选落地步骤 -->
+              <div class="editorial-card">
+                <h3>
+                  <span>落地执行步骤清单</span>
+                  <span class="muted-sm" id="st-steps-prog">0/0</span>
+                </h3>
+                <div class="steps-list" id="st-steps-list"></div>
+                <div class="step-add">
+                  <input type="text" id="inp-step-new" class="input-sm" placeholder="添加一步可执行动作（回车保存）…" />
+                  <button class="btn-secondary btn-sm" id="btn-step-add">添加</button>
                 </div>
               </div>
 
-              <h1 class="detail-title" id="wb-title"></h1>
-              <div class="detail-meta" id="wb-meta"></div>
-
-              <div class="oneliner-box" id="wb-oneliner-box">
-                <span class="oneliner-tag">一句话脱水</span>
-                <span id="wb-oneliner"></span>
-              </div>
-
-              <!-- 落地步骤勾选清单 -->
-              <div class="card-section steps-card">
-                <div class="section-head">
-                  <span>☑️ 落地执行步骤清单</span>
-                  <span class="muted-sm" id="wb-steps-progress">0/0</span>
-                </div>
-                <div id="wb-steps-list" class="steps-list"></div>
-                <div class="step-add-row">
-                  <input type="text" id="inp-new-step" class="input-sm" placeholder="手动添加一步落地行动（回车保存）…" />
-                  <button class="btn-secondary btn-xs" id="btn-add-step">添加</button>
-                </div>
-              </div>
-
-              <!-- 脱水摘要与核心要点 -->
-              <div class="card-section">
-                <div class="section-head"><span>💎 高密度精华提炼</span></div>
-                <p class="summary-text" id="wb-summary"></p>
-                <ul class="keypoints-list" id="wb-keypoints"></ul>
-                <div id="wb-extra-meta" class="extra-chips"></div>
+              <!-- 精华摘要与增量要点 -->
+              <div class="editorial-card">
+                <h3><span>脱水精华摘要</span></h3>
+                <p class="editorial-summary" id="st-summary"></p>
+                <ul class="editorial-points" id="st-points"></ul>
+                <div class="skim-badges" id="st-chips" style="margin-top:12px;"></div>
               </div>
 
               <!-- 馆藏关联 -->
-              <div class="card-section hidden" id="wb-related-card">
-                <div class="section-head"><span>🔗 你的知识库中关联的历史收藏</span></div>
-                <div id="wb-related-list" class="related-list"></div>
+              <div class="editorial-card hidden" id="st-related-box">
+                <h3><span>馆藏中关联的历史笔记</span></h3>
+                <div id="st-related-list" style="display:flex;flex-direction:column;gap:6px;"></div>
               </div>
 
-              <!-- 可折叠时间戳原文字稿 -->
-              <details class="card-section transcript-details">
-                <summary class="section-head clickable">
-                  <span>📜 展开原文 / 时间轴对照字稿（<span id="wb-chars">0</span> 字）</span>
-                  <input type="search" id="inp-trans-filter" class="input-xs" placeholder="在字稿中定位词句…" onclick="event.stopPropagation()" />
+              <!-- 可折叠原文字稿 -->
+              <details class="editorial-card">
+                <summary style="cursor:pointer;font-weight:700;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;">
+                  <span>展开原文 / 时间轴对照字稿（<span id="st-chars">0</span> 字）</span>
+                  <input type="search" id="inp-trans-search" class="input-xs" placeholder="定位字稿关键词…" onclick="event.stopPropagation()" />
                 </summary>
-                <div class="transcript-body" id="wb-transcript"></div>
+                <div class="transcript-box" id="st-transcript"></div>
               </details>
             </div>
           </div>
 
-          <!-- 右栏：分体裁 AI 行动引擎 + 思辨对话 -->
-          <div class="wb-right-col" id="wb-right-col">
-            <div class="studio-tabs">
-              <button class="studio-tab active" data-stab="actions">⚡ 让 AI 做事（核实 / 拆解 / 评估）</button>
-              <button class="studio-tab" data-stab="chat">💬 深度思辨讨论</button>
+          <!-- 右半屏：Claude Artifacts 风格交付画布主场 (Q7-A) -->
+          <div class="studio-canvas-pane">
+            <div class="canvas-head">
+              <div class="canvas-mode-tabs">
+                <button class="cm-tab active" data-cm="canvas">交付画布</button>
+                <button class="cm-tab" data-cm="chat">思辨记录 (<span id="st-chat-cnt">0</span>)</button>
+              </div>
+              <div class="btn-row">
+                <button class="btn-ghost btn-xs hidden" id="btn-copy-artifact"><svg class="ic ic-sm"><use href="#i-copy"/></svg> 复制</button>
+                <button class="btn-ghost btn-xs hidden" id="btn-open-artifact"><svg class="ic ic-sm"><use href="#i-ext"/></svg> 本地文件</button>
+              </div>
             </div>
 
-            <!-- 子面板 A：智能行动交办 + 交付成果 -->
-            <div class="studio-pane active" id="spane-actions">
-              <div class="action-rec-header">
-                <span id="wb-type-hint">识别体裁后自动匹配最佳执行建议：</span>
-              </div>
-              <!-- AI 动态生成的针对性动作按钮 -->
-              <div class="suggested-actions-grid" id="wb-suggested-actions"></div>
+            <!-- 画布滚动主区 -->
+            <div class="canvas-scroll">
+              <!-- 子视图 1：交付画布 -->
+              <div id="cm-pane-canvas">
+                <div class="action-pills-bar" id="canvas-action-pills">
+                  <button class="act-chip active" data-akind="verify">事实核查与反方</button>
+                  <button class="act-chip" data-akind="decompose">拆解 SOP 清单</button>
+                  <button class="act-chip" data-akind="evaluate">工具横向评估</button>
+                  <button class="act-chip" data-akind="deepen">底层原理深挖</button>
+                  <button class="act-chip" data-akind="synthesize">联动馆藏合成专题</button>
+                </div>
 
-              <!-- 全功能手动交办条 -->
-              <div class="custom-action-box">
-                <div class="preset-pills">
-                  <button class="pill-btn active" data-akind="verify">⚖️ 事实核查</button>
-                  <button class="pill-btn" data-akind="decompose">🛠️ 拆解SOP</button>
-                  <button class="pill-btn" data-akind="evaluate">🚀 工具评估</button>
-                  <button class="pill-btn" data-akind="deepen">🔭 原理深挖</button>
-                  <button class="pill-btn" data-akind="synthesize">🧩 合成专题</button>
-                </div>
-                <div class="custom-prompt-row">
-                  <input type="text" id="inp-action-prompt" class="input-sm" placeholder="可补充具体要求（如：重点核查第2个观点的数据来源）…" />
-                  <button class="btn-primary btn-sm" id="btn-run-action">执行落地</button>
-                </div>
+                <div id="canvas-deliv-tabs" class="deliv-tabs hidden"></div>
+                <div id="canvas-artifact-body"></div>
               </div>
 
-              <div class="deliverables-header">
-                <span>📂 已产出的落地成果文档</span>
-                <span class="muted-sm" id="wb-deliv-count">0 份</span>
+              <!-- 子视图 2：多轮思辨记录 -->
+              <div id="cm-pane-chat" class="hidden">
+                <div class="action-pills-bar" style="margin-bottom:12px;">
+                  <button class="act-chip starter-q" data-q="站在挑剔审稿人的角度，指出这篇内容最薄弱的隐含前提或逻辑漏洞。">挑出逻辑漏洞</button>
+                  <button class="act-chip starter-q" data-q="用跨学科的通俗类比讲透核心概念，并列出延伸了解方向。">跨界类比讲透</button>
+                  <button class="act-chip starter-q" data-q="如果周末只有 1 小时，如何将其转化为最小可验证的个人实践？">1小时最小验证</button>
+                </div>
+                <div class="chat-list" id="st-chat-list"></div>
               </div>
-              <div class="deliverables-list" id="wb-deliverables"></div>
             </div>
 
-            <!-- 子面板 B：上下文思辨讨论 -->
-            <div class="studio-pane" id="spane-chat">
-              <div class="chat-starters" id="chat-starters">
-                <button class="starter-chip" data-q="请站在挑剔审稿人的角度，指出作者观点里最薄弱的隐含前提或逻辑漏洞。">🧐 挑出逻辑漏洞</button>
-                <button class="starter-chip" data-q="用跨学科的通俗类比帮我把里面的核心概念彻底讲透，并告诉我应该延伸了解什么。">🌉 跨界类比讲透</button>
-                <button class="starter-chip" data-q="如果我只有周末 1 小时业余时间，怎么把这条内容变成一个最小可验证的个人实践？">⏱️ 1小时最小实践</button>
-              </div>
-              <div class="chat-messages" id="wb-chat-list"></div>
-              <div class="chat-composer">
-                <label class="web-toggle">
-                  <input type="checkbox" id="chk-chat-web" />
-                  <span>🌐 联网检索核实</span>
+            <!-- 底部直连指令栏 -->
+            <div class="canvas-composer">
+              <div class="composer-top">
+                <label class="chk-row" style="font-size:12px;">
+                  <input type="checkbox" id="chk-canvas-web" />
+                  <svg class="ic ic-sm"><use href="#i-globe"/></svg>
+                  <span>执行或追问时联网核实</span>
                 </label>
-                <div class="chat-input-row">
-                  <textarea id="inp-chat-msg" rows="2" placeholder="围绕这篇内容提问、反驳或探讨落地细节（Ctrl+Enter 发送）…"></textarea>
-                  <button class="btn-primary" id="btn-send-chat">发送</button>
+                <span class="muted-sm" id="composer-hint">画布模式：直接输入具体核查或拆解要求</span>
+              </div>
+              <div class="composer-row">
+                <textarea id="inp-composer" rows="2" placeholder="输入具体要求交给 AI 执行，或切到「思辨记录」展开连续追问（Ctrl+Enter）…"></textarea>
+                <button class="btn-primary" id="btn-composer-go">
+                  <svg class="ic ic-sm"><use href="#i-send"/></svg>
+                  <span id="btn-composer-lbl">执行产出</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 4：全量馆藏（含独立英语词汇子库） ==================== -->
+      <section class="view-panel" id="view-archive">
+        <div class="container-editorial">
+          <div class="page-head">
+            <div>
+              <h1>全量馆藏</h1>
+              <p class="sub">支持中文子串全文检索；历史英语词汇已自动隔离至独立子标签，不干扰综合认知阅读</p>
+            </div>
+          </div>
+
+          <div class="archive-filters">
+            <div class="pill-tabs" id="arc-tabs">
+              <button class="ptab active" data-mode="curated">综合精选</button>
+              <button class="ptab" data-mode="high">高密必看</button>
+              <button class="ptab" data-mode="medium">15秒速读</button>
+              <button class="ptab" data-mode="unrated">待AI精炼</button>
+              <button class="ptab" data-mode="low">已折叠低密</button>
+              <button class="ptab" data-mode="vocab">专项词库（英语词汇 · <span id="arc-vocab-cnt">0</span>）</button>
+            </div>
+            <div class="btn-row">
+              <select id="arc-platform" class="select-sm">
+                <option value="all">全部来源</option>
+                <option value="douyin">抖音</option>
+                <option value="bilibili">B站</option>
+                <option value="wechat">公众号</option>
+                <option value="xiaohongshu">小红书</option>
+                <option value="zhihu">知乎</option>
+                <option value="youtube">YouTube</option>
+                <option value="web">网页</option>
+                <option value="local">本地</option>
+              </select>
+              <select id="arc-ctype" class="select-sm">
+                <option value="all">全部体裁</option>
+                <option value="claim_opinion">观点 · 科普</option>
+                <option value="tutorial_method">教程 · 实操</option>
+                <option value="tool_project">工具 · 项目</option>
+                <option value="insight_cross">跨界 · 视野</option>
+              </select>
+              <input type="search" id="arc-q" class="input-sm" style="width:200px;" placeholder="搜索标题、观点或原话…" />
+            </div>
+          </div>
+
+          <div class="skim-grid" id="arc-grid"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 5：深度与宽度 ==================== -->
+      <section class="view-panel" id="view-horizon">
+        <div class="container-editorial">
+          <div class="page-head">
+            <div>
+              <h1>深度专题与视野宽度</h1>
+              <p class="sub">自动将同母题碎片聚合成深度专题夹，并保留高信噪比跨学科灵感</p>
+            </div>
+            <button class="btn-primary" id="btn-horizon-digest">
+              <svg class="ic ic-sm"><use href="#i-spark"/></svg>
+              <span>生成周期深度与宽度盘点</span>
+            </button>
+          </div>
+
+          <div class="two-col-grid">
+            <div>
+              <div class="sec-header" style="margin-top:0;"><span class="sec-title">纵向深度 · 自动聚合专题夹</span></div>
+              <div class="cluster-grid" id="hz-clusters"></div>
+
+              <div class="sec-header"><span class="sec-title">横向宽度 · 跨学科高密灵感</span></div>
+              <div id="hz-gems" style="display:flex;flex-direction:column;gap:10px;"></div>
+            </div>
+            <div>
+              <div class="sec-header" style="margin-top:0;"><span class="sec-title">已编纂的体系化专题综述</span></div>
+              <div id="hz-reports" style="display:flex;flex-direction:column;gap:12px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 6：渠道与管家 ==================== -->
+      <section class="view-panel" id="view-channels">
+        <div class="container-editorial">
+          <div class="page-head">
+            <div>
+              <h1>采集渠道与零代码管家</h1>
+              <p class="sub">后台静默同步收藏夹（登录过期亮灯提醒，绝不乱弹窗），支持一键扫码重连、清理缓存与数据备份</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn-secondary" id="btn-login-dy">抖音扫码重连</button>
+              <button class="btn-secondary" id="btn-login-bili">B站扫码重连</button>
+              <button class="btn-primary" id="btn-ch-sync-all">立即同步开启渠道</button>
+            </div>
+          </div>
+
+          <div class="card-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;">
+            <div>
+              <div style="font-weight:700;font-size:14px;">综合存量 AI 脱水补齐（已自动跳过 263 条英语词汇）</div>
+              <div class="muted-sm" id="ch-backfill-desc" style="margin-top:3px;">正在统计待精炼数量…</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn-secondary btn-sm" onclick="triggerBackfill(10)">精炼 10 条</button>
+              <button class="btn-primary btn-sm" onclick="triggerBackfill(30)">批量精炼 30 条</button>
+            </div>
+          </div>
+
+          <div class="ch-grid" id="ch-grid"></div>
+
+          <div class="two-col-grid" style="margin-bottom:20px;">
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:6px;">磁盘缓存与本地笔记库</div>
+              <p class="muted-sm" style="margin-bottom:12px;">临时媒体缓存：<b id="m-media-mb">0</b> MB · 纯文本笔记库：<b id="m-vault-mb">0</b> MB</p>
+              <div class="btn-row">
+                <button class="btn-secondary btn-sm" id="btn-purge-media">清空临时音视频缓存</button>
+                <button class="btn-ghost btn-sm" id="btn-open-vault"><svg class="ic ic-sm"><use href="#i-folder"/></svg> 打开本地笔记目录</button>
+              </div>
+            </div>
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:6px;">数据安全备份与手机协同</div>
+              <p class="muted-sm" style="margin-bottom:12px;">局域网手机投递页：<code id="m-lan-url">http://127.0.0.1:18790/</code></p>
+              <div class="btn-row">
+                <button class="btn-secondary btn-sm" id="btn-backup-db">一键备份数据库</button>
+                <button class="btn-ghost btn-sm" id="btn-retry-jobs">重试失败队列任务</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec-header"><span class="sec-title">后台运行日志与队列</span></div>
+          <pre class="log-pre" id="ch-logs"></pre>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 7：偏好设置 ==================== -->
+      <section class="view-panel" id="view-settings">
+        <div class="container-editorial">
+          <div class="page-head">
+            <div>
+              <h1>偏好与模型引擎设置</h1>
+              <p class="sub">配置你的深耕关注方向、大模型接口与平台高级凭证</p>
+            </div>
+            <button class="btn-primary" id="btn-save-settings">保存全部设置</button>
+          </div>
+
+          <div class="settings-stack">
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:12px;">1. 认知锚点与脱水策略</div>
+              <label class="field-label">长期深耕主题（判定「纵向深度」的核心参考）</label>
+              <textarea id="set-focus" rows="2" class="input-full"></textarea>
+              <div class="chk-grid">
+                <label class="chk-row"><input type="checkbox" id="set-auto-dehydrate" /> 入库自动执行 AI 脱水评分与体裁分类</label>
+                <label class="chk-row"><input type="checkbox" id="set-auto-workbench" /> 高密度内容（≥70分）自动送入落地看板</label>
+                <label class="chk-row"><input type="checkbox" id="set-breadth-mode" /> 保护横向视野宽度（跨学科高密内容不误杀）</label>
+                <label class="chk-row"><input type="checkbox" id="set-auto-clean" /> 转写完成后自动清理临时视频释放磁盘</label>
+              </div>
+            </div>
+
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:12px;">2. 大模型引擎（脱水与工作台核查大脑）</div>
+              <div class="form-row-3">
+                <div>
+                  <label class="field-label">接口协议</label>
+                  <select id="set-llm-provider" class="select-full">
+                    <option value="openai_compat">OpenAI 兼容（DeepSeek/千问/智谱/硅基）</option>
+                    <option value="anthropic">Anthropic Claude 原生</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">Base URL</label>
+                  <input type="text" id="set-llm-base" class="input-full" placeholder="https://api.deepseek.com/v1" />
+                </div>
+                <div>
+                  <label class="field-label">模型名称</label>
+                  <input type="text" id="set-llm-model" class="input-full" placeholder="deepseek-chat" />
+                </div>
+              </div>
+              <label class="field-label">API Key（当前：<span id="set-key-hint">未配置</span>；留空则保持原密钥不变）</label>
+              <input type="password" id="set-llm-key" class="input-full" placeholder="粘贴新的 API Key 覆盖保存" />
+            </div>
+
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:12px;">3. 本地语音识别与同步频率</div>
+              <div class="form-row-3">
+                <div>
+                  <label class="field-label">本地 Whisper 模型</label>
+                  <select id="set-whisper" class="select-full">
+                    <option value="small">small（极速）</option>
+                    <option value="medium">medium（推荐）</option>
+                    <option value="large-v3">large-v3（最高精度）</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">自动同步间隔（分钟，0=仅手动）</label>
+                  <input type="number" id="set-poll-min" class="input-full" min="0" max="1440" />
+                </div>
+                <div>
+                  <label class="field-label">单条最大转写时长（分钟）</label>
+                  <input type="number" id="set-max-min" class="input-full" min="5" max="180" />
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- ==================== 视图 2：脱水收件流 ==================== -->
-      <section class="view-panel" id="view-feed">
-        <div class="page-header">
-          <div>
-            <h2>🔥 多源信息脱水收件流</h2>
-            <p class="page-sub">自动过滤低密度水文噪音，将各平台收藏夹与随手分享压缩为可速读、可落地的知识卡片</p>
-          </div>
-          <div class="header-btns">
-            <button class="btn-secondary" id="btn-feed-sync">🔄 同步全部收藏夹</button>
-          </div>
-        </div>
-
-        <!-- 顶部快速粘贴投递栏 -->
-        <div class="omni-bar">
-          <input type="text" id="inp-quick-url" placeholder="粘贴抖音 / B站 / 公众号 / 小红书 / 知乎 / YouTube 分享口令或链接，或直接将音视频/图片文件拖入窗口…" />
-          <label class="file-pick-btn">
-            📎 选择本地文件
-            <input type="file" id="inp-quick-file" multiple hidden />
-          </label>
-          <button class="btn-primary" id="btn-quick-ingest">立即脱水收录</button>
-        </div>
-
-        <!-- 漏斗筛选条 -->
-        <div class="filter-bar">
-          <div class="tier-tabs" id="feed-tier-tabs">
-            <button class="tier-tab active" data-tier="curated">✨ 精选视图（已滤除噪音）</button>
-            <button class="tier-tab" data-tier="high">🔥 高密必看</button>
-            <button class="tier-tab" data-tier="medium">⚡ 15秒速读</button>
-            <button class="tier-tab" data-tier="unrated">⏳ 待 AI 精炼存量</button>
-            <button class="tier-tab" data-tier="low">🗑️ 已折叠低密水文</button>
-          </div>
-          <div class="filter-controls">
-            <select id="flt-platform" class="select-sm">
-              <option value="all">全部来源平台</option>
-              <option value="douyin">抖音</option>
-              <option value="bilibili">B站</option>
-              <option value="wechat">微信公众号</option>
-              <option value="xiaohongshu">小红书</option>
-              <option value="zhihu">知乎</option>
-              <option value="youtube">YouTube</option>
-              <option value="web">网页长文</option>
-              <option value="local">本地文件</option>
-            </select>
-            <select id="flt-ctype" class="select-sm">
-              <option value="all">全部内容体裁</option>
-              <option value="claim_opinion">⚖️ 观点·科普</option>
-              <option value="tutorial_method">🛠️ 教程·实操</option>
-              <option value="tool_project">🚀 工具·项目</option>
-              <option value="insight_cross">🔭 跨界·视野</option>
-            </select>
-            <select id="flt-horizon" class="select-sm">
-              <option value="all">深度 + 宽度</option>
-              <option value="depth">🎯 纵向深耕</option>
-              <option value="breadth">🌍 横向拓宽</option>
-            </select>
-            <input type="search" id="flt-q" class="input-sm search-box" placeholder="全文搜索标题 / 观点 / 原话字稿…" />
-          </div>
-        </div>
-
-        <div class="feed-grid" id="feed-grid"></div>
-      </section>
-
-      <!-- ==================== 视图 3：深度与宽度 ==================== -->
-      <section class="view-panel" id="view-horizon">
-        <div class="page-header">
-          <div>
-            <h2>🧭 知识深度专题与视野宽度图谱</h2>
-            <p class="page-sub">拒绝数百条孤立碎片吃灰：自动按母题聚合成深度专题，单独保留高信噪比跨学科灵感</p>
-          </div>
-          <div class="header-btns">
-            <button class="btn-primary" id="btn-gen-digest">✨ 生成《近期深度与宽度盘点简报》</button>
-          </div>
-        </div>
-
-        <div class="horizon-grid">
-          <div class="horizon-col">
-            <h3 class="block-title">📚 自动聚合深度专题夹（点击可跨篇合成综述）</h3>
-            <div id="topic-clusters" class="clusters-list"></div>
-
-            <h3 class="block-title" style="margin-top:24px;">🌍 横向视野拓宽池（打破信息茧房的高密跨界内容）</h3>
-            <div id="breadth-gems" class="gems-list"></div>
-          </div>
-
-          <div class="horizon-col">
-            <h3 class="block-title">📑 已编纂的体系化专题与周期简报</h3>
-            <div id="synth-reports" class="reports-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 4：渠道与管家 ==================== -->
-      <section class="view-panel" id="view-channels">
-        <div class="page-header">
-          <div>
-            <h2>📡 采集渠道状态与零代码运维管家</h2>
-            <p class="page-sub">所有收藏夹后台静默同步（登录过期亮灯提醒，绝不乱弹窗打断你），一键扫码恢复、清理缓存与备份</p>
-          </div>
-          <div class="header-btns">
-            <button class="btn-secondary" id="btn-login-douyin">📱 抖音扫码重连</button>
-            <button class="btn-secondary" id="btn-login-bili">📺 B站扫码重连</button>
-            <button class="btn-primary" id="btn-sync-all">🔄 立即同步开启渠道</button>
-          </div>
-        </div>
-
-        <!-- 存量数据脱水补齐卡片 -->
-        <div class="maint-banner" id="backfill-banner">
-          <div>
-            <strong>📦 存量知识库 AI 脱水补齐</strong>
-            <p class="muted-sm" id="backfill-desc">正在检查存量待精炼条目…</p>
-          </div>
-          <div class="btn-row">
-            <button class="btn-secondary btn-sm" data-batch="10" onclick="triggerBackfill(10)">精炼 10 条</button>
-            <button class="btn-primary btn-sm" data-batch="30" onclick="triggerBackfill(30)">批量精炼 30 条</button>
-          </div>
-        </div>
-
-        <div class="channels-grid" id="channels-grid"></div>
-
-        <div class="maint-tools-row">
-          <div class="maint-card">
-            <h4>🧹 磁盘空间与缓存管家</h4>
-            <p class="muted-sm">当前临时媒体缓存：<b id="maint-media-mb">0</b> MB · 纯文本笔记库：<b id="maint-vault-mb">0</b> MB</p>
-            <div class="btn-row">
-              <button class="btn-secondary btn-sm" id="btn-purge-media">立即清空临时音视频缓存</button>
-              <button class="btn-ghost btn-sm" id="btn-open-vault">📂 打开本地笔记目录</button>
-            </div>
-          </div>
-          <div class="maint-card">
-            <h4>💾 数据安全备份与手机协同</h4>
-            <p class="muted-sm">局域网手机投递地址：<code id="maint-lan-url">http://127.0.0.1:8795/</code></p>
-            <div class="btn-row">
-              <button class="btn-secondary btn-sm" id="btn-backup-db">一键全量备份数据库与导出快照</button>
-              <button class="btn-ghost btn-sm" id="btn-retry-jobs">重试失败队列任务</button>
-            </div>
-          </div>
-        </div>
-
-        <h3 class="block-title" style="margin-top:20px;">📋 近期后台任务队列与运行日志</h3>
-        <div class="jobs-log-grid">
-          <div class="jobs-box" id="jobs-list"></div>
-          <pre class="log-box" id="server-logs"></pre>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 5：偏好与模型设置 ==================== -->
-      <section class="view-panel" id="view-settings">
-        <div class="page-header">
-          <div>
-            <h2>⚙️ 认知偏好与模型引擎设置</h2>
-            <p class="page-sub">配置你的深耕主题锚点、大模型 API 以及各平台高级 Cookie 兜底</p>
-          </div>
-          <button class="btn-primary" id="btn-save-settings">💾 保存全部设置</button>
-        </div>
-
-        <div class="settings-form">
-          <div class="form-card">
-            <h3>🎯 1. 信息脱水与个人认知锚点</h3>
-            <label class="field-label">长期深耕主题（AI 判断「纵向深度」与高相关度的依据）</label>
-            <textarea id="set-focus-topics" rows="2" class="input-full"></textarea>
-            <div class="switches-grid">
-              <label class="chk-row"><input type="checkbox" id="set-auto-dehydrate" /> 入库自动执行 AI 脱水评分与体裁分类</label>
-              <label class="chk-row"><input type="checkbox" id="set-auto-workbench" /> 高密度内容（≥70分）自动送入落地工作台</label>
-              <label class="chk-row"><input type="checkbox" id="set-breadth-mode" /> 保护横向视野宽度（跨领域高密内容不误杀）</label>
-              <label class="chk-row"><input type="checkbox" id="set-auto-clean" /> 转写完成后立即自动清理临时视频释放硬盘</label>
-            </div>
-          </div>
-
-          <div class="form-card">
-            <h3>🧠 2. AI 大模型接口（脱水与工作台执行大脑）</h3>
-            <div class="form-row-3">
-              <div>
-                <label class="field-label">接口协议</label>
-                <select id="set-llm-provider" class="select-full">
-                  <option value="openai_compat">OpenAI 兼容接口（千问/DeepSeek/智谱/硅基等）</option>
-                  <option value="anthropic">Anthropic Claude 原生接口</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label">Base URL</label>
-                <input type="text" id="set-llm-base" class="input-full" placeholder="https://api.deepseek.com/v1" />
-              </div>
-              <div>
-                <label class="field-label">模型名称</label>
-                <input type="text" id="set-llm-model" class="input-full" placeholder="deepseek-chat / qwen3.8-flash" />
-              </div>
-            </div>
-            <label class="field-label">API Key（当前：<span id="set-key-hint">未配置</span>；留空则保持原密钥不变）</label>
-            <input type="password" id="set-llm-key" class="input-full" placeholder="输入新的 API Key 覆盖，不修改请留空" />
-          </div>
-
-          <div class="form-card">
-            <h3>🎙️ 3. 本地语音识别与定时轮询</h3>
-            <div class="form-row-3">
-              <div>
-                <label class="field-label">本地 Whisper 模型尺寸</label>
-                <select id="set-whisper" class="select-full">
-                  <option value="small">small（极速）</option>
-                  <option value="medium">medium（推荐，已缓存本地）</option>
-                  <option value="large-v3">large-v3（最高精度）</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label">收藏夹自动同步间隔（分钟，0=仅手动）</label>
-                <input type="number" id="set-poll-min" class="input-full" min="0" max="1440" />
-              </div>
-              <div>
-                <label class="field-label">单条视频最大转写时长（分钟）</label>
-                <input type="number" id="set-max-min" class="input-full" min="5" max="180" />
-              </div>
-            </div>
-          </div>
-
-          <div class="form-card">
-            <h3>🔐 4. 平台可选高级凭证（扫码之外的备用兜底）</h3>
-            <label class="field-label">RSS 订阅源列表（每行一个 URL，默认连接本地公众号 wewe-rss）</label>
-            <textarea id="set-rss-feeds" rows="2" class="input-full"></textarea>
-            <label class="field-label">B站 Cookie（含 SESSDATA，支持换行填多账号防风控轮换）</label>
-            <textarea id="set-bili-cookie" rows="2" class="input-full" placeholder="SESSDATA=xxx; bili_jct=yyy"></textarea>
-            <div class="form-row-2">
-              <div>
-                <label class="field-label">小红书 Cookie（可选，遇登录墙时提升抓取率）</label>
-                <input type="text" id="set-xhs-cookie" class="input-full" />
-              </div>
-              <div>
-                <label class="field-label">知乎 Cookie（可选，遇安全验证时使用）</label>
-                <input type="text" id="set-zhihu-cookie" class="input-full" />
+            <div class="card-box">
+              <div style="font-weight:700;margin-bottom:12px;">4. 平台可选凭证与 RSS 订阅源</div>
+              <label class="field-label">RSS 订阅源（每行一条，默认连接本地 wewe-rss 公众号服务）</label>
+              <textarea id="set-rss-feeds" rows="2" class="input-full"></textarea>
+              <label class="field-label">B站 Cookie（含 SESSDATA，支持换行填多账号防风控）</label>
+              <textarea id="set-bili-cookie" rows="2" class="input-full"></textarea>
+              <div class="form-row-2">
+                <div>
+                  <label class="field-label">小红书 Cookie（可选）</label>
+                  <input type="text" id="set-xhs-cookie" class="input-full" />
+                </div>
+                <div>
+                  <label class="field-label">知乎 Cookie（可选）</label>
+                  <input type="text" id="set-zhihu-cookie" class="input-full" />
+                </div>
               </div>
             </div>
           </div>
@@ -453,20 +578,20 @@
     </main>
   </div>
 
-  <!-- 投递模态弹窗 -->
+  <!-- 投递模态框 -->
   <div class="modal-backdrop hidden" id="capture-modal">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>📥 投递内容到知枢脱水漏斗</h3>
-        <button class="btn-icon" id="btn-close-capture">✕</button>
+        <div style="font-weight:700;font-size:15px;">投递内容到知枢脱水漏斗</div>
+        <button class="icon-btn" id="btn-close-capture"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
-      <p class="muted-sm">可直接粘贴整段手机分享口令（支持一次粘贴多条抖音、B站、公众号、小红书、知乎、YouTube链接）：</p>
-      <textarea id="modal-capture-text" rows="5" class="input-full" placeholder="例如：7.25 复制打开抖音，看看【某某的作品】https://v.douyin.com/xxxx/ 或 https://www.bilibili.com/video/BVxxxx"></textarea>
+      <p class="muted-sm" style="margin-bottom:8px;">支持直接粘贴手机分享口令（抖音、B站、公众号、小红书、知乎、YouTube，一次可粘贴多条）：</p>
+      <textarea id="modal-capture-text" rows="5" class="input-full" placeholder="直接粘贴整段分享口令或链接…"></textarea>
       <div class="modal-foot">
-        <label class="chk-row"><input type="checkbox" id="modal-force" /> 强制重新抓取与脱水（覆盖已有记录）</label>
+        <label class="chk-row"><input type="checkbox" id="modal-force" /> 强制重新抓取与脱水</label>
         <div class="btn-row">
           <button class="btn-ghost" id="btn-cancel-capture">取消</button>
-          <button class="btn-primary" id="btn-submit-capture">开始脱水收录</button>
+          <button class="btn-primary" id="btn-submit-capture">立即脱水收录</button>
         </div>
       </div>
     </div>

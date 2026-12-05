@@ -196,10 +196,17 @@ class Store:
         with _lock:
             self.con.execute("PRAGMA journal_mode=WAL")
             self.con.executescript(SCHEMA)
+            self._migrate_columns()
             self._init_fts()
             self.con.commit()
             if auto_migrate_legacy and self.db_path == config.DB_PATH:
                 self.import_legacy_mkb_if_needed()
+
+    def _migrate_columns(self):
+        """幂等列迁移：增量补充 is_read（15秒速读卡已阅归档状态）。"""
+        cols = {r[1] for r in self.con.execute("PRAGMA table_info(records)")}
+        if "is_read" not in cols:
+            self.con.execute("ALTER TABLE records ADD COLUMN is_read INTEGER DEFAULT 0")
 
     def _init_fts(self):
         row = self.con.execute(
@@ -510,6 +517,7 @@ class Store:
                     (rec.record_id,),
                 )
             ]
+        rec.extra["_is_read"] = bool(d.get("is_read"))
         return rec
 
     def get(self, record_id: str, with_segments: bool = True) -> Record | None:
@@ -544,9 +552,12 @@ class Store:
         q: str | None = None,
         starred_only: bool = False,
         exclude_low: bool = False,
+        vocab_mode: str = "exclude",  # exclude | only | all
+        unread_only: bool = False,
         limit: int = 120,
         offset: int = 0,
     ) -> list[Record]:
+        vocab_sql = "(source = 'codex-vocab' OR category = '语言与词汇积累')"
         if q and q.strip():
             hits = self.search(q.strip(), limit=limit)
             ids = [h["record_id"] for h in hits]
@@ -561,6 +572,12 @@ class Store:
         else:
             sql = "SELECT * FROM records WHERE 1=1"
             args: list = []
+            if vocab_mode == "exclude":
+                sql += f" AND NOT {vocab_sql}"
+            elif vocab_mode == "only":
+                sql += f" AND {vocab_sql}"
+            if unread_only:
+                sql += " AND COALESCE(is_read, 0) = 0"
             if tier and tier != "all":
                 sql += " AND density_tier=?"
                 args.append(tier)
@@ -639,6 +656,40 @@ class Store:
                 )
             self.con.commit()
             return cur.rowcount > 0
+
+    def set_read_state(self, record_id: str, is_read: bool = True) -> bool:
+        with _lock:
+            cur = self.con.execute(
+                "UPDATE records SET is_read=?, updated_at=? WHERE record_id=?",
+                (1 if is_read else 0, now_iso(), record_id),
+            )
+            self.con.commit()
+            return cur.rowcount > 0
+
+    def rescue_from_noise(self, record_id: str) -> bool:
+        """将低密度折叠条里的误杀条目捞回精选（提升为 medium 并移出噪音区）。"""
+        with _lock:
+            cur = self.con.execute(
+                "UPDATE records SET density_tier='medium', density_score=MAX(density_score, 55), "
+                "noise_reason='', is_read=0, updated_at=? WHERE record_id=?",
+                (now_iso(), record_id),
+            )
+            self.con.commit()
+            return cur.rowcount > 0
+
+    def record_step_counts(self) -> dict[str, dict]:
+        """批量查询每条记录的步骤完成进度与交付成果数，供看板进度条使用。"""
+        out: dict[str, dict] = {}
+        for r in self.con.execute(
+            "SELECT record_id, COUNT(*) AS total, SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done "
+            "FROM action_steps GROUP BY record_id"
+        ):
+            out[r["record_id"]] = {"steps_total": r["total"], "steps_done": r["done"] or 0, "deliverables": 0}
+        for r in self.con.execute(
+            "SELECT record_id, COUNT(*) AS c FROM deliverables WHERE record_id IS NOT NULL GROUP BY record_id"
+        ):
+            out.setdefault(r["record_id"], {"steps_total": 0, "steps_done": 0, "deliverables": 0})["deliverables"] = r["c"]
+        return out
 
     def toggle_star(self, record_id: str) -> bool:
         with _lock:
@@ -836,6 +887,17 @@ class Store:
         steps_done = self.con.execute("SELECT COUNT(*) c FROM action_steps WHERE status='done'").fetchone()["c"]
         deliv_cnt = self.con.execute("SELECT COUNT(*) c FROM deliverables").fetchone()["c"]
         total = sum(tiers.values())
+        vocab_cnt = self.con.execute(
+            "SELECT COUNT(*) c FROM records WHERE source='codex-vocab' OR category='语言与词汇积累'"
+        ).fetchone()["c"]
+        unrated_main = self.con.execute(
+            "SELECT COUNT(*) c FROM records WHERE density_tier='unrated' "
+            "AND NOT (source='codex-vocab' OR category='语言与词汇积累')"
+        ).fetchone()["c"]
+        low_main = self.con.execute(
+            "SELECT COUNT(*) c FROM records WHERE density_tier='low' "
+            "AND NOT (source='codex-vocab' OR category='语言与词汇积累')"
+        ).fetchone()["c"]
 
         media_bytes = sum(
             f.stat().st_size for f in config.MEDIA_DIR.rglob("*") if f.is_file()
@@ -846,6 +908,10 @@ class Store:
 
         return {
             "total_records": total,
+            "main_records": max(0, total - vocab_cnt),
+            "vocab_records": vocab_cnt,
+            "unrated_main": unrated_main,
+            "low_main": low_main,
             "tiers": tiers,
             "platforms": plats,
             "content_types": ctypes,

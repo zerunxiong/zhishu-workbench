@@ -268,9 +268,9 @@ def ingest_batch(raw_input_or_list, *, store: Store | None = None, do_dehydrate:
 
 
 def backfill_dehydrate(store: Store | None = None, limit: int = 15, log=print) -> dict:
-    """对存量尚未经过大模型精炼（density_tier='unrated'）的记录按批补做脱水评分与体裁分类。"""
+    """对存量尚未经过大模型精炼（density_tier='unrated'，自动跳过英语词汇子库）的记录按批补做脱水评分与体裁分类。"""
     st = store or Store()
-    rows = st.list_records(tier="unrated", limit=limit)
+    rows = st.list_records(tier="unrated", vocab_mode="exclude", limit=limit)
     done = 0
     errors = []
     for r in rows:
@@ -284,5 +284,8 @@ def backfill_dehydrate(store: Store | None = None, limit: int = 15, log=print) -
         st.upsert(full)
         _post_dehydrate_hooks(st, full)
         done += 1
-    remaining = st.con.execute("SELECT COUNT(*) c FROM records WHERE density_tier='unrated'").fetchone()["c"]
+    remaining = st.con.execute(
+        "SELECT COUNT(*) c FROM records WHERE density_tier='unrated' "
+        "AND NOT (source='codex-vocab' OR category='语言与词汇积累')"
+    ).fetchone()["c"]
     return {"processed": done, "remaining_unrated": remaining, "errors": errors}
