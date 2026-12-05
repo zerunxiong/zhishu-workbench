@@ -29,6 +29,7 @@ const state = {
 const PLAT = {
   douyin: "抖音", bilibili: "B站", wechat: "公众号", xiaohongshu: "小红书",
   zhihu: "知乎", youtube: "YouTube", web: "网页", local: "本地",
+  notice: "群通知", xianyu: "闲鱼监控",
 };
 
 const TIER = {
@@ -120,6 +121,7 @@ function switchView(viewName) {
   if (viewName === "kanban") loadKanban();
   if (viewName === "archive") loadArchive();
   if (viewName === "horizon") loadHorizon();
+  if (viewName === "xianyu") loadXianyu();
   if (viewName === "channels") loadChannels();
   if (viewName === "settings") loadSettings();
 }
@@ -137,6 +139,14 @@ async function pollSummary() {
       const gov = await api("/api/gtd/overview");
       const bg = document.getElementById("badge-gtd");
       if (bg) bg.textContent = gov.counts?.inbox ?? 0;
+    } catch (_) {}
+    try {
+      const xy = await api("/api/xianyu/watches");
+      const bxy = document.getElementById("badge-xy");
+      if (bxy) {
+        const matched = (xy.items || []).filter((x) => x.status === "matched").length;
+        bxy.textContent = matched > 0 ? `${matched}命中` : (xy.items || []).length;
+      }
     } catch (_) {}
 
     const w = d.worker || {};
@@ -212,9 +222,17 @@ async function loadBriefing() {
   document.getElementById("brief-sub").textContent =
     `综合馆藏 ${st.main_records ?? 0} 条 · 已自动挡掉 ${st.low_main ?? 0} 条低密水文 · 手头待推进 ${st.workbench_open ?? 0} 项课题`;
 
-  // 温和内联提示条 (Q9-A)
+  // 温和内联提示条 (Q9-A) + 闲鱼好价命中提醒
   const alertsEl = document.getElementById("briefing-alerts");
-  alertsEl.innerHTML = (d.alerts || [])
+  const allAlerts = [...(d.alerts || [])];
+  (d.xianyu_matched || []).forEach((w) => {
+    allAlerts.unshift({
+      message: `闲鱼条件命中：${w.title}（${w.match_reason || "已满足预算与成色要求"}）`,
+      action_label: "去闲鱼监控查看",
+      action_target: "xianyu",
+    });
+  });
+  alertsEl.innerHTML = allAlerts
     .map(
       (a) => `
       <div class="alert-bar">
@@ -450,7 +468,20 @@ function renderStudioTranscript(rec, kw = "") {
   const f = (kw || "").trim().toLowerCase();
   if (rec.segments && rec.segments.length) {
     const arr = f ? rec.segments.filter((s) => (s.text || "").toLowerCase().includes(f)) : rec.segments;
-    el.innerHTML = arr.map((s) => `<div style="margin-bottom:5px;"><span class="seg-ts">${fmtSec(s.start)}</span>${esc(s.text)}</div>`).join("");
+    el.innerHTML = arr
+      .map((s) => {
+        const sec = Math.max(0, Math.floor(s.start || 0));
+        let tsHtml = `<span class="seg-ts">${fmtSec(s.start)}</span>`;
+        if (rec.source_url && rec.platform === "bilibili") {
+          const sep = rec.source_url.includes("?") ? "&" : "?";
+          tsHtml = `<a class="seg-ts" href="${esc(rec.source_url)}${sep}t=${sec}" target="_blank" rel="noopener" title="点击跳转到 B 站原片对应秒数">${fmtSec(s.start)}</a>`;
+        } else if (rec.source_url && rec.platform === "youtube") {
+          const sep = rec.source_url.includes("?") ? "&" : "?";
+          tsHtml = `<a class="seg-ts" href="${esc(rec.source_url)}${sep}t=${sec}s" target="_blank" rel="noopener" title="点击跳转到 YouTube 对应秒数">${fmtSec(s.start)}</a>`;
+        }
+        return `<div style="margin-bottom:5px;">${tsHtml}${esc(s.text)}</div>`;
+      })
+      .join("");
   } else {
     el.textContent = rec.transcript || "暂无原文字稿";
   }
@@ -811,15 +842,14 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("click", () => switchView(b.dataset.view));
   });
 
-  // 简报快速投递与低密抽屉
+  // 简报快速投递与低密抽屉（三轨统一反馈）
   const briefIngest = async () => {
     const inp = document.getElementById("inp-brief-url");
     const v = inp.value.trim();
-    if (!v) return toast("请先粘贴链接或分享口令", true);
+    if (!v) return toast("请粘贴链接、群通知文本或闲鱼预算条件", true);
     inp.value = "";
-    await api("/api/ingest", { method: "POST", body: { input: v, source: "briefing" } });
-    toast("已送入后台脱水队列");
-    pollSummary();
+    const resp = await api("/api/ingest", { method: "POST", body: { input: v, source: "briefing" } });
+    handleSmartIngestResponse(resp);
   };
   document.getElementById("btn-brief-ingest").addEventListener("click", briefIngest);
   document.getElementById("inp-brief-url").addEventListener("keydown", (e) => { if (e.key === "Enter") briefIngest(); });
@@ -975,12 +1005,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-cancel-capture").addEventListener("click", closeM);
   document.getElementById("btn-submit-capture").addEventListener("click", async () => {
     const v = document.getElementById("modal-capture-text").value.trim();
-    if (!v) return toast("请输入有效链接或口令", true);
-    await api("/api/ingest", { method: "POST", body: { input: v, force: document.getElementById("modal-force").checked, source: "modal" } });
+    if (!v) return toast("请输入有效链接、群通知或闲鱼条件", true);
+    const resp = await api("/api/ingest", { method: "POST", body: { input: v, force: document.getElementById("modal-force").checked, source: "modal" } });
     document.getElementById("modal-capture-text").value = "";
     closeM();
-    toast("已送入后台脱水队列");
-    pollSummary();
+    handleSmartIngestResponse(resp);
   });
 
   // 全局文件拖拽
@@ -993,10 +1022,129 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 首次启动加载「今日知枢简报」
   bindGtdEvents();
+  bindXianyuEvents();
   pollSummary();
   loadBriefing();
   setInterval(pollSummary, 4000);
 });
+
+function handleSmartIngestResponse(resp) {
+  const tr = resp?.result?.track;
+  if (tr === "notice") {
+    const n = resp.result.notice || {};
+    toast(`群通知已解析（${n.primary_due_date ? "截止 " + n.primary_due_date : "已带原文依据"}），已生成 GTD 待办草稿`);
+    if (state.view === "briefing") loadBriefing();
+    if (state.view === "gtd") loadGtd();
+  } else if (tr === "xianyu") {
+    const w = resp.result.watch || {};
+    toast(w.status === "matched" ? `闲鱼好价立即命中：${w.title}！已推入高优提醒` : `已加入闲鱼监控并保存挂牌快照：${w.title}`);
+    if (state.view === "xianyu") loadXianyu();
+    if (state.view === "briefing") loadBriefing();
+  } else {
+    toast("已送入后台脱水队列（视频将保留时间戳并可一键拆解周末行动）");
+  }
+  pollSummary();
+}
+
+// ==================== 闲鱼条件监控与快照面板 ====================
+async function loadXianyu() {
+  const d = await api("/api/xianyu/watches");
+  const items = d.items || [];
+  const box = document.getElementById("xy-grid");
+  if (!items.length) {
+    box.innerHTML = `<div class="card-box muted-sm" style="grid-column:1/-1;text-align:center;padding:36px;">暂无闲鱼监控项。在上方添加商品型号与预算，或直接在首页投递闲鱼链接/预算描述。</div>`;
+    return;
+  }
+  box.innerHTML = items
+    .map((w) => {
+      const isHit = w.status === "matched";
+      const snaps = w.snapshots || [];
+      return `
+      <article class="skim-card" style="${isHit ? "border-color:var(--sage);border-width:2px;" : ""}">
+        <div class="skim-head">
+          <div class="skim-badges">
+            <span class="badge ${isHit ? "high" : w.status === "closed" ? "low" : "unrated"}">${isHit ? "命中提醒" : w.status === "closed" ? "已关闭" : "监控中"}</span>
+            ${w.target_price != null ? `<span class="badge plat">预算 ≤ ¥${w.target_price}</span>` : ""}
+            ${w.current_price != null ? `<span class="badge breadth">最新 ¥${w.current_price}</span>` : ""}
+          </div>
+          <span class="muted-sm">快照 ${snaps.length} 次</span>
+        </div>
+        <div style="font-size:15.5px;font-weight:700;">${esc(w.title)}</div>
+        ${w.condition_req ? `<div class="muted-sm">成色/规格要求：${esc(w.condition_req)}</div>` : ""}
+        ${w.match_reason ? `<div class="skim-oneliner">${esc(w.match_reason)}</div>` : ""}
+        ${w.source_url ? `<div class="muted-sm"><a href="${esc(w.source_url)}" target="_blank" rel="noopener">打开闲鱼原链接 ${svg("i-ext")}</a></div>` : ""}
+
+        <div class="step-add" style="margin-top:4px;">
+          <input type="number" id="xyp-${w.id}" class="input-xs" style="width:110px;" placeholder="最新挂牌价 ¥" />
+          <input type="text" id="xyc-${w.id}" class="input-xs" style="flex:1;" placeholder="成色备注（如 95新箱说全）" />
+          <button class="btn-secondary btn-xs" onclick="logXianyuSnap(${w.id})">记快照</button>
+        </div>
+
+        ${snaps.length ? `
+          <details style="font-size:12px;color:var(--ink-sec);margin-top:4px;">
+            <summary style="cursor:pointer;font-weight:600;">查看历史挂牌快照（${snaps.length}）</summary>
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">
+              ${snaps.map((s) => `<div style="display:flex;justify-content:space-between;background:var(--bg-inset);padding:4px 8px;border-radius:5px;"><span>${esc(s.observed_at)} · ${s.price != null ? "¥" + s.price : "未标价"} ${esc(s.condition_text || "")}</span><span style="color:${s.matched ? "var(--sage)" : "var(--ink-muted)"};">${s.matched ? "命中" : "观察"}</span></div>`).join("")}
+            </div>
+          </details>` : ""}
+
+        <div class="skim-foot">
+          <span class="muted-sm">最近巡检：${esc(w.last_checked_at || "-")}</span>
+          <div class="btn-row">
+            ${w.source_url ? `<button class="btn-ghost btn-xs" onclick="refetchXianyu(${w.id}, '${esc(w.source_url)}')">在线刷新</button>` : ""}
+            <button class="btn-ghost btn-xs" onclick="deleteXianyu(${w.id})">删除</button>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join("");
+}
+
+async function logXianyuSnap(wid) {
+  const p = document.getElementById(`xyp-${wid}`)?.value;
+  const c = document.getElementById(`xyc-${wid}`)?.value?.trim() || "";
+  if (!p) return toast("请输入当前观察到的挂牌价", true);
+  const r = await api("/api/xianyu/snapshot", { method: "POST", body: { watch_id: wid, price: Number(p), condition_text: c } });
+  toast(r.watch?.status === "matched" ? "条件命中！已自动推送 GTD 高优提醒" : "已保存本次挂牌快照");
+  loadXianyu();
+  pollSummary();
+}
+
+async function refetchXianyu(wid, url) {
+  toast("正在在线刷新闲鱼挂牌快照…");
+  await api("/api/xianyu/snapshot", { method: "POST", body: { watch_id: wid, source_url: url, refetch: true } });
+  loadXianyu();
+  pollSummary();
+}
+
+async function deleteXianyu(wid) {
+  await api("/api/xianyu/watch/delete", { method: "POST", body: { watch_id: wid } });
+  loadXianyu();
+  pollSummary();
+}
+
+function bindXianyuEvents() {
+  const btn = document.getElementById("btn-xy-add");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const title = document.getElementById("xy-title").value.trim();
+    if (!title) return toast("请填写商品型号或关键词", true);
+    const tp = document.getElementById("xy-target").value;
+    await api("/api/xianyu/watch", {
+      method: "POST",
+      body: {
+        title,
+        target_price: tp ? Number(tp) : null,
+        condition_req: document.getElementById("xy-cond").value.trim(),
+        source_url: document.getElementById("xy-url").value.trim(),
+      },
+    });
+    ["xy-title", "xy-target", "xy-cond", "xy-url"].forEach((id) => (document.getElementById(id).value = ""));
+    toast("已添加闲鱼条件监控");
+    loadXianyu();
+    pollSummary();
+  });
+}
 
 // ==================== Mindwtr GTD 信息处理中心前端逻辑 ====================
 const ENERGY_LBL = { low: "低精力", medium: "中精力", high: "高精力" };

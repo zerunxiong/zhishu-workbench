@@ -240,6 +240,140 @@ def _post_dehydrate_hooks(store: Store, rec: Record):
             store.add_action_step(rec.record_id, title=st_txt, sort_order=idx)
 
 
+def ingest_smart(raw_input: str, *, store: Store | None = None, do_dehydrate: bool | None = None,
+                 force: bool = False, source: str = "manual", interactive: bool = False,
+                 log=print) -> dict:
+    """统一三轨智能收件入口（手机/网页/剪贴板共用同一投递口，各自保留原出处）：
+    1) 闲鱼链接或预算条件 → 创建闲鱼监控项 + 挂牌快照 + 条件命中提醒
+    2) 群通知/日程纯文本 → 区分开售/截止/活动/提醒 + 原文依据 → GTD 待办草稿
+    3) 视频/图文/公众号/网页/本地文件 → 转写/字幕 + 脱水 + 周末照着做
+    """
+    import hashlib
+    from . import notice, xianyu
+
+    st = store or Store()
+    raw = (raw_input or "").strip()
+    if not raw:
+        return {"track": "empty", "ok": [], "failed": []}
+
+    # 轨道 1：闲鱼链接或购买预算条件
+    if xianyu.is_xianyu_input(raw):
+        parsed = xianyu.parse_xianyu_input(raw)
+        snap = xianyu.fetch_xianyu_snapshot(parsed["source_url"]) if parsed["source_url"] else {}
+        title = snap.get("title") or parsed["title"]
+        obs_price = snap.get("price") if snap.get("price") is not None else parsed["current_price"]
+        cond_txt = snap.get("condition_text") or parsed["condition_req"]
+        final_url = snap.get("source_url") or parsed["source_url"]
+
+        pid = hashlib.sha1((final_url or raw).encode("utf-8")).hexdigest()[:16]
+        rec = Record(
+            record_id=f"xianyu_{pid}",
+            platform="xianyu",
+            platform_id=pid,
+            source_url=final_url,
+            title=title,
+            author="闲鱼挂牌监控",
+            media_type="note",
+            status="text",
+            text_source="xianyu_watch",
+            density_score=80,
+            density_tier="high",
+            content_type="tool_project",
+            horizon_dim="depth",
+            one_liner=(
+                f"预算 ≤ ¥{parsed['target_price']:g}" if parsed["target_price"] else "闲鱼持续观察中"
+            ) + (f" · 当前 ¥{obs_price:g}" if obs_price is not None else "") + (f" · {cond_txt}" if cond_txt else ""),
+            category="闲鱼好物监控",
+            tags=["闲鱼监控"],
+            summary=snap.get("fetch_note") or raw,
+            transcript=raw,
+            source=source,
+            extra={"xianyu": parsed, "snapshot": snap},
+        )
+        st.upsert(rec)
+        watch = st.create_xianyu_watch(
+            title=title,
+            keyword=parsed["keyword"],
+            source_url=final_url,
+            target_price=parsed["target_price"],
+            current_price=obs_price,
+            condition_req=parsed["condition_req"],
+            spec_notes=snap.get("fetch_note") or "",
+            record_id=rec.record_id,
+        )
+        if obs_price is not None or final_url:
+            watch = st.add_xianyu_snapshot(
+                watch["id"],
+                title=title,
+                price=obs_price,
+                condition_text=cond_txt,
+                spec_text=raw[:200],
+                source_url=final_url,
+            )
+        return {"track": "xianyu", "ok": [rec.to_dict(include_transcript=False)], "watch": watch, "failed": []}
+
+    # 轨道 2：无 URL 的群通知 / DDL 日程纯文本
+    srcs = adapters.extract_sources(raw)
+    has_known_source = any(adapters.pick(s) is not None for s in srcs)
+    if not has_known_source and notice.looks_like_notice(raw):
+        parsed = notice.parse_notice(raw)
+        pid = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+        rec = Record(
+            record_id=f"notice_{pid}",
+            platform="notice",
+            platform_id=pid,
+            source_url="",
+            title=parsed["title"],
+            author="群通知 / 日程提取",
+            media_type="note",
+            status="text",
+            text_source="notice_text",
+            density_score=85,
+            density_tier="high",
+            content_type="tutorial_method",
+            horizon_dim="depth",
+            one_liner=parsed["one_liner"],
+            category="通知与截止日程",
+            tags=["群通知", "DDL"],
+            summary=f"原文依据：{parsed['primary_evidence']}",
+            key_points=[
+                f"[{d['kind_label']}] {d['date']}{' ' + d['time'] if d['time'] else ''} —— 依据：「{d['evidence_quote']}」"
+                for d in parsed["typed_dates"]
+            ],
+            workbench_state="inbox",
+            transcript=raw,
+            source=source,
+            extra={"notice": parsed},
+        )
+        st.upsert(rec)
+        # 自动生成带原文依据与准确 deadline（绝不混用演出/活动时间）的 GTD 待办草稿！
+        notes_lines = [f"原文依据：{parsed['primary_evidence']}"]
+        for td in parsed["typed_dates"]:
+            notes_lines.append(f"- [{td['kind_label']}] {td['date']} {td['time']}（{td['raw_expr']}）")
+        if parsed["location"]:
+            notes_lines.append(f"- 地点：{parsed['location']}")
+        gtd_task = st.create_gtd_task(
+            title=parsed["title"],
+            notes="\n".join(notes_lines),
+            status="inbox",
+            record_id=rec.record_id,
+            contexts=["@电脑"],
+            tags=["群通知"],
+            priority="high" if parsed["deadline_date"] else "medium",
+            due_date=parsed["primary_due_date"],
+            est_minutes=15,
+        )
+        return {"track": "notice", "ok": [rec.to_dict(include_transcript=False)], "notice": parsed, "gtd_task": gtd_task, "failed": []}
+
+    # 轨道 3：常规多平台视频/图文/文章/本地文件
+    res = ingest_batch(
+        raw, store=st, do_dehydrate=do_dehydrate, force=force,
+        source=source, interactive=interactive, log=log,
+    )
+    res["track"] = "media"
+    return res
+
+
 def ingest_batch(raw_input_or_list, *, store: Store | None = None, do_dehydrate: bool | None = None,
                  force: bool = False, source: str = "manual", interactive: bool = False,
                  log=print) -> dict:

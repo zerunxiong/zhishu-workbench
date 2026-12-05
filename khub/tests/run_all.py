@@ -192,13 +192,64 @@ def test_mindwtr_gtd():
     print("  [OK] Mindwtr GTD 自然语言快录、串行/并行项目聚焦、精力过滤与周回顾")
 
 
+def test_three_acceptance_flows():
+    """直接验收三条核心端到端场景（群通知多时间防误判 / 视频周末照着做 / 闲鱼快照条件命中）。"""
+    from datetime import date
+    from khub import notice
+
+    # 1) 群通知防误判：演出时间(12月15日)先出现，报名截止(12月11日)后出现，必须把 12-11 当主截止日！
+    raw_notice = "【学院演出通知】冬季音乐会将于 12月15日 19:30 在大礼堂举行，请有意参加的同学于 12月11日（本周五）18:00 前提交报名表。"
+    p_notice = notice.parse_notice(raw_notice, ref_date=date(2026, 12, 6))
+    assert p_notice["event_date"] == "2026-12-15", p_notice
+    assert p_notice["deadline_date"] == "2026-12-11", p_notice
+    assert p_notice["primary_due_date"] == "2026-12-11", p_notice
+    assert "提交报名表" in p_notice["primary_evidence"], p_notice
+
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(db_path=Path(td) / "accept.db", auto_migrate_legacy=False)
+
+        # 统一收件口走轨道 2：群通知 → 自动生成带原文依据与准确截止日的 GTD 草稿
+        r1 = pipeline.ingest_smart(raw_notice, store=st, source="phone_test")
+        assert r1["track"] == "notice"
+        assert r1["gtd_task"]["due_date"] == "2026-12-11"
+        assert "原文依据" in r1["gtd_task"]["notes"]
+
+        # 统一收件口走轨道 1：闲鱼预算条件 → 保留快照 → 价格跌破 2000 且成色命中即触发高优提醒
+        r3 = pipeline.ingest_smart("这款索尼 ZV-E10 相机预算 2000 元，95新以上有合适的再提醒我", store=st, source="phone_test")
+        assert r3["track"] == "xianyu"
+        wid = r3["watch"]["id"]
+        w_high = st.add_xianyu_snapshot(wid, price=2350, condition_text="95新")
+        assert w_high["status"] == "watching"
+        w_hit = st.add_xianyu_snapshot(wid, price=1899, condition_text="95新箱说全")
+        assert w_hit["status"] == "matched" and len(w_hit["snapshots"]) == 2
+        gtd_focus = st.gtd_overview()["focus"]
+        assert any("闲鱼好价命中" in t["title"] for t in gtd_focus), gtd_focus
+
+        # 验收链 2：视频保留时间戳 → 一键转 GTD 串行项目进入今日聚焦
+        vrec = Record(
+            record_id="bilibili_BV1weekend99", platform="bilibili", platform_id="BV1weekend99",
+            source_url="https://www.bilibili.com/video/BV1weekend99",
+            title="周末实操：30分钟搭好家庭知识库", status="text", density_score=88, density_tier="high",
+            transcript="第一步准备目录，第二步导入数据。",
+            segments=[Segment(12.0, 28.0, "第一步准备目录"), Segment(30.0, 55.0, "第二步导入数据")],
+        )
+        st.upsert(vrec, write_md=False)
+        st.add_action_step(vrec.record_id, "周末步骤1：准备本地目录")
+        st.add_action_step(vrec.record_id, "周末步骤2：导入存量数据")
+        res_proj = st.push_record_steps_to_gtd_project(vrec.record_id, mode="sequential")
+        assert res_proj["tasks_created"] == 2
+        st.con.close()
+    print("  [OK] 三条核心验收链（群通知多时间防误判 / 视频周末照着做 / 闲鱼快照条件命中）")
+
+
 def run_all_tests() -> bool:
     print("=== 运行知枢工作台自动化测试套件 ===")
     test_adapters_and_extract()
     test_store_dehydrator_and_workbench()
     test_mindwtr_gtd()
+    test_three_acceptance_flows()
     test_http_api()
-    print("=== ALL TESTS PASSED (4/4 模块全绿) ===")
+    print("=== ALL TESTS PASSED (5/5 模块全绿) ===")
     return True
 
 

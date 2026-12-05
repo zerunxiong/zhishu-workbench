@@ -105,7 +105,7 @@ def _execute_job(st: Store, job: dict):
 
     try:
         if kind == "ingest":
-            res = pipeline.ingest_batch(
+            res = pipeline.ingest_smart(
                 payload.get("input") or "",
                 store=st,
                 force=bool(payload.get("force")),
@@ -343,6 +343,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "picks": picks,
                     "active_tasks": active_tasks,
                     "folded_low": folded_low,
+                    "xianyu_matched": st.list_xianyu_watches(status="matched"),
                     "alerts": _build_health_alerts(st, s, ws),
                 })
 
@@ -375,6 +376,9 @@ class KHubHandler(BaseHTTPRequestHandler):
                         project_id=int(pid) if (pid and pid.isdigit()) else None,
                     )
                 })
+
+            if path == "/api/xianyu/watches":
+                return self._send_json({"items": st.list_xianyu_watches(status=q1("status"))})
 
             if path == "/api/records":
                 rows = st.list_records(
@@ -475,12 +479,22 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/ingest":
                 raw_in = (body.get("input") or "").strip()
                 if not raw_in:
-                    return self._send_json({"error": "请输入分享链接、口令或文件路径"}, 400)
+                    return self._send_json({"error": "请输入链接、群通知文本、闲鱼条件或文件路径"}, 400)
                 if body.get("sync_now"):
-                    res = pipeline.ingest_batch(
+                    res = pipeline.ingest_smart(
                         raw_in, store=st, force=bool(body.get("force")),
                         source=body.get("source") or "ui", interactive=False, log=app_log,
                     )
+                    return self._send_json({"queued": False, "result": res})
+                # 群通知与闲鱼条件解析是毫秒级，直接同步入库立刻回馈结果！
+                from . import notice, xianyu
+                if xianyu.is_xianyu_input(raw_in) or (
+                    not any(
+                        __import__("khub.adapters", fromlist=["pick"]).pick(s)
+                        for s in __import__("khub.adapters", fromlist=["extract_sources"]).extract_sources(raw_in)
+                    ) and notice.looks_like_notice(raw_in)
+                ):
+                    res = pipeline.ingest_smart(raw_in, store=st, source=body.get("source") or "ui", log=app_log)
                     return self._send_json({"queued": False, "result": res})
                 idem = None if body.get("force") else f"ingest:{hash(raw_in)}"
                 jid, reused = enqueue_job("ingest", {
@@ -675,6 +689,44 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/gtd/review":
                 rev = st.save_gtd_review(body.get("notes") or "")
                 return self._send_json({"ok": True, "review": rev})
+
+            # ---- 闲鱼监控与挂牌快照接口
+            if path == "/api/xianyu/watch":
+                if body.get("watch_id"):
+                    w = st.update_xianyu_watch(int(body["watch_id"]), body)
+                    return self._send_json({"ok": bool(w), "watch": w})
+                w = st.create_xianyu_watch(
+                    title=body.get("title") or "闲鱼监控商品",
+                    keyword=body.get("keyword") or "",
+                    source_url=body.get("source_url") or "",
+                    target_price=float(body["target_price"]) if body.get("target_price") not in (None, "") else None,
+                    current_price=float(body["current_price"]) if body.get("current_price") not in (None, "") else None,
+                    condition_req=body.get("condition_req") or "",
+                    spec_notes=body.get("spec_notes") or "",
+                )
+                return self._send_json({"ok": True, "watch": w})
+
+            if path == "/api/xianyu/snapshot":
+                from .xianyu import fetch_xianyu_snapshot
+                wid = int(body["watch_id"])
+                price = float(body["price"]) if body.get("price") not in (None, "") else None
+                cond = body.get("condition_text") or ""
+                spec = body.get("spec_text") or ""
+                url = body.get("source_url") or ""
+                title = body.get("title") or ""
+                if body.get("refetch") and url:
+                    snap = fetch_xianyu_snapshot(url)
+                    price = snap.get("price") if price is None else price
+                    cond = snap.get("condition_text") or cond
+                    title = snap.get("title") or title
+                w = st.add_xianyu_snapshot(
+                    wid, title=title, price=price, condition_text=cond, spec_text=spec, source_url=url
+                )
+                return self._send_json({"ok": True, "watch": w})
+
+            if path == "/api/xianyu/watch/delete":
+                ok = st.delete_xianyu_watch(int(body["watch_id"]))
+                return self._send_json({"ok": ok})
 
             if path == "/api/topics/digest":
                 res = weaver.generate_horizon_digest(st)

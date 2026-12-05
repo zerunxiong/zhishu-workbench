@@ -40,6 +40,7 @@
     <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
   </svg>
 
   <!-- 全局文件拖拽遮罩 -->
@@ -91,6 +92,11 @@
           <svg class="ic"><use href="#i-compass"/></svg>
           <span class="nav-label">深度与宽度</span>
         </button>
+        <button class="nav-item" data-view="xianyu" title="闲鱼好价与条件监控">
+          <svg class="ic"><use href="#i-tag"/></svg>
+          <span class="nav-label">闲鱼监控</span>
+          <span class="nav-badge muted" id="badge-xy">0</span>
+        </button>
         <button class="nav-item" data-view="channels" title="采集渠道与管家">
           <svg class="ic"><use href="#i-radio"/></svg>
           <span class="nav-label">渠道与管家</span>
@@ -138,15 +144,15 @@
             </div>
           </div>
 
-          <!-- 居中快速投递条 -->
+          <!-- 居中快速投递条（三轨统一入口） -->
           <div class="omni-capture">
-            <input type="text" id="inp-brief-url" placeholder="粘贴抖音 / B站 / 公众号 / 小红书 / 知乎 / YouTube 链接或分享口令，回车立即脱水…" />
+            <input type="text" id="inp-brief-url" placeholder="统一收件口：粘贴视频/文章链接、群通知原文（自动区分截止与活动时间）、或闲鱼链接与预算条件…" />
             <label class="file-chip">
               <svg class="ic ic-sm"><use href="#i-paperclip"/></svg>
               <span>本地文件</span>
               <input type="file" id="inp-brief-file" multiple hidden />
             </label>
-            <button class="btn-primary btn-sm" id="btn-brief-ingest">脱水收录</button>
+            <button class="btn-primary btn-sm" id="btn-brief-ingest">智能收件</button>
           </div>
 
           <!-- 区块 1：今日 15 秒速读精选 -->
@@ -605,6 +611,8 @@
                 <option value="zhihu">知乎</option>
                 <option value="youtube">YouTube</option>
                 <option value="web">网页</option>
+                <option value="notice">群通知/DDL</option>
+                <option value="xianyu">闲鱼监控</option>
                 <option value="local">本地</option>
               </select>
               <select id="arc-ctype" class="select-sm">
@@ -649,6 +657,33 @@
               <div id="hz-reports" style="display:flex;flex-direction:column;gap:12px;"></div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 5.5：闲鱼好物与条件监控 (ai-goofish-monitor 移植) ==================== -->
+      <section class="view-panel" id="view-xianyu">
+        <div class="container-editorial">
+          <div class="page-head">
+            <div>
+              <h1>闲鱼条件监控与挂牌快照</h1>
+              <p class="sub">记录想买的商品型号、预算上限与成色要求；每次观察保留挂牌快照与原链接，满足条件即触发 GTD 高优提醒</p>
+            </div>
+          </div>
+
+          <div class="card-box" style="margin-bottom:18px;">
+            <div style="font-weight:700;margin-bottom:10px;">新增闲鱼监控规则（也可直接在首页统一投递口粘贴闲鱼口令或预算描述）</div>
+            <div class="form-row-3" style="margin-bottom:8px;">
+              <input type="text" id="xy-title" class="input-sm" placeholder="商品型号/关键词（如：索尼 ZV-E10 相机）" />
+              <input type="number" id="xy-target" class="input-sm" placeholder="心理预算上限（元，如 2000）" />
+              <input type="text" id="xy-cond" class="input-sm" placeholder="成色/规格要求（如：95新/箱说全）" />
+            </div>
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="xy-url" class="input-sm" style="flex:1;" placeholder="可选：粘贴闲鱼商品链接（goofish.com / m.tb.cn）" />
+              <button class="btn-primary btn-sm" id="btn-xy-add">添加监控</button>
+            </div>
+          </div>
+
+          <div class="skim-grid" id="xy-grid"></div>
         </div>
       </section>
 

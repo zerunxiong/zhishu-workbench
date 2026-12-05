@@ -171,6 +171,38 @@ CREATE TABLE IF NOT EXISTS gtd_reviews (
   stats_json TEXT DEFAULT '{}',
   created_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS xianyu_watches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  keyword TEXT DEFAULT '',
+  source_url TEXT DEFAULT '',
+  target_price REAL,
+  current_price REAL,
+  condition_req TEXT DEFAULT '',
+  spec_notes TEXT DEFAULT '',
+  status TEXT DEFAULT 'watching',
+  match_reason TEXT DEFAULT '',
+  record_id TEXT DEFAULT '',
+  last_checked_at TEXT DEFAULT '',
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_xy_status ON xianyu_watches(status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS xianyu_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  watch_id INTEGER NOT NULL,
+  title TEXT DEFAULT '',
+  price REAL,
+  condition_text TEXT DEFAULT '',
+  spec_text TEXT DEFAULT '',
+  source_url TEXT DEFAULT '',
+  matched INTEGER DEFAULT 0,
+  match_reason TEXT DEFAULT '',
+  observed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_xys_watch ON xianyu_snapshots(watch_id, id DESC);
 """
 
 RECORD_COLS = (
@@ -1455,3 +1487,129 @@ class Store:
                 "done": len(done_recent),
             },
         }
+
+    # ---------------------------------------------------------- 闲鱼监控与挂牌快照
+    def list_xianyu_watches(self, status: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM xianyu_watches WHERE 1=1"
+        args = []
+        if status and status != "all":
+            sql += " AND status=?"
+            args.append(status)
+        sql += " ORDER BY CASE WHEN status='matched' THEN 0 WHEN status='watching' THEN 1 ELSE 2 END, updated_at DESC"
+        rows = [dict(r) for r in self.con.execute(sql, args)]
+        for w in rows:
+            snaps = [
+                dict(s)
+                for s in self.con.execute(
+                    "SELECT * FROM xianyu_snapshots WHERE watch_id=? ORDER BY id DESC LIMIT 10",
+                    (w["id"],),
+                )
+            ]
+            w["snapshots"] = snaps
+        return rows
+
+    def create_xianyu_watch(
+        self,
+        title: str,
+        *,
+        keyword: str = "",
+        source_url: str = "",
+        target_price: float | None = None,
+        current_price: float | None = None,
+        condition_req: str = "",
+        spec_notes: str = "",
+        record_id: str = "",
+    ) -> dict:
+        now = now_iso()
+        with _lock:
+            cur = self.con.execute(
+                "INSERT INTO xianyu_watches(title,keyword,source_url,target_price,current_price,"
+                "condition_req,spec_notes,status,record_id,last_checked_at,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,'watching',?,?,?,?)",
+                (
+                    title.strip(), keyword or title.strip(), source_url or "",
+                    target_price, current_price, condition_req or "", spec_notes or "",
+                    record_id or "", now, now, now,
+                ),
+            )
+            self.con.commit()
+            wid = cur.lastrowid
+        return next(w for w in self.list_xianyu_watches("all") if w["id"] == wid)
+
+    def update_xianyu_watch(self, watch_id: int, patch: dict) -> dict | None:
+        allowed = {"title", "keyword", "source_url", "target_price", "current_price",
+                   "condition_req", "spec_notes", "status", "match_reason"}
+        sets, args = [], []
+        for k, v in patch.items():
+            if k in allowed:
+                sets.append(f"{k}=?")
+                args.append(v)
+        if not sets:
+            return None
+        sets.append("updated_at=?")
+        args.append(now_iso())
+        args.append(int(watch_id))
+        with _lock:
+            self.con.execute(f"UPDATE xianyu_watches SET {', '.join(sets)} WHERE id=?", args)
+            self.con.commit()
+        return next((w for w in self.list_xianyu_watches("all") if w["id"] == int(watch_id)), None)
+
+    def delete_xianyu_watch(self, watch_id: int) -> bool:
+        with _lock:
+            self.con.execute("DELETE FROM xianyu_snapshots WHERE watch_id=?", (int(watch_id),))
+            cur = self.con.execute("DELETE FROM xianyu_watches WHERE id=?", (int(watch_id),))
+            self.con.commit()
+            return cur.rowcount > 0
+
+    def add_xianyu_snapshot(
+        self,
+        watch_id: int,
+        *,
+        title: str = "",
+        price: float | None = None,
+        condition_text: str = "",
+        spec_text: str = "",
+        source_url: str = "",
+    ) -> dict:
+        from .xianyu import evaluate_watch_match
+        w = next((x for x in self.list_xianyu_watches("all") if x["id"] == int(watch_id)), None)
+        if not w:
+            raise ValueError(f"闲鱼监控项不存在：{watch_id}")
+
+        text_blob = f"{title} {condition_text} {spec_text}"
+        matched, reason = evaluate_watch_match(w, price, text_blob)
+        now = now_iso()
+
+        with _lock:
+            self.con.execute(
+                "INSERT INTO xianyu_snapshots(watch_id,title,price,condition_text,spec_text,source_url,matched,match_reason,observed_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    int(watch_id), title or w["title"], price, condition_text or "",
+                    spec_text or "", source_url or w.get("source_url") or "",
+                    1 if matched else 0, reason, now,
+                ),
+            )
+            new_status = "matched" if matched else (w["status"] if w["status"] == "closed" else "watching")
+            self.con.execute(
+                "UPDATE xianyu_watches SET current_price=COALESCE(?, current_price), status=?, match_reason=?, "
+                "last_checked_at=?, updated_at=? WHERE id=?",
+                (price, new_status, reason if matched else w.get("match_reason", ""), now, now, int(watch_id)),
+            )
+            self.con.commit()
+
+        # 命中条件时自动写入一条高优 Mindwtr GTD 提醒任务！
+        if matched:
+            self.create_gtd_task(
+                title=f"闲鱼好价命中：{w['title']}（¥{price:g}）" if price is not None else f"闲鱼条件命中：{w['title']}",
+                notes=f"{reason}\n原链接：{source_url or w.get('source_url') or '见闲鱼监控面板'}",
+                status="next",
+                record_id=w.get("record_id") or "",
+                contexts=["@手机"],
+                tags=["闲鱼监控"],
+                priority="high",
+                energy_level="low",
+                is_focused=True,
+                est_minutes=5,
+            )
+        return next(x for x in self.list_xianyu_watches("all") if x["id"] == int(watch_id))
