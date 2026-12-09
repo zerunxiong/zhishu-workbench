@@ -603,17 +603,22 @@
             </div>
             <div class="btn-row">
               <select id="arc-platform" class="select-sm">
-                <option value="all">全部来源</option>
-                <option value="douyin">抖音</option>
-                <option value="bilibili">B站</option>
-                <option value="wechat">公众号</option>
+                <option value="all">全部来源与子通道</option>
+                <option value="src:douyin_collection">抖音 · 收藏</option>
+                <option value="src:douyin_like">抖音 · 喜欢（红心）</option>
+                <option value="src:douyin_dm">抖音 · 分享给自己（私信）</option>
+                <option value="douyin">抖音 · 全部</option>
+                <option value="src:bilibili_toview">B站 · 稍后再看</option>
+                <option value="src:bilibili_favorites">B站 · 收藏夹</option>
+                <option value="bilibili">B站 · 全部</option>
+                <option value="wechat">微信公众号</option>
                 <option value="xiaohongshu">小红书</option>
                 <option value="zhihu">知乎</option>
                 <option value="youtube">YouTube</option>
-                <option value="web">网页</option>
-                <option value="notice">群通知/DDL</option>
+                <option value="web">网页长文</option>
+                <option value="notice">群通知 / DDL</option>
                 <option value="xianyu">闲鱼监控</option>
-                <option value="local">本地</option>
+                <option value="local">本地文件</option>
               </select>
               <select id="arc-ctype" class="select-sm">
                 <option value="all">全部体裁</option>
@@ -693,11 +698,10 @@
           <div class="page-head">
             <div>
               <h1>采集渠道与零代码管家</h1>
-              <p class="sub">后台静默同步收藏夹（登录过期亮灯提醒，绝不乱弹窗），支持一键扫码重连、清理缓存与数据备份</p>
+              <p class="sub">按平台归类管理旗下收藏、喜欢、私信与稍后再看；登录过期仅亮灯提醒，支持一键扫码重连</p>
             </div>
             <div class="btn-row">
-              <button class="btn-secondary" id="btn-login-dy">抖音扫码重连</button>
-              <button class="btn-secondary" id="btn-login-bili">B站扫码重连</button>
+              <button class="btn-secondary" id="btn-open-onboarding">新人扫码引导</button>
               <button class="btn-primary" id="btn-ch-sync-all">立即同步开启渠道</button>
             </div>
           </div>
@@ -713,7 +717,7 @@
             </div>
           </div>
 
-          <div class="ch-grid" id="ch-grid"></div>
+          <div class="plat-groups-stack" id="ch-grid"></div>
 
           <div class="two-col-grid" style="margin-bottom:20px;">
             <div class="card-box">
@@ -764,7 +768,15 @@
             </div>
 
             <div class="card-box">
-              <div style="font-weight:700;margin-bottom:12px;">2. 大模型引擎（脱水与工作台核查大脑）</div>
+              <div style="font-weight:700;margin-bottom:8px;">2. 大模型引擎（脱水与工作台核查大脑）</div>
+              <div class="muted-sm" style="margin-bottom:10px;">支持任意标准 OpenAI 兼容或 Anthropic 官方接口。点击下方常用官方预设可一键填入地址与模型：</div>
+              <div class="preset-pills" id="llm-preset-pills">
+                <button type="button" class="preset-pill" data-preset="deepseek">DeepSeek 官方</button>
+                <button type="button" class="preset-pill" data-preset="zhipu">智谱 GLM（免费 Flash）</button>
+                <button type="button" class="preset-pill" data-preset="siliconflow">硅基流动 SiliconFlow</button>
+                <button type="button" class="preset-pill" data-preset="qwen">通义千问 DashScope</button>
+                <button type="button" class="preset-pill" data-preset="ollama">本地 Ollama</button>
+              </div>
               <div class="form-row-3">
                 <div>
                   <label class="field-label">接口协议</label>
@@ -864,6 +876,25 @@
         <div class="btn-row">
           <button class="btn-ghost" id="btn-cancel-ms">取消</button>
           <button class="btn-primary" id="btn-submit-ms">全部倒入收集箱</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新人首次进入：扫码登录引导浮层 -->
+  <div class="modal-backdrop hidden" id="onboarding-modal">
+    <div class="modal-card onboarding-card">
+      <div class="onboarding-head">
+        <div class="onboarding-eyebrow">欢迎使用知枢工作台 · 第一步</div>
+        <h2 class="onboarding-title">扫码连接你的常用内容平台</h2>
+        <p class="onboarding-sub">只需扫码一次，后台即可自动静默同步你的抖音收藏 / 喜欢 / 分享私信与 B 站稍后再看 / 收藏夹，所有数据仅保存在你的本机电脑。</p>
+      </div>
+      <div class="onboarding-platforms" id="onboarding-platforms"></div>
+      <div class="onboarding-foot">
+        <span class="muted-sm">随时可在左侧「渠道与管家」中增删同步通道或重新扫码</span>
+        <div class="btn-row">
+          <button class="btn-ghost" id="btn-ob-skip">稍后再说，先直接体验</button>
+          <button class="btn-primary" id="btn-ob-done">完成并进入工作台</button>
         </div>
       </div>
     </div>

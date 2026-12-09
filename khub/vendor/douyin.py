@@ -193,7 +193,11 @@ class Browser:
             return [p]
         return ["msedge", "chrome", "chromium"]
 
-    def start(self, headless=False):
+    def start(self, headless=None):
+        if headless is None:
+            if self.ctx:
+                return
+            headless = True
         if self.ctx and self._headless != bool(headless):
             self.close()
         if self.ctx:

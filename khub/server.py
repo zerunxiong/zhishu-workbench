@@ -98,6 +98,8 @@ def _execute_job(st: Store, job: dict):
         "sync_all": "正在静默同步全部开启的收藏夹…",
         "sync_lane": f"正在同步渠道：{payload.get('lane', '')}",
         "backfill": f"正在批量补齐存量 AI 脱水（本批 {payload.get('limit', 15)} 条）…",
+        "login_douyin": "正在打开抖音扫码登录窗口，请在弹出的浏览器中扫码…",
+        "login_bilibili": "正在打开 B 站扫码登录窗口，请在弹出的浏览器中扫码…",
     }
     with _state_lock:
         _worker_state["busy"] = True
@@ -132,6 +134,20 @@ def _execute_job(st: Store, job: dict):
         elif kind == "backfill":
             res = pipeline.backfill_dehydrate(store=st, limit=int(payload.get("limit") or 15), log=app_log)
             st.finish_job(jid, "done", result=res)
+        elif kind == "login_douyin":
+            ok = dy_ad.interactive_login(log=app_log)
+            if ok:
+                st.update_channel_health("douyin_collection", "ok", "抖音扫码登录成功")
+                st.update_channel_health("douyin_like", "ok", "抖音扫码登录成功")
+                st.update_channel_health("douyin_dm", "ok", "抖音扫码登录成功")
+            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind == "login_bilibili":
+            vbili.drop_browser()
+            ck = vbili.cookie_header(log=app_log, interactive=True)
+            if ck:
+                st.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
+                st.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
+            st.finish_job(jid, "done", result={"ok": bool(ck)})
         else:
             st.finish_job(jid, "skipped", result={"reason": f"未知任务 {kind}"})
     except Exception as e:
@@ -313,6 +329,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "lan_url": f"http://{_lan_ip()}:{s.get('port', 18790)}/",
                     "vault_dir": str(config.VAULT_DIR),
                     "has_llm_key": bool((s.get("llm_api_key") or "").strip()),
+                    "onboarding_done": bool(s.get("onboarding_done", False)),
                 })
 
             if path == "/api/briefing":
@@ -384,6 +401,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                 rows = st.list_records(
                     tier=q1("tier"),
                     platform=q1("platform"),
+                    source=q1("source"),
                     content_type=q1("content_type"),
                     horizon_dim=q1("horizon_dim"),
                     workbench_state=q1("workbench_state"),
@@ -446,10 +464,28 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "enabled": bool(ch_cfg.get(m["setting_key"], False)),
                         "health": h,
                     })
+                dy_states = [((health.get(k) or {}).get("state") or "ready") for k in ("douyin_collection", "douyin_like", "douyin_dm")]
+                bili_states = [((health.get(k) or {}).get("state") or "ready") for k in ("bilibili_toview", "bilibili_favorites")]
+                has_bili_cookie = bool((s.get("bilibili_cookie") or "").strip())
+                dy_logged = ("ok" in dy_states) and ("login_required" not in dy_states)
+                bili_logged = has_bili_cookie and ("login_required" not in bili_states)
                 return self._send_json({
                     "channels": items,
                     "wewe_rss_alive": _check_wewe_rss(),
-                    "has_bili_cookie": bool((s.get("bilibili_cookie") or "").strip()),
+                    "has_bili_cookie": has_bili_cookie,
+                    "onboarding_done": bool(s.get("onboarding_done", False)),
+                    "platform_status": {
+                        "douyin": {
+                            "logged_in": dy_logged,
+                            "needs_login": "login_required" in dy_states,
+                            "label": "已连接" if dy_logged else ("登录已过期，请扫码" if "login_required" in dy_states else "待扫码连接"),
+                        },
+                        "bilibili": {
+                            "logged_in": bili_logged,
+                            "needs_login": ("login_required" in bili_states) or (not has_bili_cookie),
+                            "label": "已连接" if bili_logged else ("登录已过期，请扫码" if "login_required" in bili_states else "待扫码连接"),
+                        },
+                    },
                 })
 
             if path == "/api/jobs":
@@ -743,32 +779,18 @@ class KHubHandler(BaseHTTPRequestHandler):
                     jid, reused = enqueue_job("sync_all", {}, idem="manual-sync-all")
                 return self._send_json({"queued": True, "job_id": jid, "reused": reused})
 
+            if path == "/api/onboarding/complete":
+                config.save_settings({"onboarding_done": True})
+                return self._send_json({"ok": True, "onboarding_done": True})
+
             if path == "/api/channels/login":
                 plat = body.get("platform") or ""
                 if plat == "douyin":
-                    def _dy_login():
-                        try:
-                            ok = dy_ad.interactive_login(log=app_log)
-                            if ok:
-                                st2 = Store()
-                                st2.update_channel_health("douyin_collection", "ok", "抖音扫码登录成功")
-                                st2.update_channel_health("douyin_dm", "ok", "抖音扫码登录成功")
-                        except Exception as e:
-                            app_log(f"抖音扫码未完成：{e}")
-                    threading.Thread(target=_dy_login, daemon=True).start()
-                    return self._send_json({"ok": True, "message": "已打开抖音登录窗口，请用手机抖音 App 扫码"})
+                    jid, _ = enqueue_job("login_douyin", {}, idem="login-douyin")
+                    return self._send_json({"ok": True, "job_id": jid, "message": "正在打开抖音登录窗口（如后台正忙则稍候几秒弹出），请用手机抖音扫码"})
                 if plat == "bilibili":
-                    def _bili_login():
-                        try:
-                            ck = vbili.cookie_header(log=app_log, interactive=True)
-                            if ck:
-                                st2 = Store()
-                                st2.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
-                                st2.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
-                        except Exception as e:
-                            app_log(f"B站扫码未完成：{e}")
-                    threading.Thread(target=_bili_login, daemon=True).start()
-                    return self._send_json({"ok": True, "message": "已打开 B 站登录窗口，请扫码登录"})
+                    jid, _ = enqueue_job("login_bilibili", {}, idem="login-bilibili")
+                    return self._send_json({"ok": True, "job_id": jid, "message": "正在打开 B 站登录窗口，请用手机 B 站扫码登录"})
                 return self._send_json({"error": f"不支持扫码的平台：{plat}"}, 400)
 
             if path == "/api/maintenance/backfill":

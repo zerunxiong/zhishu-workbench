@@ -29,9 +29,26 @@ def get_browser(log=print, headless: bool = True):
 
 
 def interactive_login(log=print) -> bool:
-    """供「渠道与管家」面板主动触发扫码登录。"""
-    b = get_browser(log=log, headless=False)
+    """供「渠道与管家」面板在 Worker 同一线程内触发可见窗口扫码登录（避免 Playwright 跨线程冲突）。"""
+    global _browser
+    with _browser_lock:
+        if _browser is not None:
+            try:
+                _browser.close()
+            except Exception:
+                pass
+            _browser = None
+        _browser = dy.Browser("auto", log=log)
+        _browser.start(headless=False)
+        b = _browser
     ok = b.ensure_login(timeout=240, interactive=True)
+    # 扫码完成后关闭可见窗口释放目录锁，后续后台静默同步自动切回无头模式
+    with _browser_lock:
+        try:
+            b.close()
+        except Exception:
+            pass
+        _browser = None
     return bool(ok)
 
 

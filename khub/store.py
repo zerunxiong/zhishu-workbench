@@ -631,6 +631,7 @@ class Store:
         *,
         tier: str | None = None,
         platform: str | None = None,
+        source: str | None = None,
         content_type: str | None = None,
         horizon_dim: str | None = None,
         workbench_state: str | None = None,
@@ -673,6 +674,9 @@ class Store:
             if platform and platform != "all":
                 sql += " AND platform=?"
                 args.append(platform)
+            if source and source != "all":
+                sql += " AND source=?"
+                args.append(source)
             if content_type and content_type != "all":
                 sql += " AND content_type=?"
                 args.append(content_type)
@@ -1365,24 +1369,51 @@ class Store:
             self.con.commit()
             return cur.rowcount > 0
 
+    def _build_rich_task_notes(self, rec: Record) -> str:
+        """为 GTD 待办生成完整、不截断的上下文说明（摘要 + 全部要点 + 提及工具 + 步骤 + 原链接）。"""
+        parts = []
+        if rec.summary:
+            parts.append(f"【核心摘要】{rec.summary}")
+        elif rec.one_liner:
+            parts.append(f"【核心结论】{rec.one_liner}")
+        if rec.key_points:
+            parts.append("【关键要点】\n" + "\n".join(f"· {p}" for p in rec.key_points))
+        note = (rec.extra or {}).get("note") or {}
+        tools = note.get("tools") or []
+        if tools:
+            parts.append("【涉及工具/网站】\n" + "\n".join(f"· {t.get('name', '')}：{t.get('use', '')}" for t in tools if isinstance(t, dict)))
+        steps = note.get("steps") or []
+        if steps:
+            parts.append("【参考步骤】\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)))
+        if not parts and rec.transcript:
+            parts.append(rec.transcript[:450])
+        if rec.source_url:
+            parts.append(f"原出处：{rec.source_url}")
+        return "\n\n".join(parts)
+
     def send_record_to_gtd_inbox(self, record_id: str) -> dict:
         rec = self.get(record_id, with_segments=False)
         if not rec:
             raise ValueError(f"记录不存在：{record_id}")
+        rich_notes = self._build_rich_task_notes(rec)
         existing = self.con.execute(
             "SELECT id FROM gtd_tasks WHERE record_id=? AND status NOT IN ('done','trash') LIMIT 1",
             (record_id,),
         ).fetchone()
         if existing:
+            self.update_gtd_task(existing["id"], {"notes": rich_notes})
             row = self.con.execute(
                 "SELECT t.*, r.title AS record_title, r.platform AS record_platform, r.density_score AS record_score "
                 "FROM gtd_tasks t LEFT JOIN records r ON t.record_id=r.record_id WHERE t.id=?",
                 (existing["id"],),
             ).fetchone()
             return self._row_to_gtd_task(row)
+        clean_t = re.sub(r"[#@]\S+", "", rec.title or rec.record_id).strip()
+        if len(clean_t) > 36:
+            clean_t = clean_t[:36] + "…"
         return self.create_gtd_task(
-            title=rec.title or rec.record_id,
-            notes=rec.one_liner or (rec.summary or "")[:200],
+            title=clean_t or rec.record_id,
+            notes=rich_notes,
             status="inbox",
             record_id=rec.record_id,
             contexts=["@电脑"],

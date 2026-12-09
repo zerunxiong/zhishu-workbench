@@ -12,6 +12,7 @@ const state = {
   archiveMode: "curated",
   noiseExpanded: false,
   summary: null,
+  onboardingChecked: false,
   gtdTab: "inbox",
   gtdData: null,
   gtdFocusCtx: "all",
@@ -31,6 +32,33 @@ const PLAT = {
   zhihu: "知乎", youtube: "YouTube", web: "网页", local: "本地",
   notice: "群通知", xianyu: "闲鱼监控",
 };
+
+const SOURCE_LABELS = {
+  douyin_collection: "抖音 · 收藏",
+  douyin_like: "抖音 · 喜欢",
+  douyin_dm: "抖音 · 分享给自己",
+  bilibili_toview: "B站 · 稍后再看",
+  bilibili_favorites: "B站 · 收藏夹",
+  rss: "公众号订阅",
+  folder_inbox: "本地投递箱",
+  drag_drop: "桌面拖入",
+  tray_clipboard: "剪贴板投递",
+};
+
+function sourceBadgeLabel(r) {
+  if (r.source && SOURCE_LABELS[r.source]) return SOURCE_LABELS[r.source];
+  return PLAT[r.platform] || r.platform;
+}
+
+function cleanDisplayTitle(rawTitle, fallback) {
+  let t = String(rawTitle || "").replace(/[#@]\S+/g, "").replace(/\s+/g, " ").trim();
+  if (t.length > 42) {
+    // 优先在第一个句号/感叹号/问号处断句，去掉抖音 200 字长文案标题党
+    const m = t.match(/^.{10,40}?[。！？!?\n]/);
+    t = m ? m[0].replace(/[。！？!?]$/, "") : t.slice(0, 40) + "…";
+  }
+  return t || fallback || "未命名记录";
+}
 
 const TIER = {
   high: "高密精选", medium: "15秒速读", low: "低密折叠", unrated: "待AI精炼",
@@ -160,6 +188,13 @@ async function pollSummary() {
       txt.textContent = w.last_sync ? `已同步 ${w.last_sync}` : "后台静默守候";
     }
 
+    if (!state.onboardingChecked) {
+      state.onboardingChecked = true;
+      if (d.onboarding_done === false) {
+        openOnboarding();
+      }
+    }
+
     if (state.view === "channels") {
       document.getElementById("ch-backfill-desc").textContent =
         st.unrated_main > 0
@@ -173,32 +208,52 @@ async function pollSummary() {
   } catch (_) {}
 }
 
-// ==================== 15 秒速读卡渲染器（简报与馆藏共用） ====================
+// ==================== 完整信息卡渲染器（简报与馆藏共用，不截断要点与工具） ====================
 function renderSkimCard(r, showReadBtn = true) {
-  const plat = PLAT[r.platform] || r.platform;
+  const srcLbl = sourceBadgeLabel(r);
   const tierLbl = TIER[r.density_tier] || r.density_tier;
-  const pts = (r.key_points || []).slice(0, 3);
-  const bodyBlock = r.one_liner
-    ? `<div class="skim-oneliner">${esc(r.one_liner)}</div>`
-    : r.noise_reason
-    ? `<div class="muted-sm">折叠说明：${esc(r.noise_reason)}</div>`
-    : `<div class="muted-sm">${esc(r.summary || r.transcript_preview || "")}</div>`;
+  const pts = r.key_points || [];
+  const note = (r.extra && r.extra.note) || {};
+  const tools = note.tools || [];
+  const displayTitle = cleanDisplayTitle(r.title, r.one_liner || r.record_id);
+
+  let narrativeHtml = "";
+  if (r.noise_reason && r.density_tier === "low") {
+    narrativeHtml = `<div class="muted-sm">折叠说明：${esc(r.noise_reason)}</div>`;
+  } else {
+    if (r.one_liner && r.one_liner !== displayTitle) {
+      narrativeHtml += `<div class="skim-oneliner">${esc(r.one_liner)}</div>`;
+    }
+    if (r.summary && r.summary !== r.one_liner) {
+      narrativeHtml += `<div style="font-size:13.2px;line-height:1.68;color:var(--ink-main);">${esc(r.summary)}</div>`;
+    } else if (!r.one_liner && r.transcript_preview) {
+      narrativeHtml += `<div class="muted-sm" style="line-height:1.65;">${esc(r.transcript_preview)}…</div>`;
+    }
+  }
+
+  const toolsHtml = tools.length
+    ? `<div style="display:flex;flex-direction:column;gap:4px;background:var(--bg-inset);padding:8px 10px;border-radius:7px;font-size:12.5px;">
+         <div style="font-weight:700;color:var(--accent);font-size:12px;">提及工具 / 网站（共 ${tools.length} 项）</div>
+         ${tools.map((t) => `<div><strong>${esc(t.name || "")}</strong>：${esc(t.use || "")}</div>`).join("")}
+       </div>`
+    : "";
 
   const isRead = !!(r.extra && r.extra._is_read);
   return `
     <article class="skim-card" style="${isRead ? "opacity:0.72;" : ""}">
       <div class="skim-head">
         <div class="skim-badges">
-          <span class="badge plat">${esc(plat)}</span>
+          <span class="badge plat">${esc(srcLbl)}</span>
           <span class="badge ${esc(r.density_tier)}">${esc(tierLbl)} · ${r.density_score}</span>
           <span class="badge ctype">${esc(r.content_type_label || "")}</span>
           ${r.horizon_dim === "breadth" ? '<span class="badge breadth">跨界视野</span>' : ""}
         </div>
         <span class="muted-sm">${r.transcript_chars || 0}字</span>
       </div>
-      <div class="skim-title" onclick="openStudio('${esc(r.record_id)}', false)">${esc(r.title)}</div>
-      ${bodyBlock}
+      <div class="skim-title" onclick="openStudio('${esc(r.record_id)}', false)">${esc(displayTitle)}</div>
+      ${narrativeHtml}
       ${pts.length ? `<ul class="skim-points">${pts.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${toolsHtml}
       <div class="skim-foot">
         <span class="muted-sm">${esc(r.author || "")}</span>
         <div class="btn-row">
@@ -639,7 +694,8 @@ async function loadArchive() {
   const plat = document.getElementById("arc-platform").value;
   const ct = document.getElementById("arc-ctype").value;
   const q = document.getElementById("arc-q").value.trim();
-  if (plat !== "all") params.set("platform", plat);
+  if (plat.startsWith("src:")) params.set("source", plat.slice(4));
+  else if (plat !== "all") params.set("platform", plat);
   if (ct !== "all") params.set("content_type", ct);
   if (q) params.set("q", q);
 
@@ -720,27 +776,224 @@ async function synthCluster(ids, name) {
   }
 }
 
-// ==================== 视图 6：渠道与管家 ====================
+// ==================== 视图 6：渠道与管家（平台分组 + 原生品牌图标） ====================
+const NATIVE_BRAND_ICONS = {
+  douyin: `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="抖音">
+    <rect width="48" height="48" rx="12" fill="#161823"/>
+    <path d="M31.6 18.2c-2.2-.8-3.8-2.6-4.4-4.9V11h-4.7v17.6c0 2.1-1.7 3.8-3.8 3.8s-3.8-1.7-3.8-3.8 1.7-3.8 3.8-3.8c.4 0 .8.1 1.2.2v-4.8c-.4-.1-.8-.1-1.2-.1-4.7 0-8.5 3.8-8.5 8.5s3.8 8.5 8.5 8.5 8.5-3.8 8.5-8.5v-8.9c1.9 1.4 4.2 2.2 6.7 2.2v-4.7c-.8 0-1.6-.1-2.3-.4z" fill="#25F4EE" transform="translate(-1.2 -1.2)"/>
+    <path d="M31.6 18.2c-2.2-.8-3.8-2.6-4.4-4.9V11h-4.7v17.6c0 2.1-1.7 3.8-3.8 3.8s-3.8-1.7-3.8-3.8 1.7-3.8 3.8-3.8c.4 0 .8.1 1.2.2v-4.8c-.4-.1-.8-.1-1.2-.1-4.7 0-8.5 3.8-8.5 8.5s3.8 8.5 8.5 8.5 8.5-3.8 8.5-8.5v-8.9c1.9 1.4 4.2 2.2 6.7 2.2v-4.7c-.8 0-1.6-.1-2.3-.4z" fill="#FE2C55" transform="translate(1.2 1.2)"/>
+    <path d="M31.6 18.2c-2.2-.8-3.8-2.6-4.4-4.9V11h-4.7v17.6c0 2.1-1.7 3.8-3.8 3.8s-3.8-1.7-3.8-3.8 1.7-3.8 3.8-3.8c.4 0 .8.1 1.2.2v-4.8c-.4-.1-.8-.1-1.2-.1-4.7 0-8.5 3.8-8.5 8.5s3.8 8.5 8.5 8.5 8.5-3.8 8.5-8.5v-8.9c1.9 1.4 4.2 2.2 6.7 2.2v-4.7c-.8 0-1.6-.1-2.3-.4z" fill="#FFFFFF"/>
+  </svg>`,
+  bilibili: `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="哔哩哔哩">
+    <rect width="48" height="48" rx="12" fill="#00A1D6"/>
+    <path d="M16.5 11.5l3.6 3.6M31.5 11.5l-3.6 3.6" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+    <rect x="10.5" y="15.5" width="27" height="20" rx="5.5" fill="none" stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M17.5 23.2v3.6M30.5 23.2v3.6" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+    <path d="M21.2 29.8c1.1 1.2 2.4 1.2 2.8 0 .4 1.2 1.7 1.2 2.8 0" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+  rss: `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="微信公众号">
+    <rect width="48" height="48" rx="12" fill="#07C160"/>
+    <path d="M20.5 14c-5.8 0-10.5 3.9-10.5 8.7 0 2.7 1.5 5.1 3.9 6.7l-1 3.1 3.4-1.7c1.3.4 2.7.6 4.2.6.5 0 1 0 1.4-.1-.3-.9-.5-1.9-.5-2.9 0-4.8 4.4-8.7 9.9-8.7.4 0 .8 0 1.2.1C31.3 16.3 26.3 14 20.5 14z" fill="#FFFFFF"/>
+    <circle cx="17" cy="21.5" r="1.4" fill="#07C160"/>
+    <circle cx="23.5" cy="21.5" r="1.4" fill="#07C160"/>
+    <path d="M31.3 21.5c-4.7 0-8.5 3.1-8.5 7s3.8 7 8.5 7c1.2 0 2.3-.2 3.3-.6l2.8 1.4-.8-2.5c1.9-1.3 3.2-3.2 3.2-5.3 0-3.9-3.8-7-8.5-7z" fill="#FFFFFF" opacity="0.95"/>
+    <circle cx="28.5" cy="27.8" r="1.15" fill="#07C160"/>
+    <circle cx="34.1" cy="27.8" r="1.15" fill="#07C160"/>
+  </svg>`,
+  youtube: `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="YouTube">
+    <rect width="48" height="48" rx="12" fill="#FF0000"/>
+    <path d="M36.5 18.2c-.3-1.2-1.2-2.1-2.4-2.4C32 15.2 24 15.2 24 15.2s-8 0-10.1.6c-1.2.3-2.1 1.2-2.4 2.4-.6 2.1-.6 5.8-.6 5.8s0 3.7.6 5.8c.3 1.2 1.2 2.1 2.4 2.4 2.1.6 10.1.6 10.1.6s8 0 10.1-.6c1.2-.3 2.1-1.2 2.4-2.4.6-2.1.6-5.8.6-5.8s0-3.7-.6-5.8z" fill="#FFFFFF"/>
+    <path d="M21.4 27.9v-7.8L28.2 24l-6.8 3.9z" fill="#FF0000"/>
+  </svg>`,
+  local: `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="本地投递箱">
+    <rect width="48" height="48" rx="12" fill="#2D6A4F"/>
+    <path d="M12 16.5a2.5 2.5 0 0 1 2.5-2.5h6.2l2.6 2.8h10.2a2.5 2.5 0 0 1 2.5 2.5v13.2a2.5 2.5 0 0 1-2.5 2.5h-19a2.5 2.5 0 0 1-2.5-2.5V16.5z" fill="#FFFFFF" opacity="0.95"/>
+    <path d="M24 21.5v8m0 0l-3.2-3.2M24 29.5l3.2-3.2" stroke="#2D6A4F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`,
+};
+
+const PLATFORM_GROUP_META = [
+  { key: "douyin", name: "抖音", sub: "收藏 · 喜欢 · 分享给自己（私信）", loginPlatform: "douyin" },
+  { key: "bilibili", name: "哔哩哔哩 Bilibili", sub: "稍后再看 · 收藏夹全集", loginPlatform: "bilibili" },
+  { key: "rss", name: "微信公众号与 RSS", sub: "wewe-rss 订阅源与长文", loginPlatform: null },
+  { key: "youtube", name: "YouTube", sub: "Watch Later 稍后观看", loginPlatform: null },
+  { key: "local", name: "本地投递箱", sub: "拖拽或放入 data/inbox 自动消化", loginPlatform: null },
+];
+
+const LANE_SHORT_TITLES = {
+  douyin_collection: "收藏夹",
+  douyin_like: "喜欢（红心）",
+  douyin_dm: "分享给自己（私信）",
+  bilibili_toview: "稍后再看",
+  bilibili_favorites: "收藏夹全集",
+  rss: "公众号与 RSS 订阅源",
+  youtube_watchlater: "Watch Later 稍后观看",
+  folder_watch: "本地投递文件夹（data/inbox）",
+};
+
+async function triggerPlatformLogin(platform) {
+  try {
+    const r = await api("/api/channels/login", { method: "POST", body: { platform } });
+    toast(r.message || "已唤起扫码登录窗口");
+    setTimeout(() => {
+      if (state.view === "channels") loadChannels();
+      if (!document.getElementById("onboarding-modal").classList.contains("hidden")) renderOnboarding();
+    }, 3000);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 async function loadChannels() {
   await pollSummary();
   const d = await api("/api/channels");
-  document.getElementById("ch-grid").innerHTML = (d.channels || [])
-    .map((c) => {
-      const st = c.health?.state || "ready";
-      const msg = c.health?.message || "就绪";
+  const all = d.channels || [];
+  const pstatus = d.platform_status || {};
+  const byGroup = {};
+  for (const c of all) {
+    const g = c.group || "local";
+    if (!byGroup[g]) byGroup[g] = [];
+    byGroup[g].push(c);
+  }
+
+  document.getElementById("ch-grid").innerHTML = PLATFORM_GROUP_META
+    .filter((pm) => (byGroup[pm.key] || []).length > 0)
+    .map((pm) => {
+      const lanes = byGroup[pm.key] || [];
+      const ps = pstatus[pm.key];
+      let statusCls = "";
+      let statusDot = "ready";
+      let statusLabel = "就绪";
+      if (ps) {
+        if (ps.logged_in) { statusCls = "ok"; statusDot = "ok"; statusLabel = ps.label || "已连接"; }
+        else if (ps.needs_login) { statusCls = "warn"; statusDot = "login_required"; statusLabel = ps.label || "待扫码登录"; }
+        else { statusLabel = ps.label || "待扫码连接"; }
+      } else if (pm.key === "rss") {
+        statusCls = d.wewe_rss_alive ? "ok" : "";
+        statusDot = d.wewe_rss_alive ? "ok" : "ready";
+        statusLabel = d.wewe_rss_alive ? "wewe-rss 在线" : "等待本地 RSS 服务";
+      } else if (pm.key === "local") {
+        statusCls = "ok";
+        statusDot = "ok";
+        statusLabel = "本机监控中";
+      }
+
+      const laneRows = lanes.map((c) => {
+        const st = c.health?.state || "ready";
+        const msg = c.health?.message || "就绪，等待同步";
+        const shortName = LANE_SHORT_TITLES[c.key] || c.title;
+        return `
+        <div class="lane-row">
+          <div class="lane-main">
+            <div class="lane-title-line">
+              <span class="light-dot ${esc(st)}"></span>
+              <span>${esc(shortName)}</span>
+            </div>
+            <div class="lane-desc">${esc(c.desc)}</div>
+            <div class="lane-health-msg">${esc(msg)}</div>
+          </div>
+          <div class="lane-controls">
+            <label class="toggle-pill">
+              <input type="checkbox" ${c.enabled ? "checked" : ""} onchange="toggleChannel('${esc(c.setting_key)}', this.checked)" />
+              <span>自动同步</span>
+            </label>
+            <button class="btn-secondary btn-xs" onclick="syncLane('${esc(c.key)}')">立即同步</button>
+          </div>
+        </div>`;
+      }).join("");
+
       return `
-      <div class="card-box" style="display:flex;flex-direction:column;gap:8px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-weight:700;display:flex;align-items:center;gap:7px;"><span class="light-dot ${esc(st)}"></span>${esc(c.title)}</span>
-          <label class="chk-row" style="font-size:12px;"><input type="checkbox" ${c.enabled ? "checked" : ""} onchange="toggleChannel('${esc(c.setting_key)}', this.checked)" />自动</label>
+      <div class="plat-group-card">
+        <div class="plat-brand-col">
+          <div>
+            <div class="plat-brand-top">
+              <span class="plat-native-icon">${NATIVE_BRAND_ICONS[pm.key] || ""}</span>
+              <div>
+                <div class="plat-brand-name">${esc(pm.name)}</div>
+                <div class="plat-brand-sub">${lanes.length} 个子通道</div>
+              </div>
+            </div>
+            <div style="margin-top:12px;">
+              <span class="plat-status-pill ${statusCls}"><span class="light-dot ${statusDot}"></span>${esc(statusLabel)}</span>
+            </div>
+          </div>
+          ${pm.loginPlatform ? `
+          <div>
+            <button class="btn-primary btn-sm" style="width:100%;" onclick="triggerPlatformLogin('${esc(pm.loginPlatform)}')">${ps?.logged_in ? "重新扫码登录" : "扫码登录" + esc(pm.name.split(" ")[0])}</button>
+          </div>` : ""}
         </div>
-        <div class="muted-sm">${esc(c.desc)}</div>
-        <div class="muted-sm" style="background:var(--bg-inset);padding:6px 9px;border-radius:6px;">${esc(msg)}</div>
-        <div style="margin-top:auto;"><button class="btn-secondary btn-xs" onclick="syncLane('${esc(c.key)}')">立即同步</button></div>
+        <div class="plat-lanes-col">${laneRows}</div>
       </div>`;
     })
     .join("");
 }
+
+// ==================== 新人首次扫码登录引导 ====================
+async function openOnboarding() {
+  const modal = document.getElementById("onboarding-modal");
+  modal.classList.remove("hidden");
+  await renderOnboarding();
+}
+
+async function renderOnboarding() {
+  const box = document.getElementById("onboarding-platforms");
+  if (!box) return;
+  let ps = {};
+  try {
+    const d = await api("/api/channels");
+    ps = d.platform_status || {};
+  } catch (_) {}
+  const cards = [
+    {
+      key: "douyin",
+      name: "抖音",
+      lanes: "支持同步：收藏夹 · 喜欢（红心） · 分享给自己（私信）",
+      hint: "手机打开抖音扫一扫即可完成绑定",
+    },
+    {
+      key: "bilibili",
+      name: "哔哩哔哩 Bilibili",
+      lanes: "支持同步：稍后再看 · 收藏夹全集（优先秒提 CC 字幕）",
+      hint: "手机打开 B 站 App 扫一扫即可完成绑定",
+    },
+  ];
+  box.innerHTML = cards.map((c) => {
+    const info = ps[c.key] || {};
+    const ok = !!info.logged_in;
+    return `
+    <div class="ob-plat-card">
+      <div class="ob-plat-head">
+        <span class="plat-native-icon">${NATIVE_BRAND_ICONS[c.key]}</span>
+        <div>
+          <div class="plat-brand-name">${esc(c.name)}</div>
+          <span class="plat-status-pill ${ok ? "ok" : "warn"}" style="margin-top:4px;">
+            <span class="light-dot ${ok ? "ok" : "login_required"}"></span>${esc(info.label || (ok ? "已连接" : "待扫码登录"))}
+          </span>
+        </div>
+      </div>
+      <div class="ob-plat-lanes">${esc(c.lanes)}<br><span style="opacity:0.85;">${esc(c.hint)}</span></div>
+      <div class="ob-plat-actions">
+        <button class="btn-primary btn-sm" style="width:100%;" onclick="triggerPlatformLogin('${c.key}')">${ok ? "已连接 · 重新扫码" : "立即扫码登录 " + c.name.split(" ")[0]}</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function completeOnboarding() {
+  try {
+    await api("/api/onboarding/complete", { method: "POST", body: {} });
+  } catch (_) {}
+  document.getElementById("onboarding-modal").classList.add("hidden");
+  if (state.summary) state.summary.onboarding_done = true;
+}
+
+const LLM_PRESETS = {
+  deepseek: { provider: "openai_compat", base: "https://api.deepseek.com/v1", model: "deepseek-chat", name: "DeepSeek 官方" },
+  zhipu: { provider: "openai_compat", base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", name: "智谱 GLM 免费 Flash" },
+  siliconflow: { provider: "openai_compat", base: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-7B-Instruct", name: "硅基流动 SiliconFlow" },
+  qwen: { provider: "openai_compat", base: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", name: "通义千问 DashScope" },
+  ollama: { provider: "openai_compat", base: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", name: "本地 Ollama" },
+};
 
 async function toggleChannel(skey, enabled) {
   await api("/api/settings", { method: "POST", body: { channels: { [skey]: enabled } } });
@@ -970,13 +1223,19 @@ document.addEventListener("DOMContentLoaded", () => {
     toast("已开始静默同步全部开启渠道");
     setTimeout(loadChannels, 1000);
   });
-  document.getElementById("btn-login-dy").addEventListener("click", async () => {
-    const r = await api("/api/channels/login", { method: "POST", body: { platform: "douyin" } });
-    toast(r.message);
-  });
-  document.getElementById("btn-login-bili").addEventListener("click", async () => {
-    const r = await api("/api/channels/login", { method: "POST", body: { platform: "bilibili" } });
-    toast(r.message);
+  document.getElementById("btn-open-onboarding").addEventListener("click", openOnboarding);
+  document.getElementById("btn-ob-skip").addEventListener("click", completeOnboarding);
+  document.getElementById("btn-ob-done").addEventListener("click", completeOnboarding);
+  document.querySelectorAll("#llm-preset-pills .preset-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = LLM_PRESETS[btn.dataset.preset];
+      if (!p) return;
+      document.getElementById("set-llm-provider").value = p.provider;
+      document.getElementById("set-llm-base").value = p.base;
+      document.getElementById("set-llm-model").value = p.model;
+      document.getElementById("set-llm-key").focus();
+      toast(`已填入 ${p.name} 接口地址与模型，请粘贴你的 API Key 后点击保存`);
+    });
   });
   document.getElementById("btn-purge-media").addEventListener("click", async () => {
     const r = await api("/api/maintenance/purge_media", { method: "POST", body: { keep_days: 0 } });
@@ -1221,8 +1480,8 @@ function renderGtdInbox(items) {
       (t) => `
     <div class="gtd-row">
       <div class="gtd-row-main">
-        <div class="gtd-row-title">${esc(t.title)}</div>
-        ${t.notes ? `<div class="muted-sm" style="margin-top:2px;">${esc(t.notes)}</div>` : ""}
+        <div class="gtd-row-title">${esc(cleanDisplayTitle(t.title))}</div>
+        ${t.notes ? `<div class="muted-sm" style="margin-top:4px;white-space:pre-wrap;line-height:1.6;">${esc(t.notes)}</div>` : ""}
         <div class="gtd-row-meta">
           ${(t.contexts || []).map((ctx) => `<span class="badge plat">${esc(ctx)}</span>`).join("")}
           ${t.record_id ? `<span class="badge breadth">关联知识卡</span>` : ""}
@@ -1332,8 +1591,8 @@ function renderGtdFocus(d) {
     <div class="gtd-row ${t.is_focused ? "focused" : ""}">
       <input type="checkbox" style="margin-top:4px;" onchange="quickGtdStatus(${t.id}, 'done')" />
       <div class="gtd-row-main">
-        <div class="gtd-row-title">${esc(t.title)}</div>
-        ${t.notes ? `<div class="muted-sm" style="margin-top:2px;">${esc(t.notes)}</div>` : ""}
+        <div class="gtd-row-title">${esc(cleanDisplayTitle(t.title))}</div>
+        ${t.notes ? `<div class="muted-sm" style="margin-top:4px;white-space:pre-wrap;line-height:1.6;">${esc(t.notes)}</div>` : ""}
         <div class="gtd-row-meta">
           ${t.project_title ? `<span class="badge ctype">${t.project_mode === "sequential" ? "串行下一步 · " : ""}${esc(t.project_title)}</span>` : ""}
           ${(t.contexts || []).map((ctx) => `<span class="badge plat">${esc(ctx)}</span>`).join("")}

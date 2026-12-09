@@ -599,3 +599,148 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 }
 .review-step.checked { opacity: 0.65; }
 
+/* ==================== 平台分组渠道卡片（左侧原生图标 + 右侧子通道） ==================== */
+.plat-groups-stack { display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px; }
+.plat-group-card {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+.plat-brand-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  background: var(--bg-inset);
+  border-right: 1px solid var(--border);
+}
+.plat-brand-top { display: flex; align-items: center; gap: 12px; }
+.plat-native-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+.plat-native-icon svg { width: 44px; height: 44px; display: block; border-radius: 12px; }
+.plat-brand-name { font-size: 16px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.plat-brand-sub { font-size: 12px; color: var(--ink-muted); margin-top: 3px; }
+.plat-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--ink-sub);
+  width: fit-content;
+}
+.plat-status-pill.ok { color: var(--sage); border-color: rgba(45,106,79,0.28); background: rgba(45,106,79,0.06); }
+.plat-status-pill.warn { color: var(--amber); border-color: rgba(180,83,9,0.3); background: rgba(180,83,9,0.06); }
+
+.plat-lanes-col { display: flex; flex-direction: column; }
+.lane-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.lane-row:last-child { border-bottom: none; }
+.lane-main { flex: 1; min-width: 0; }
+.lane-title-line { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: var(--ink); }
+.lane-desc { font-size: 12.5px; color: var(--ink-muted); margin-top: 2px; }
+.lane-health-msg {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-sub);
+  background: var(--bg-inset);
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+.lane-controls { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+
+/* 开关样式 */
+.toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-sub);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ==================== 新人首次扫码登录引导 ==================== */
+.onboarding-card { width: min(680px, 94vw); padding: 26px 28px; }
+.onboarding-head { margin-bottom: 18px; }
+.onboarding-eyebrow {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+.onboarding-title { font-size: 22px; font-weight: 800; color: var(--ink); margin: 0 0 6px 0; }
+.onboarding-sub { font-size: 13.5px; color: var(--ink-sub); line-height: 1.6; margin: 0; }
+.onboarding-platforms { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 20px; }
+.ob-plat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+}
+.ob-plat-head { display: flex; align-items: center; gap: 12px; }
+.ob-plat-lanes { font-size: 12.5px; color: var(--ink-muted); line-height: 1.5; }
+.ob-plat-actions { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.onboarding-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* API 官方预设快捷胶囊 */
+.preset-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.preset-pill {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--ink-sub);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.preset-pill:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+@media (max-width: 780px) {
+  .plat-group-card { grid-template-columns: 1fr; }
+  .plat-brand-col { border-right: none; border-bottom: 1px solid var(--border); }
+  .onboarding-platforms { grid-template-columns: 1fr; }
+}
+
+
