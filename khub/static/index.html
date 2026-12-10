@@ -1,906 +1,398 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light" data-theme-mode="auto">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <title>知枢工作台 · Knowledge Studio</title>
   <link rel="icon" href="/favicon.ico" />
+  <script>
+    /* 主题同步判定：首帧前执行，避免明暗闪烁。auto = 跟随系统；light / dark = 手动并持久化 */
+    (function () {
+      var mode = "auto";
+      try { var m = localStorage.getItem("khub_theme_mode"); if (m === "light" || m === "dark" || m === "auto") mode = m; } catch (e) {}
+      var dark = mode === "dark" || (mode === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      var root = document.documentElement;
+      root.setAttribute("data-theme-mode", mode);
+      root.setAttribute("data-theme", dark ? "dark" : "light");
+      try {
+        if (localStorage.getItem("khub_sidebar") === "collapsed") root.setAttribute("data-sidebar-boot", "collapsed");
+        if (localStorage.getItem("khub_density") === "compact") root.setAttribute("data-density", "compact");
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- 统一极简线性 SVG 图标库（零彩色 Emoji） -->
-  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
-    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
-    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-brief" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
-    <symbol id="i-kanban" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></symbol>
-    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 7h18M5 7v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 11h6M3 4h18v3H3z"/></symbol>
-    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></symbol>
-    <symbol id="i-radio" viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9m2.8 11.4c-2.3-2.3-2.3-6.1 0-8.5m8.6 0c2.3 2.3 2.3 6.1 0 8.5m2.8-11.4c3.9 3.9 3.9 10.2 0 14.1"/><circle cx="12" cy="12" r="2"/></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
-    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
-    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></symbol>
-    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
-    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5m-5 4a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
-    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
-    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
-    <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
-    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
-    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></symbol>
-    <symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
-    <symbol id="i-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
-    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
-    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
-    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
-    <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
-    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+  <!-- 统一线性 SVG 图标库（本地内联，零外部依赖） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10" rx="2"/><rect x="13" y="3" width="8" height="6" rx="2"/><rect x="13" y="11" width="8" height="10" rx="2"/><rect x="3" y="15" width="8" height="6" rx="2"/></symbol>
+      <symbol id="i-triage" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z"/></symbol>
+      <symbol id="i-workbench" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16M7 9h2M7 13h2M15 9h2"/></symbol>
+      <symbol id="i-secretary" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2.5v3M16 2.5v3M8 14h3M8 17h6"/></symbol>
+      <symbol id="i-tools" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12m0 0 5-5m-5 5-5-5M4 20h16"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10a4 4 0 0 1 0 8z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.8M6.5 7.6A16.7 16.7 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></symbol>
+      <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4M4 4v4h4M4 13a8 8 0 0 0 14.5 4M20 20v-4h-4"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M19 16v4M17 18h4"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-11 11M22 2l-7 20-4-9-9-4z"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-8A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16H8"/></symbol>
+      <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 7.8 8 9 4.6-1.2 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15L19 12z"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-8 8"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m14 6 4 4"/></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14m0 0-6-6m6 6 6-6"/></symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m0 0 6-6m-6 6 6 6"/></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m0 0-6-6m6 6-6 6"/></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/></symbol>
+      <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.7a8 8 0 1 0 11.4 0"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+    </defs>
   </svg>
 
-  <!-- 全局文件拖拽遮罩 -->
-  <div id="drop-overlay" class="drop-overlay hidden">
+  <a class="skip-link" href="#main">跳到主内容</a>
+
+  <div class="drop-overlay" id="drop-overlay" hidden>
     <div class="drop-box">
-      <svg class="ic" style="width:42px;height:42px;margin-bottom:10px;"><use href="#i-paperclip"/></svg>
-      <div style="font-size:20px;font-weight:700;margin-bottom:6px;">松开鼠标即可收录并自动脱水</div>
-      <div style="font-size:13.5px;opacity:0.88;">支持视频、音频、图片截图以及字幕/Markdown 文档</div>
+      <svg class="ic ic-xl"><use href="#i-upload"/></svg>
+      <strong>松开即可收录并自动脱水</strong>
+      <span>支持视频、音频、图片截图，以及字幕 / Markdown 文档</span>
     </div>
   </div>
 
-  <div class="app-shell">
-    <!-- 左侧可折叠书房导航栏 -->
-    <aside class="sidebar" id="sidebar">
+  <div class="app" id="app" data-sidebar="expanded">
+    <!-- ============ 左侧可收起导航栏 ============ -->
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
       <div class="brand">
-        <div class="brand-mark">枢</div>
+        <div class="brand-mark" aria-hidden="true">枢</div>
         <div class="brand-text">
           <div class="brand-title">知枢工作台</div>
-          <div class="brand-sub">脱水 · 思辨 · 行动落地</div>
+          <div class="brand-sub">脱水 · 思辨 · 落地</div>
         </div>
       </div>
 
-      <button class="btn-capture" id="btn-open-capture" title="投递新链接或分享口令">
-        <svg class="ic"><use href="#i-plus"/></svg>
-        <span>投递链接 / 口令</span>
-      </button>
-
-      <nav class="nav-list">
-        <button class="nav-item active" data-view="briefing" title="今日知枢简报">
-          <svg class="ic"><use href="#i-brief"/></svg>
-          <span class="nav-label">今日简报</span>
+      <nav class="nav" id="nav" aria-label="主视图">
+        <button class="nav-item" data-view="overview" type="button" title="知识总览">
+          <svg class="ic"><use href="#i-overview"/></svg><span class="nav-label">知识总览</span><span class="nav-badge" id="badge-overview" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="gtd" title="Mindwtr GTD 信息处理中心">
-          <svg class="ic"><use href="#i-list"/></svg>
-          <span class="nav-label">信息处理 · GTD</span>
-          <span class="nav-badge" id="badge-gtd">0</span>
+        <button class="nav-item" data-view="triage" type="button" title="搬运分拣台">
+          <svg class="ic"><use href="#i-triage"/></svg><span class="nav-label">搬运分拣台</span><span class="nav-badge" id="badge-triage" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="kanban" title="课题阶段看板">
-          <svg class="ic"><use href="#i-kanban"/></svg>
-          <span class="nav-label">落地看板</span>
-          <span class="nav-badge muted" id="badge-wb">0</span>
+        <button class="nav-item" data-view="workbench" type="button" title="落地工作台">
+          <svg class="ic"><use href="#i-workbench"/></svg><span class="nav-label">落地工作台</span><span class="nav-badge" id="badge-workbench" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="archive" title="全量馆藏与检索">
-          <svg class="ic"><use href="#i-archive"/></svg>
-          <span class="nav-label">全量馆藏</span>
-          <span class="nav-badge muted" id="badge-main">0</span>
+        <button class="nav-item" data-view="secretary" type="button" title="群秘书与日程">
+          <svg class="ic"><use href="#i-secretary"/></svg><span class="nav-label">群秘书与日程</span>
         </button>
-        <button class="nav-item" data-view="horizon" title="深度专题与视野宽度">
-          <svg class="ic"><use href="#i-compass"/></svg>
-          <span class="nav-label">深度与宽度</span>
+        <button class="nav-item" data-view="tools" type="button" title="专题 · GTD · 闲鱼 · 渠道与队列">
+          <svg class="ic"><use href="#i-tools"/></svg><span class="nav-label">专题 · GTD · 渠道</span><span class="nav-badge" id="badge-tools" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="xianyu" title="闲鱼好价与条件监控">
-          <svg class="ic"><use href="#i-tag"/></svg>
-          <span class="nav-label">闲鱼监控</span>
-          <span class="nav-badge muted" id="badge-xy">0</span>
-        </button>
-        <button class="nav-item" data-view="channels" title="采集渠道与管家">
-          <svg class="ic"><use href="#i-radio"/></svg>
-          <span class="nav-label">渠道与管家</span>
-        </button>
-        <button class="nav-item" data-view="settings" title="偏好与模型设置">
-          <svg class="ic"><use href="#i-settings"/></svg>
-          <span class="nav-label">偏好设置</span>
+        <button class="nav-item" data-view="settings" type="button" title="六大设置中心">
+          <svg class="ic"><use href="#i-settings"/></svg><span class="nav-label">设置中心</span>
         </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="worker-pill">
-          <span class="status-dot idle" id="worker-dot"></span>
+      <section class="tax" aria-label="分类目录树">
+        <div class="tax-head">
+          <span class="tax-title">知识分类</span>
+          <button class="icon-btn icon-btn-sm" id="btn-tax-manage" type="button" title="分类树管理" aria-label="分类树管理"><svg class="ic ic-sm"><use href="#i-edit"/></svg></button>
+        </div>
+        <div class="tax-tree" id="tax-tree" role="tree"></div>
+      </section>
+
+      <div class="sidebar-foot">
+        <div class="worker-pill" id="worker-pill" title="后台任务状态">
+          <span class="dot dot-idle" id="worker-dot"></span>
           <span class="worker-text" id="worker-text">后台静默守候</span>
         </div>
-        <div class="sidebar-tools">
-          <button class="icon-btn" id="btn-toggle-theme" title="切换日间暖白 / 夜间深色模式">
-            <svg class="ic" id="theme-icon"><use href="#i-moon"/></svg>
-            <span class="sidebar-meta" id="theme-label">夜间</span>
-          </button>
-          <button class="icon-btn" id="btn-toggle-sidebar" title="收起/展开侧边栏">
-            <svg class="ic"><use href="#i-sidebar"/></svg>
-          </button>
-        </div>
+        <button class="icon-btn" id="btn-sidebar" type="button" title="收起 / 展开侧边栏" aria-label="收起或展开侧边栏"><svg class="ic"><use href="#i-sidebar"/></svg></button>
       </div>
     </aside>
 
-    <!-- 主内容舞台 -->
-    <main class="main-stage">
-      <!-- ==================== 视图 1：今日知枢简报（默认首页） ==================== -->
-      <section class="view-panel active" id="view-briefing">
-        <div class="container-editorial">
-          <div id="briefing-alerts" class="alerts-stack"></div>
-
-          <div class="page-head">
-            <div>
-              <h1 id="brief-greeting">今日知枢简报</h1>
-              <p class="sub" id="brief-sub">正在汇总你的最新脱水内容与推进中课题…</p>
-            </div>
-            <div class="btn-row">
-              <button class="btn-secondary" id="btn-brief-sync">
-                <svg class="ic ic-sm"><use href="#i-refresh"/></svg>
-                <span>同步收藏夹</span>
-              </button>
-            </div>
+    <div class="main-col">
+      <!-- ============ 顶部统一指令条 ============ -->
+      <header class="topbar" id="topbar">
+        <h2 class="topbar-title" id="topbar-title">知识总览</h2>
+        <button class="cmdk" id="btn-cmdk" type="button" aria-label="全局搜索与快速指令（Ctrl+K）">
+          <svg class="ic ic-sm"><use href="#i-search"/></svg>
+          <span class="cmdk-text">搜索知识、切换视图、执行指令…</span>
+          <kbd class="kbd" id="kbd-cmdk">Ctrl K</kbd>
+        </button>
+        <div class="topbar-actions">
+          <button class="relay-badge" id="relay-badge" type="button" title="云中转（Relay）状态">
+            <svg class="ic ic-sm"><use href="#i-cloud"/></svg>
+            <span class="dot dot-idle" id="relay-dot"></span>
+            <span class="relay-text" id="relay-text">云中转</span>
+          </button>
+          <button class="icon-btn" id="btn-density" type="button" aria-pressed="false" title="切换紧凑高密度列表" aria-label="切换紧凑高密度列表">
+            <svg class="ic" id="density-icon"><use href="#i-list"/></svg>
+          </button>
+          <div class="seg seg-icons" id="theme-seg" role="group" aria-label="主题">
+            <button type="button" data-theme-set="auto" title="跟随系统" aria-label="跟随系统主题"><svg class="ic ic-sm"><use href="#i-auto"/></svg></button>
+            <button type="button" data-theme-set="light" title="亮色" aria-label="亮色主题"><svg class="ic ic-sm"><use href="#i-sun"/></svg></button>
+            <button type="button" data-theme-set="dark" title="暗色" aria-label="暗色主题"><svg class="ic ic-sm"><use href="#i-moon"/></svg></button>
           </div>
-
-          <!-- 居中快速投递条（三轨统一入口） -->
-          <div class="omni-capture">
-            <input type="text" id="inp-brief-url" placeholder="统一收件口：粘贴视频/文章链接、群通知原文（自动区分截止与活动时间）、或闲鱼链接与预算条件…" />
-            <label class="file-chip">
-              <svg class="ic ic-sm"><use href="#i-paperclip"/></svg>
-              <span>本地文件</span>
-              <input type="file" id="inp-brief-file" multiple hidden />
-            </label>
-            <button class="btn-primary btn-sm" id="btn-brief-ingest">智能收件</button>
-          </div>
-
-          <!-- 区块 1：今日 15 秒速读精选 -->
-          <div class="sec-header">
-            <div class="sec-title">
-              <svg class="ic"><use href="#i-spark"/></svg>
-              <span>值得一看 · 15 秒速读精选</span>
-            </div>
-            <button class="btn-ghost btn-xs" onclick="switchView('archive')">查看全量馆藏 →</button>
-          </div>
-          <div class="skim-grid" id="brief-picks"></div>
-
-          <!-- 区块 2：正在推进的落地课题 -->
-          <div class="sec-header">
-            <div class="sec-title">
-              <svg class="ic"><use href="#i-kanban"/></svg>
-              <span>手头正在推进的落地课题</span>
-            </div>
-            <button class="btn-ghost btn-xs" onclick="switchView('kanban')">进入看板总览 →</button>
-          </div>
-          <div class="active-strip-grid" id="brief-active"></div>
-
-          <!-- 区块 3：底部低密水文折叠抽屉 (Q6-B) -->
-          <div class="noise-drawer" id="noise-drawer">
-            <button class="noise-toggle" id="btn-toggle-noise">
-              <span id="noise-summary-text">已自动折叠 0 条低密度/无干货内容（点击展开抽查防误杀）</span>
-              <svg class="ic ic-sm" id="noise-chevron"><use href="#i-chevron"/></svg>
-            </button>
-            <div class="noise-list hidden" id="noise-list"></div>
-          </div>
+          <button class="btn btn-primary" id="btn-capture" type="button" title="一键快速投递链接 / 口令 / 文件">
+            <svg class="ic ic-sm"><use href="#i-plus"/></svg><span class="btn-text">投递</span>
+          </button>
         </div>
-      </section>
+      </header>
 
-      <!-- ==================== 视图 1.5：Mindwtr GTD 信息处理中心 ==================== -->
-      <section class="view-panel" id="view-gtd">
-        <div class="container-editorial" style="max-width:1120px;">
-          <div class="page-head">
+      <main class="stage" id="main" tabindex="-1">
+        <!-- ============ 视图 1：知识总览 / 知识流 ============ -->
+        <section class="view" id="view-overview" data-view="overview" hidden>
+          <div class="view-head">
             <div>
-              <h1>信息处理中心 · Mindwtr GTD</h1>
-              <p class="sub">移植 Mindwtr 完整 GTD 工作流：收集箱逐条厘清（2 分钟法则）→ 情境/精力今日聚焦（内置番茄钟）→ 串行/并行项目 → 引导式周回顾</p>
+              <h1>知识总览</h1>
+              <p class="view-sub">一眼掌握库存、未读、待分拣与云中转；拖拽或粘贴即可收录新内容。</p>
             </div>
-            <div class="btn-row">
-              <button class="btn-secondary btn-sm" id="btn-open-mindsweep">清空大脑 (Mind Sweep)</button>
-              <button class="btn-primary btn-sm" id="btn-start-clarify">开始逐条厘清</button>
-            </div>
-          </div>
-
-          <!-- Mindwtr 五大子视图切换 -->
-          <div class="gtd-subnav" id="gtd-subnav">
-            <button class="gtd-tab active" data-gtab="inbox">收集箱与厘清 <span class="cnt" id="gc-inbox">0</span></button>
-            <button class="gtd-tab" data-gtab="focus">今日聚焦与番茄钟 <span class="cnt" id="gc-focus">0</span></button>
-            <button class="gtd-tab" data-gtab="projects">项目与专注领域 <span class="cnt" id="gc-proj">0</span></button>
-            <button class="gtd-tab" data-gtab="waiting">等待与将来/也许 <span class="cnt" id="gc-wait">0</span></button>
-            <button class="gtd-tab" data-gtab="review">每周回顾向导</button>
-          </div>
-
-          <!-- 子页 1：收集箱与双模式厘清向导 -->
-          <div id="gpane-inbox">
-            <div class="omni-capture" style="margin-bottom:18px;">
-              <input type="text" id="inp-gtd-quick" placeholder="自然语言快录：如「核查睡眠法论文 @电脑 #健康 !高 ~低精力 15m due:明天」（回车直入收集箱）…" />
-              <button class="btn-primary btn-sm" id="btn-gtd-quick-add">加入收集箱</button>
-            </div>
-
-            <!-- 逐条厘清向导舞台（引导/极速双模式 + 2 分钟倒计时） -->
-            <div class="clarify-stage hidden" id="clarify-stage">
-              <div class="clarify-top">
-                <div class="btn-row">
-                  <span class="badge unrated" id="cl-remaining">剩余 0 条待厘清</span>
-                  <div class="canvas-mode-tabs">
-                    <button class="cm-tab active" data-clmode="guided">引导模式</button>
-                    <button class="cm-tab" data-clmode="quick">一屏极速</button>
-                  </div>
-                </div>
-                <div class="btn-row">
-                  <span class="timer-pill">
-                    <span>2分钟法则</span>
-                    <span id="twomin-clock">02:00</span>
-                    <button class="btn-ghost btn-xs" id="btn-twomin-toggle" style="color:inherit;">开始</button>
-                    <button class="btn-ghost btn-xs" id="btn-twomin-reset" style="color:inherit;">重置</button>
-                  </span>
-                  <button class="btn-ghost btn-xs" id="btn-close-clarify">退出厘清</button>
-                </div>
-              </div>
-
-              <input type="text" id="cl-title" class="input-full" style="font-size:16px;font-weight:700;margin-bottom:8px;" />
-              <textarea id="cl-notes" rows="2" class="input-full" style="margin-bottom:10px;" placeholder="补充行动备注或核心要点…"></textarea>
-              <div id="cl-record-link" class="hidden" style="margin-bottom:12px;"></div>
-
-              <!-- 可选属性配置条（情境 / 精力 / 优先级 / 截止日 / 所属领域） -->
-              <div class="form-row-3" style="margin-bottom:6px;">
-                <div>
-                  <label class="field-label">情境 (@Context)</label>
-                  <select id="cl-context" class="select-full" style="margin-bottom:6px;">
-                    <option value="@电脑">@电脑</option>
-                    <option value="@手机">@手机</option>
-                    <option value="@周末">@周末</option>
-                    <option value="@阅读">@阅读</option>
-                    <option value="@AI代办">@AI代办</option>
-                    <option value="@外出">@外出</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">精力需求 (Energy)</label>
-                  <select id="cl-energy" class="select-full" style="margin-bottom:6px;">
-                    <option value="low">低精力（碎片时间也能做）</option>
-                    <option value="medium" selected>中等精力</option>
-                    <option value="high">高精力（需要深度专注）</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">优先级与预估耗时</label>
-                  <div style="display:flex;gap:6px;margin-top:5px;">
-                    <select id="cl-priority" class="select-sm" style="flex:1;">
-                      <option value="low">低</option>
-                      <option value="medium" selected>中</option>
-                      <option value="high">高</option>
-                      <option value="urgent">紧急</option>
-                    </select>
-                    <select id="cl-est" class="select-sm" style="flex:1;">
-                      <option value="5">5分钟</option>
-                      <option value="15" selected>15分钟</option>
-                      <option value="30">30分钟</option>
-                      <option value="60">1小时</option>
-                      <option value="120">2小时</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div class="form-row-2" style="margin-bottom:8px;">
-                <div>
-                  <label class="field-label">专注领域 (Area) / 归入已有项目</label>
-                  <div style="display:flex;gap:6px;margin-top:5px;">
-                    <select id="cl-area" class="select-sm" style="flex:1;"></select>
-                    <select id="cl-project" class="select-sm" style="flex:1;"></select>
-                  </div>
-                </div>
-                <div>
-                  <label class="field-label">截止日期 / 等待对象（委派或等待时填写）</label>
-                  <div style="display:flex;gap:6px;margin-top:5px;">
-                    <input type="date" id="cl-due" class="input-sm" style="flex:1;" />
-                    <input type="text" id="cl-waiting" class="input-sm" style="flex:1;" placeholder="如：等某人回复/等AI核查" />
-                  </div>
-                </div>
-              </div>
-
-              <div class="clarify-actions-grid">
-                <button class="c-choice" onclick="submitClarify('done')"><strong>2分钟内已做完</strong><span>立刻勾选完成并清空</span></button>
-                <button class="c-choice" onclick="submitClarify('next')"><strong>下一步行动 (Next)</strong><span>进入今日聚焦可执行清单</span></button>
-                <button class="c-choice" onclick="submitClarify('project')"><strong>升级为串行项目</strong><span>多步课题，仅露出第一步</span></button>
-                <button class="c-choice" onclick="submitClarify('waiting')"><strong>等待中 (Waiting)</strong><span>委派他人或等待外部进展</span></button>
-                <button class="c-choice" onclick="submitClarify('someday')"><strong>将来/也许 (Someday)</strong><span>暂不行动，周回顾时再看</span></button>
-                <button class="c-choice" onclick="submitClarify('reference')"><strong>仅存参考 (Reference)</strong><span>无需行动，归入资料库</span></button>
-                <button class="c-choice" onclick="submitClarify('trash')"><strong>丢弃 (Trash)</strong><span>无价值，彻底移除</span></button>
-              </div>
-            </div>
-
-            <div class="gtd-task-list" id="gtd-inbox-list"></div>
-          </div>
-
-          <!-- 子页 2：今日聚焦与内置番茄钟 -->
-          <div id="gpane-focus" class="hidden">
-            <div class="pomo-card">
-              <div>
-                <div style="font-size:12px;color:var(--ink-muted);margin-bottom:2px;">Mindwtr 专注番茄钟 · 当前绑定任务</div>
-                <div style="font-weight:700;font-size:14.5px;" id="pomo-task-name">点击下方任意行动项的「专注」按钮绑定</div>
-              </div>
-              <div class="btn-row">
-                <div class="pomo-clock" id="pomo-clock">25:00</div>
-                <select id="pomo-preset" class="select-xs">
-                  <option value="25">25分钟标准</option>
-                  <option value="15">15分钟快冲</option>
-                  <option value="50">50分钟深度</option>
-                </select>
-                <button class="btn-primary btn-sm" id="btn-pomo-toggle">开始专注</button>
-                <button class="btn-ghost btn-sm" id="btn-pomo-reset">重置</button>
-              </div>
-            </div>
-
-            <div class="archive-filters" style="margin-bottom:14px;">
-              <div class="pill-tabs" id="focus-ctx-tabs"></div>
-              <div class="btn-row">
-                <select id="focus-energy" class="select-sm">
-                  <option value="all">全部精力等级</option>
-                  <option value="low">低精力（碎片轻松）</option>
-                  <option value="medium">中等精力</option>
-                  <option value="high">高精力（深度攻克）</option>
-                </select>
-                <select id="focus-area" class="select-sm"></select>
-              </div>
-            </div>
-
-            <div class="gtd-task-list" id="gtd-focus-list"></div>
-          </div>
-
-          <!-- 子页 3：项目与专注领域 -->
-          <div id="gpane-projects" class="hidden">
-            <div class="card-box" style="margin-bottom:16px;">
-              <div style="font-weight:700;margin-bottom:10px;">新建 GTD 项目（支持串行 Sequential / 并行 Parallel）</div>
-              <div class="form-row-3">
-                <input type="text" id="new-proj-title" class="input-sm" placeholder="项目名称（如：系统掌握 RAG 混合检索）" />
-                <select id="new-proj-area" class="select-sm"></select>
-                <div style="display:flex;gap:6px;">
-                  <select id="new-proj-mode" class="select-sm" style="flex:1;">
-                    <option value="sequential">串行（只把第一步推到聚焦）</option>
-                    <option value="parallel">并行（全部步骤同时可见）</option>
-                  </select>
-                  <button class="btn-primary btn-sm" id="btn-create-proj">创建项目</button>
-                </div>
-              </div>
-            </div>
-            <div class="skim-grid" id="gtd-projects-grid"></div>
-          </div>
-
-          <!-- 子页 4：等待中 & 将来/也许 -->
-          <div id="gpane-waiting" class="hidden">
-            <div class="two-col-grid">
-              <div>
-                <div class="sec-header" style="margin-top:0;"><span class="sec-title">等待中 (Waiting For)</span></div>
-                <div class="gtd-task-list" id="gtd-waiting-list"></div>
-              </div>
-              <div>
-                <div class="sec-header" style="margin-top:0;"><span class="sec-title">将来 / 也许 (Someday / Maybe)</span></div>
-                <div class="gtd-task-list" id="gtd-someday-list"></div>
-              </div>
+            <div class="view-head-actions">
+              <button class="btn btn-ghost" id="btn-brief-sync" type="button"><svg class="ic ic-sm"><use href="#i-refresh"/></svg><span>同步收藏夹</span></button>
             </div>
           </div>
 
-          <!-- 子页 5：Mindwtr 5 步引导式每周回顾 -->
-          <div id="gpane-review" class="hidden">
-            <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;" id="gtd-review-steps"></div>
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:8px;">本周复盘总结与下周重心</div>
-              <textarea id="inp-review-notes" rows="3" class="input-full" placeholder="记下本周最有收获的 1~2 个认知突破，或下周决定放弃不做的事…"></textarea>
-              <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span class="muted-sm" id="last-review-label">尚未完成首次周回顾</span>
-                <button class="btn-primary btn-sm" id="btn-save-review">完成本次每周回顾并存档</button>
+          <form class="qi" id="qi-form" autocomplete="off">
+            <div class="qi-main">
+              <svg class="ic qi-ic"><use href="#i-bolt"/></svg>
+              <textarea id="qi-input" rows="1" placeholder="Quick Ingest：粘贴视频 / 文章链接、群通知原文、闲鱼预算条件，或把文件拖到这里…" aria-label="快速投递输入框"></textarea>
+            </div>
+            <div class="qi-actions">
+              <label class="btn btn-ghost qi-file" title="选择本地文件上传">
+                <svg class="ic ic-sm"><use href="#i-upload"/></svg><span>文件</span>
+                <input type="file" id="qi-file" multiple hidden />
+              </label>
+              <button class="btn btn-primary" type="submit" id="qi-submit"><span>智能收件</span></button>
+            </div>
+          </form>
+
+          <div id="ov-alerts" class="alerts"></div>
+          <div id="ov-hero" class="bento" aria-label="Bento 总览"></div>
+
+          <div class="feed-head">
+            <div class="feed-head-top">
+              <h2 class="section-title">知识流</h2>
+              <div class="feed-ctx" id="feed-ctx"></div>
+              <div class="feed-head-end">
+                <span class="muted num" id="feed-count"></span>
+                <div class="seg" id="view-seg" role="group" aria-label="展示方式">
+                  <button type="button" data-density-set="rich" title="Bento 卡片网格"><svg class="ic ic-sm"><use href="#i-grid"/></svg><span>卡片</span></button>
+                  <button type="button" data-density-set="compact" title="紧凑高密度列表"><svg class="ic ic-sm"><use href="#i-list"/></svg><span>列表</span></button>
+                </div>
+              </div>
+            </div>
+            <div class="feed-toolbar">
+              <div class="tabs tabs-pill" id="feed-modes" role="tablist" aria-label="知识流分档"></div>
+              <div class="feed-filters">
+                <select class="select" id="feed-platform" aria-label="来源筛选"></select>
+                <select class="select" id="feed-ctype" aria-label="体裁筛选"></select>
+                <label class="input-wrap input-search"><svg class="ic ic-sm"><use href="#i-search"/></svg><input type="search" id="feed-q" class="input" placeholder="检索标题、摘要、字稿…" aria-label="检索知识流" /></label>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+          <div id="feed" class="feed" aria-live="polite"></div>
+          <div class="noise" id="noise"></div>
+        </section>
 
-      <!-- ==================== 视图 2：三列轻量阶段看板 ==================== -->
-      <section class="view-panel" id="view-kanban">
-        <div class="container-editorial" style="max-width:1200px;">
-          <div class="page-head">
+        <!-- ============ 视图 2：搬运分拣台 ============ -->
+        <section class="view" id="view-triage" data-view="triage" hidden>
+          <div class="view-head">
+            <div>
+              <h1>搬运分拣台</h1>
+              <p class="view-sub">两段式分拣：先在预览里勾选，再批量入库沉淀。收藏夹、私信、书签先放这里，不会直接污染知识库。</p>
+            </div>
+            <div class="view-head-actions" id="tri-head-actions"></div>
+          </div>
+          <div class="triage" id="tri-root"></div>
+        </section>
+
+        <!-- ============ 视图 3：落地工作台 ============ -->
+        <section class="view" id="view-workbench" data-view="workbench" hidden>
+          <div class="view-head">
             <div>
               <h1>落地工作台</h1>
-              <p class="sub">按推进阶段管理你的高价值课题，点击任意卡片进入 5:5 对开阅读与 AI 执行室</p>
+              <p class="view-sub">左边读懂、拆步骤、收成果；右边让 AI 核查、拆解并多轮追问，把一条内容变成可交付的行动。</p>
             </div>
-            <button class="btn-secondary" onclick="switchView('archive')">从馆藏挑选新课题</button>
+            <div class="view-head-actions" id="wb-head-actions"></div>
           </div>
+          <div id="wb-root"></div>
+        </section>
 
-          <div class="kanban-grid">
-            <div class="kanban-col">
-              <div class="kcol-head">
-                <span class="kcol-title"><span class="kcol-dot inbox"></span>待深挖</span>
-                <span class="sec-count" id="kcnt-inbox">0</span>
-              </div>
-              <div id="klist-inbox" style="display:flex;flex-direction:column;gap:10px;"></div>
-            </div>
-
-            <div class="kanban-col">
-              <div class="kcol-head">
-                <span class="kcol-title"><span class="kcol-dot active"></span>核查与实操中</span>
-                <span class="sec-count" id="kcnt-active">0</span>
-              </div>
-              <div id="klist-active" style="display:flex;flex-direction:column;gap:10px;"></div>
-            </div>
-
-            <div class="kanban-col">
-              <div class="kcol-head">
-                <span class="kcol-title"><span class="kcol-dot archived"></span>已落地沉淀</span>
-                <span class="sec-count" id="kcnt-archived">0</span>
-              </div>
-              <div id="klist-archived" style="display:flex;flex-direction:column;gap:10px;"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 3：两态渐进 5:5 对开执行室 ==================== -->
-      <section class="view-panel" id="view-studio">
-        <div class="studio-topbar">
-          <div class="btn-row">
-            <button class="btn-ghost btn-sm" id="btn-studio-back">
-              <svg class="ic ic-sm"><use href="#i-arrow-left"/></svg>
-              <span>返回</span>
-            </button>
-            <select id="sel-studio-state" class="select-xs">
-              <option value="inbox">待深挖</option>
-              <option value="active">核查与实操中</option>
-              <option value="archived">已落地沉淀</option>
-              <option value="none">移出工作台</option>
-            </select>
-          </div>
-          <div class="btn-row">
-            <button class="btn-ghost btn-xs" id="btn-studio-star"><svg class="ic ic-sm"><use href="#i-star"/></svg> <span>星标</span></button>
-            <button class="btn-ghost btn-xs" id="btn-studio-rehydrate"><svg class="ic ic-sm"><use href="#i-spark"/></svg> <span>重新脱水</span></button>
-            <button class="btn-ghost btn-xs" id="btn-studio-md"><svg class="ic ic-sm"><use href="#i-file"/></svg> <span>本地笔记</span></button>
-            <button class="btn-secondary btn-xs" id="btn-toggle-canvas">
-              <svg class="ic ic-sm"><use href="#i-panel-right"/></svg>
-              <span id="lbl-toggle-canvas">展开 AI 执行画布</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="studio-body" id="studio-body">
-          <!-- 左半屏：温润宽屏阅读 + 可打勾步骤 + 原文字稿 -->
-          <div class="studio-read-pane">
-            <div class="read-inner">
-              <div class="skim-badges" id="st-badges"></div>
-              <h1 class="editorial-title" id="st-title"></h1>
-              <div class="editorial-meta" id="st-meta"></div>
-
-              <div class="editorial-callout" id="st-oneliner"></div>
-
-              <!-- 快捷触发右侧 AI 行动的入口条（收起画布时尤为直观） -->
-              <div class="editorial-card" id="st-quick-triggers">
-                <h3>
-                  <span id="st-type-prompt">按当前体裁推荐的 AI 落地动作</span>
-                </h3>
-                <div class="action-pills-bar" id="st-inline-actions"></div>
-              </div>
-
-              <!-- 可勾选落地步骤 -->
-              <div class="editorial-card">
-                <h3>
-                  <span>落地执行步骤清单</span>
-                  <div class="btn-row">
-                    <span class="muted-sm" id="st-steps-prog">0/0</span>
-                    <button class="btn-ghost btn-xs" id="btn-push-gtd-proj">转为 GTD 串行项目</button>
-                  </div>
-                </h3>
-                <div class="steps-list" id="st-steps-list"></div>
-                <div class="step-add">
-                  <input type="text" id="inp-step-new" class="input-sm" placeholder="添加一步可执行动作（回车保存）…" />
-                  <button class="btn-secondary btn-sm" id="btn-step-add">添加</button>
-                </div>
-              </div>
-
-              <!-- 精华摘要与增量要点 -->
-              <div class="editorial-card">
-                <h3><span>脱水精华摘要</span></h3>
-                <p class="editorial-summary" id="st-summary"></p>
-                <ul class="editorial-points" id="st-points"></ul>
-                <div class="skim-badges" id="st-chips" style="margin-top:12px;"></div>
-              </div>
-
-              <!-- 馆藏关联 -->
-              <div class="editorial-card hidden" id="st-related-box">
-                <h3><span>馆藏中关联的历史笔记</span></h3>
-                <div id="st-related-list" style="display:flex;flex-direction:column;gap:6px;"></div>
-              </div>
-
-              <!-- 可折叠原文字稿 -->
-              <details class="editorial-card">
-                <summary style="cursor:pointer;font-weight:700;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;">
-                  <span>展开原文 / 时间轴对照字稿（<span id="st-chars">0</span> 字）</span>
-                  <input type="search" id="inp-trans-search" class="input-xs" placeholder="定位字稿关键词…" onclick="event.stopPropagation()" />
-                </summary>
-                <div class="transcript-box" id="st-transcript"></div>
-              </details>
-            </div>
-          </div>
-
-          <!-- 右半屏：Claude Artifacts 风格交付画布主场 (Q7-A) -->
-          <div class="studio-canvas-pane">
-            <div class="canvas-head">
-              <div class="canvas-mode-tabs">
-                <button class="cm-tab active" data-cm="canvas">交付画布</button>
-                <button class="cm-tab" data-cm="chat">思辨记录 (<span id="st-chat-cnt">0</span>)</button>
-              </div>
-              <div class="btn-row">
-                <button class="btn-ghost btn-xs hidden" id="btn-copy-artifact"><svg class="ic ic-sm"><use href="#i-copy"/></svg> 复制</button>
-                <button class="btn-ghost btn-xs hidden" id="btn-open-artifact"><svg class="ic ic-sm"><use href="#i-ext"/></svg> 本地文件</button>
-              </div>
-            </div>
-
-            <!-- 画布滚动主区 -->
-            <div class="canvas-scroll">
-              <!-- 子视图 1：交付画布 -->
-              <div id="cm-pane-canvas">
-                <div class="action-pills-bar" id="canvas-action-pills">
-                  <button class="act-chip active" data-akind="verify">事实核查与反方</button>
-                  <button class="act-chip" data-akind="decompose">拆解 SOP 清单</button>
-                  <button class="act-chip" data-akind="evaluate">工具横向评估</button>
-                  <button class="act-chip" data-akind="deepen">底层原理深挖</button>
-                  <button class="act-chip" data-akind="synthesize">联动馆藏合成专题</button>
-                </div>
-
-                <div id="canvas-deliv-tabs" class="deliv-tabs hidden"></div>
-                <div id="canvas-artifact-body"></div>
-              </div>
-
-              <!-- 子视图 2：多轮思辨记录 -->
-              <div id="cm-pane-chat" class="hidden">
-                <div class="action-pills-bar" style="margin-bottom:12px;">
-                  <button class="act-chip starter-q" data-q="站在挑剔审稿人的角度，指出这篇内容最薄弱的隐含前提或逻辑漏洞。">挑出逻辑漏洞</button>
-                  <button class="act-chip starter-q" data-q="用跨学科的通俗类比讲透核心概念，并列出延伸了解方向。">跨界类比讲透</button>
-                  <button class="act-chip starter-q" data-q="如果周末只有 1 小时，如何将其转化为最小可验证的个人实践？">1小时最小验证</button>
-                </div>
-                <div class="chat-list" id="st-chat-list"></div>
-              </div>
-            </div>
-
-            <!-- 底部直连指令栏 -->
-            <div class="canvas-composer">
-              <div class="composer-top">
-                <label class="chk-row" style="font-size:12px;">
-                  <input type="checkbox" id="chk-canvas-web" />
-                  <svg class="ic ic-sm"><use href="#i-globe"/></svg>
-                  <span>执行或追问时联网核实</span>
-                </label>
-                <span class="muted-sm" id="composer-hint">画布模式：直接输入具体核查或拆解要求</span>
-              </div>
-              <div class="composer-row">
-                <textarea id="inp-composer" rows="2" placeholder="输入具体要求交给 AI 执行，或切到「思辨记录」展开连续追问（Ctrl+Enter）…"></textarea>
-                <button class="btn-primary" id="btn-composer-go">
-                  <svg class="ic ic-sm"><use href="#i-send"/></svg>
-                  <span id="btn-composer-lbl">执行产出</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 4：全量馆藏（含独立英语词汇子库） ==================== -->
-      <section class="view-panel" id="view-archive">
-        <div class="container-editorial">
-          <div class="page-head">
+        <!-- ============ 视图 4：群秘书与日程 ============ -->
+        <section class="view" id="view-secretary" data-view="secretary" hidden>
+          <div class="view-head">
             <div>
-              <h1>全量馆藏</h1>
-              <p class="sub">支持中文子串全文检索；历史英语词汇已自动隔离至独立子标签，不干扰综合认知阅读</p>
+              <h1>群秘书与日程</h1>
+              <p class="view-sub">粘贴群聊记录，自动区分「正式日程」与「准备清单」，识别改期，并一键导出日历文件。群聊仅做只读解析。</p>
             </div>
           </div>
+          <div id="sec-root"></div>
+        </section>
 
-          <div class="archive-filters">
-            <div class="pill-tabs" id="arc-tabs">
-              <button class="ptab active" data-mode="curated">综合精选</button>
-              <button class="ptab" data-mode="high">高密必看</button>
-              <button class="ptab" data-mode="medium">15秒速读</button>
-              <button class="ptab" data-mode="unrated">待AI精炼</button>
-              <button class="ptab" data-mode="low">已折叠低密</button>
-              <button class="ptab" data-mode="vocab">专项词库（英语词汇 · <span id="arc-vocab-cnt">0</span>）</button>
-            </div>
-            <div class="btn-row">
-              <select id="arc-platform" class="select-sm">
-                <option value="all">全部来源与子通道</option>
-                <option value="src:douyin_collection">抖音 · 收藏</option>
-                <option value="src:douyin_like">抖音 · 喜欢（红心）</option>
-                <option value="src:douyin_dm">抖音 · 分享给自己（私信）</option>
-                <option value="douyin">抖音 · 全部</option>
-                <option value="src:bilibili_toview">B站 · 稍后再看</option>
-                <option value="src:bilibili_favorites">B站 · 收藏夹</option>
-                <option value="bilibili">B站 · 全部</option>
-                <option value="wechat">微信公众号</option>
-                <option value="xiaohongshu">小红书</option>
-                <option value="zhihu">知乎</option>
-                <option value="youtube">YouTube</option>
-                <option value="web">网页长文</option>
-                <option value="notice">群通知 / DDL</option>
-                <option value="xianyu">闲鱼监控</option>
-                <option value="local">本地文件</option>
-              </select>
-              <select id="arc-ctype" class="select-sm">
-                <option value="all">全部体裁</option>
-                <option value="claim_opinion">观点 · 科普</option>
-                <option value="tutorial_method">教程 · 实操</option>
-                <option value="tool_project">工具 · 项目</option>
-                <option value="insight_cross">跨界 · 视野</option>
-              </select>
-              <input type="search" id="arc-q" class="input-sm" style="width:200px;" placeholder="搜索标题、观点或原话…" />
-            </div>
-          </div>
-
-          <div class="skim-grid" id="arc-grid"></div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 5：深度与宽度 ==================== -->
-      <section class="view-panel" id="view-horizon">
-        <div class="container-editorial">
-          <div class="page-head">
+        <!-- ============ 视图 5：专题 · GTD · 闲鱼 · 渠道与队列 ============ -->
+        <section class="view" id="view-workspace-tools" data-view="tools" hidden>
+          <div class="view-head">
             <div>
-              <h1>深度专题与视野宽度</h1>
-              <p class="sub">自动将同母题碎片聚合成深度专题夹，并保留高信噪比跨学科灵感</p>
+              <h1>专题 · GTD · 渠道</h1>
+              <p class="view-sub">落地看板、专题聚合、Mindwtr GTD、闲鱼监控，以及渠道授权与后台队列运维。</p>
             </div>
-            <button class="btn-primary" id="btn-horizon-digest">
-              <svg class="ic ic-sm"><use href="#i-spark"/></svg>
-              <span>生成周期深度与宽度盘点</span>
-            </button>
           </div>
+          <div class="tabs tabs-underline" id="tools-tabs" role="tablist" aria-label="工具分区"></div>
+          <div id="tools-root"></div>
+        </section>
 
-          <div class="two-col-grid">
+        <!-- ============ 视图 6：六大设置中心 ============ -->
+        <section class="view" id="view-settings" data-view="settings" hidden>
+          <div class="view-head">
             <div>
-              <div class="sec-header" style="margin-top:0;"><span class="sec-title">纵向深度 · 自动聚合专题夹</span></div>
-              <div class="cluster-grid" id="hz-clusters"></div>
-
-              <div class="sec-header"><span class="sec-title">横向宽度 · 跨学科高密灵感</span></div>
-              <div id="hz-gems" style="display:flex;flex-direction:column;gap:10px;"></div>
+              <h1>设置中心</h1>
+              <p class="view-sub">由后端 Schema 驱动，改动先校验再保存；密钥只写不读，导出默认脱敏。</p>
             </div>
-            <div>
-              <div class="sec-header" style="margin-top:0;"><span class="sec-title">已编纂的体系化专题综述</span></div>
-              <div id="hz-reports" style="display:flex;flex-direction:column;gap:12px;"></div>
-            </div>
+            <div class="view-head-actions" id="set-head-actions"></div>
           </div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 5.5：闲鱼好物与条件监控 (ai-goofish-monitor 移植) ==================== -->
-      <section class="view-panel" id="view-xianyu">
-        <div class="container-editorial">
-          <div class="page-head">
-            <div>
-              <h1>闲鱼条件监控与挂牌快照</h1>
-              <p class="sub">记录想买的商品型号、预算上限与成色要求；每次观察保留挂牌快照与原链接，满足条件即触发 GTD 高优提醒</p>
-            </div>
-          </div>
-
-          <div class="card-box" style="margin-bottom:18px;">
-            <div style="font-weight:700;margin-bottom:10px;">新增闲鱼监控规则（也可直接在首页统一投递口粘贴闲鱼口令或预算描述）</div>
-            <div class="form-row-3" style="margin-bottom:8px;">
-              <input type="text" id="xy-title" class="input-sm" placeholder="商品型号/关键词（如：索尼 ZV-E10 相机）" />
-              <input type="number" id="xy-target" class="input-sm" placeholder="心理预算上限（元，如 2000）" />
-              <input type="text" id="xy-cond" class="input-sm" placeholder="成色/规格要求（如：95新/箱说全）" />
-            </div>
-            <div style="display:flex;gap:8px;">
-              <input type="text" id="xy-url" class="input-sm" style="flex:1;" placeholder="可选：粘贴闲鱼商品链接（goofish.com / m.tb.cn）" />
-              <button class="btn-primary btn-sm" id="btn-xy-add">添加监控</button>
-            </div>
-          </div>
-
-          <div class="skim-grid" id="xy-grid"></div>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 6：渠道与管家 ==================== -->
-      <section class="view-panel" id="view-channels">
-        <div class="container-editorial">
-          <div class="page-head">
-            <div>
-              <h1>采集渠道与零代码管家</h1>
-              <p class="sub">按平台归类管理旗下收藏、喜欢、私信与稍后再看；登录过期仅亮灯提醒，支持一键扫码重连</p>
-            </div>
-            <div class="btn-row">
-              <button class="btn-secondary" id="btn-open-onboarding">新人扫码引导</button>
-              <button class="btn-primary" id="btn-ch-sync-all">立即同步开启渠道</button>
-            </div>
-          </div>
-
-          <div class="card-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;">
-            <div>
-              <div style="font-weight:700;font-size:14px;">综合存量 AI 脱水补齐（已自动跳过 263 条英语词汇）</div>
-              <div class="muted-sm" id="ch-backfill-desc" style="margin-top:3px;">正在统计待精炼数量…</div>
-            </div>
-            <div class="btn-row">
-              <button class="btn-secondary btn-sm" onclick="triggerBackfill(10)">精炼 10 条</button>
-              <button class="btn-primary btn-sm" onclick="triggerBackfill(30)">批量精炼 30 条</button>
-            </div>
-          </div>
-
-          <div class="plat-groups-stack" id="ch-grid"></div>
-
-          <div class="two-col-grid" style="margin-bottom:20px;">
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:6px;">磁盘缓存与本地笔记库</div>
-              <p class="muted-sm" style="margin-bottom:12px;">临时媒体缓存：<b id="m-media-mb">0</b> MB · 纯文本笔记库：<b id="m-vault-mb">0</b> MB</p>
-              <div class="btn-row">
-                <button class="btn-secondary btn-sm" id="btn-purge-media">清空临时音视频缓存</button>
-                <button class="btn-ghost btn-sm" id="btn-open-vault"><svg class="ic ic-sm"><use href="#i-folder"/></svg> 打开本地笔记目录</button>
-              </div>
-            </div>
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:6px;">数据安全备份与手机协同</div>
-              <p class="muted-sm" style="margin-bottom:12px;">局域网手机投递页：<code id="m-lan-url">http://127.0.0.1:18790/</code></p>
-              <div class="btn-row">
-                <button class="btn-secondary btn-sm" id="btn-backup-db">一键备份数据库</button>
-                <button class="btn-ghost btn-sm" id="btn-retry-jobs">重试失败队列任务</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="sec-header"><span class="sec-title">后台运行日志与队列</span></div>
-          <pre class="log-pre" id="ch-logs"></pre>
-        </div>
-      </section>
-
-      <!-- ==================== 视图 7：偏好设置 ==================== -->
-      <section class="view-panel" id="view-settings">
-        <div class="container-editorial">
-          <div class="page-head">
-            <div>
-              <h1>偏好与模型引擎设置</h1>
-              <p class="sub">配置你的深耕关注方向、大模型接口与平台高级凭证</p>
-            </div>
-            <button class="btn-primary" id="btn-save-settings">保存全部设置</button>
-          </div>
-
-          <div class="settings-stack">
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:12px;">1. 认知锚点与脱水策略</div>
-              <label class="field-label">长期深耕主题（判定「纵向深度」的核心参考）</label>
-              <textarea id="set-focus" rows="2" class="input-full"></textarea>
-              <div class="chk-grid">
-                <label class="chk-row"><input type="checkbox" id="set-auto-dehydrate" /> 入库自动执行 AI 脱水评分与体裁分类</label>
-                <label class="chk-row"><input type="checkbox" id="set-auto-workbench" /> 高密度内容（≥70分）自动送入落地看板</label>
-                <label class="chk-row"><input type="checkbox" id="set-breadth-mode" /> 保护横向视野宽度（跨学科高密内容不误杀）</label>
-                <label class="chk-row"><input type="checkbox" id="set-auto-clean" /> 转写完成后自动清理临时视频释放磁盘</label>
-              </div>
-            </div>
-
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:8px;">2. 大模型引擎（脱水与工作台核查大脑）</div>
-              <div class="muted-sm" style="margin-bottom:10px;">支持任意标准 OpenAI 兼容或 Anthropic 官方接口。点击下方常用官方预设可一键填入地址与模型：</div>
-              <div class="preset-pills" id="llm-preset-pills">
-                <button type="button" class="preset-pill" data-preset="deepseek">DeepSeek 官方</button>
-                <button type="button" class="preset-pill" data-preset="zhipu">智谱 GLM（免费 Flash）</button>
-                <button type="button" class="preset-pill" data-preset="siliconflow">硅基流动 SiliconFlow</button>
-                <button type="button" class="preset-pill" data-preset="qwen">通义千问 DashScope</button>
-                <button type="button" class="preset-pill" data-preset="ollama">本地 Ollama</button>
-              </div>
-              <div class="form-row-3">
-                <div>
-                  <label class="field-label">接口协议</label>
-                  <select id="set-llm-provider" class="select-full">
-                    <option value="openai_compat">OpenAI 兼容（DeepSeek/千问/智谱/硅基）</option>
-                    <option value="anthropic">Anthropic Claude 原生</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">Base URL</label>
-                  <input type="text" id="set-llm-base" class="input-full" placeholder="https://api.deepseek.com/v1" />
-                </div>
-                <div>
-                  <label class="field-label">模型名称</label>
-                  <input type="text" id="set-llm-model" class="input-full" placeholder="deepseek-chat" />
-                </div>
-              </div>
-              <label class="field-label">API Key（当前：<span id="set-key-hint">未配置</span>；留空则保持原密钥不变）</label>
-              <input type="password" id="set-llm-key" class="input-full" placeholder="粘贴新的 API Key 覆盖保存" />
-            </div>
-
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:12px;">3. 本地语音识别与同步频率</div>
-              <div class="form-row-3">
-                <div>
-                  <label class="field-label">本地 Whisper 模型</label>
-                  <select id="set-whisper" class="select-full">
-                    <option value="small">small（极速）</option>
-                    <option value="medium">medium（推荐）</option>
-                    <option value="large-v3">large-v3（最高精度）</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label">自动同步间隔（分钟，0=仅手动）</label>
-                  <input type="number" id="set-poll-min" class="input-full" min="0" max="1440" />
-                </div>
-                <div>
-                  <label class="field-label">单条最大转写时长（分钟）</label>
-                  <input type="number" id="set-max-min" class="input-full" min="5" max="180" />
-                </div>
-              </div>
-            </div>
-
-            <div class="card-box">
-              <div style="font-weight:700;margin-bottom:12px;">4. 平台可选凭证与 RSS 订阅源</div>
-              <label class="field-label">RSS 订阅源（每行一条，默认连接本地 wewe-rss 公众号服务）</label>
-              <textarea id="set-rss-feeds" rows="2" class="input-full"></textarea>
-              <label class="field-label">B站 Cookie（含 SESSDATA，支持换行填多账号防风控）</label>
-              <textarea id="set-bili-cookie" rows="2" class="input-full"></textarea>
-              <div class="form-row-2">
-                <div>
-                  <label class="field-label">小红书 Cookie（可选）</label>
-                  <input type="text" id="set-xhs-cookie" class="input-full" />
-                </div>
-                <div>
-                  <label class="field-label">知乎 Cookie（可选）</label>
-                  <input type="text" id="set-zhihu-cookie" class="input-full" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- 投递模态框 -->
-  <div class="modal-backdrop hidden" id="capture-modal">
-    <div class="modal-card">
-      <div class="modal-head">
-        <div style="font-weight:700;font-size:15px;">投递内容到知枢脱水漏斗</div>
-        <button class="icon-btn" id="btn-close-capture"><svg class="ic"><use href="#i-x"/></svg></button>
-      </div>
-      <p class="muted-sm" style="margin-bottom:8px;">支持直接粘贴手机分享口令（抖音、B站、公众号、小红书、知乎、YouTube，一次可粘贴多条）：</p>
-      <textarea id="modal-capture-text" rows="5" class="input-full" placeholder="直接粘贴整段分享口令或链接…"></textarea>
-      <div class="modal-foot">
-        <label class="chk-row"><input type="checkbox" id="modal-force" /> 强制重新抓取与脱水</label>
-        <div class="btn-row">
-          <button class="btn-ghost" id="btn-cancel-capture">取消</button>
-          <button class="btn-primary" id="btn-submit-capture">立即脱水收录</button>
-        </div>
-      </div>
+          <div id="set-root"></div>
+        </section>
+      </main>
     </div>
   </div>
 
-  <!-- Mind Sweep 清空大脑快录弹窗 -->
-  <div class="modal-backdrop hidden" id="mindsweep-modal">
-    <div class="modal-card">
-      <div class="modal-head">
-        <div style="font-weight:700;font-size:15px;">Mind Sweep · 清空大脑批量录入</div>
-        <button class="icon-btn" id="btn-close-ms"><svg class="ic"><use href="#i-x"/></svg></button>
+  <!-- ============ 指令面板 Ctrl+K ============ -->
+  <dialog class="dlg dlg-palette" id="dlg-palette" aria-label="指令面板">
+    <div class="pal">
+      <div class="pal-input">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input type="text" id="pal-q" placeholder="输入指令或关键词：视图、分类、主题、同步、检索知识…" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-label="指令搜索" />
+        <kbd class="kbd">Esc</kbd>
       </div>
-      <p class="muted-sm" style="margin-bottom:8px;">把脑子里所有悬而未决的念头、待查概念或琐事按行倾倒进去（每行自动成为一条收集箱条目，稍后逐条厘清）：</p>
-      <textarea id="ms-text" rows="6" class="input-full" placeholder="例如：&#10;验证刚才那篇 RAG 文章里的重排模型 @电脑 #AI&#10;周末整理健身动作清单 @周末 ~低精力&#10;买一本推荐的认知心理学书 due:周末"></textarea>
-      <div class="modal-foot">
-        <span class="muted-sm">支持 @情境、#标签、!高、~低精力、due:明天</span>
-        <div class="btn-row">
-          <button class="btn-ghost" id="btn-cancel-ms">取消</button>
-          <button class="btn-primary" id="btn-submit-ms">全部倒入收集箱</button>
-        </div>
+      <div class="pal-list" id="pal-list" role="listbox" aria-label="指令结果"></div>
+      <div class="pal-foot"><span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span><span><kbd class="kbd">Enter</kbd> 执行</span><span><kbd class="kbd">J</kbd><kbd class="kbd">K</kbd><kbd class="kbd">X</kbd><kbd class="kbd">M</kbd> 在知识流 / 分拣台中移动、选中、标记</span></div>
+    </div>
+  </dialog>
+
+  <!-- ============ 关键帧灯箱 ============ -->
+  <dialog class="dlg dlg-lightbox" id="dlg-lightbox" aria-label="关键帧灯箱">
+    <div class="lb">
+      <div class="lb-bar">
+        <div class="lb-title" id="lb-title"></div>
+        <button class="icon-btn" id="lb-close" type="button" aria-label="关闭灯箱"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="lb-stage">
+        <button class="icon-btn lb-nav" id="lb-prev" type="button" aria-label="上一张"><svg class="ic"><use href="#i-arrow-left"/></svg></button>
+        <figure class="lb-fig"><img id="lb-img" alt="" decoding="async" /></figure>
+        <button class="icon-btn lb-nav" id="lb-next" type="button" aria-label="下一张"><svg class="ic"><use href="#i-arrow-right"/></svg></button>
+      </div>
+      <div class="lb-foot">
+        <div class="lb-meta" id="lb-meta"></div>
+        <div class="lb-links" id="lb-links"></div>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- 新人首次进入：扫码登录引导浮层 -->
-  <div class="modal-backdrop hidden" id="onboarding-modal">
-    <div class="modal-card onboarding-card">
-      <div class="onboarding-head">
-        <div class="onboarding-eyebrow">欢迎使用知枢工作台 · 第一步</div>
-        <h2 class="onboarding-title">扫码连接你的常用内容平台</h2>
-        <p class="onboarding-sub">只需扫码一次，后台即可自动静默同步你的抖音收藏 / 喜欢 / 分享私信与 B 站稍后再看 / 收藏夹，所有数据仅保存在你的本机电脑。</p>
+  <!-- ============ 快速投递弹窗 ============ -->
+  <dialog class="dlg" id="dlg-capture" aria-labelledby="cap-title">
+    <form method="dialog" class="dlg-card" id="cap-form">
+      <header class="dlg-head"><h3 id="cap-title">投递到知枢脱水漏斗</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <div class="dlg-body">
+        <p class="muted">直接粘贴分享口令或链接（抖音、B 站、公众号、小红书、知乎、YouTube，可一次多条），也可以是群通知原文、闲鱼预算描述。</p>
+        <textarea id="cap-text" class="textarea" rows="6" placeholder="粘贴整段分享口令、链接或通知原文…" aria-label="投递内容"></textarea>
+        <label class="check"><input type="checkbox" id="cap-force" /><span>强制重新抓取与脱水</span></label>
       </div>
-      <div class="onboarding-platforms" id="onboarding-platforms"></div>
-      <div class="onboarding-foot">
-        <span class="muted-sm">随时可在左侧「渠道与管家」中增删同步通道或重新扫码</span>
+      <footer class="dlg-foot"><button class="btn btn-ghost" type="button" data-close>取消</button><button class="btn btn-primary" type="submit" id="cap-submit">立即收录</button></footer>
+    </form>
+  </dialog>
+
+  <!-- ============ Mind Sweep 清空大脑 ============ -->
+  <dialog class="dlg" id="dlg-mindsweep" aria-labelledby="ms-title">
+    <form method="dialog" class="dlg-card" id="ms-form">
+      <header class="dlg-head"><h3 id="ms-title">Mind Sweep · 清空大脑</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <div class="dlg-body">
+        <p class="muted">把悬而未决的念头按行倾倒进来，每行自动成为一条收集箱事项。支持 @情境、#标签、!高、~低精力、due:明天。</p>
+        <textarea id="ms-text" class="textarea" rows="7" placeholder="例如：&#10;验证那篇 RAG 文章里的重排模型 @电脑 #AI&#10;周末整理健身动作清单 @周末 ~低精力&#10;买一本认知心理学书 due:周末"></textarea>
+      </div>
+      <footer class="dlg-foot"><button class="btn btn-ghost" type="button" data-close>取消</button><button class="btn btn-primary" type="submit">全部倒入收集箱</button></footer>
+    </form>
+  </dialog>
+
+  <!-- ============ 分类树管理 ============ -->
+  <dialog class="dlg dlg-wide" id="dlg-taxonomy" aria-labelledby="tx-title">
+    <div class="dlg-card">
+      <header class="dlg-head"><h3 id="tx-title">分类树管理</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <div class="dlg-body">
+        <p class="muted">一级分类共用于知识流、分拣台与设置中心；二级子类用于更细的整理。「娱乐降噪」与「词汇积累」为系统保留的隔离分类，不可编辑或占用。</p>
+        <div id="tx-list" class="tx-list"></div>
+        <div id="tx-backfill-result" class="tx-result" hidden></div>
+      </div>
+      <footer class="dlg-foot dlg-foot-split">
         <div class="btn-row">
-          <button class="btn-ghost" id="btn-ob-skip">稍后再说，先直接体验</button>
-          <button class="btn-primary" id="btn-ob-done">完成并进入工作台</button>
+          <button class="btn btn-secondary" type="button" id="tx-add"><svg class="ic ic-sm"><use href="#i-plus"/></svg>新增一级分类</button>
         </div>
-      </div>
+        <div class="btn-row">
+          <button class="btn btn-ghost" type="button" id="tx-preview">预览回填影响</button>
+          <button class="btn btn-primary" type="button" id="tx-backfill">一键回填历史记录</button>
+        </div>
+      </footer>
     </div>
+  </dialog>
+
+  <!-- ============ 单条记录分类归属 ============ -->
+  <dialog class="dlg" id="dlg-catpick" aria-labelledby="cp-title">
+    <div class="dlg-card">
+      <header class="dlg-head"><h3 id="cp-title">调整分类归属</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <div class="dlg-body" id="cp-body"></div>
+      <footer class="dlg-foot"><button class="btn btn-ghost" type="button" data-close>取消</button><button class="btn btn-primary" type="button" id="cp-save">保存归属</button></footer>
+    </div>
+  </dialog>
+
+  <!-- ============ 首次扫码引导 ============ -->
+  <dialog class="dlg dlg-wide" id="dlg-onboarding" aria-labelledby="ob-title">
+    <div class="dlg-card">
+      <header class="dlg-head"><div><div class="eyebrow">欢迎使用知枢工作台 · 第一步</div><h3 id="ob-title">扫码连接你的常用内容平台</h3></div><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <div class="dlg-body">
+        <p class="muted">只需扫码一次，后台即可自动静默同步抖音与 B 站的收藏、稍后再看等内容；所有数据只保存在你的本机。</p>
+        <div class="ob-grid" id="ob-grid"></div>
+      </div>
+      <footer class="dlg-foot"><span class="muted">随时可在「专题 · GTD · 渠道 → 渠道与队列」中重新扫码</span><div class="btn-row"><button class="btn btn-ghost" type="button" id="ob-skip">稍后再说</button><button class="btn btn-primary" type="button" id="ob-done">完成并进入工作台</button></div></footer>
+    </div>
+  </dialog>
+
+  <div class="overlay-down" id="overlay-down" hidden>
+    <div class="overlay-card"><svg class="ic ic-xl"><use href="#i-power"/></svg><strong>知枢服务已关闭</strong><span>后台进程已经退出。需要继续使用时请重新启动程序，然后刷新本页。</span></div>
   </div>
 
-  <div id="toast-container" class="toast-container"></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
