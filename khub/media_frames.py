@@ -1,0 +1,328 @@
+# -*- coding: utf-8 -*-
+"""Permanent vault assets and timestamped study-note illustrations."""
+from __future__ import annotations
+
+import hashlib
+import io
+import ipaddress
+import math
+import re
+import socket
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps, features
+
+from . import config
+
+VAULT_ASSETS_DIR = config.VAULT_DIR / "assets"
+
+_REFERER_RULES = (
+    (".qpic.cn", "https://mp.weixin.qq.com/"),
+    (".xhscdn.com", "https://www.xiaohongshu.com/"),
+    (".zhimg.com", "https://www.zhihu.com/"),
+    (".hdslb.com", "https://www.bilibili.com/"),
+    (".douyinpic.com", "https://www.douyin.com/"),
+)
+_MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
+
+
+def safe_asset_dir(record_id: str, *, assets_root: Path | None = None) -> Path:
+    root = Path(assets_root or VAULT_ASSETS_DIR).resolve()
+    if not re.fullmatch(r"[\w-]{1,120}", record_id) or PureWindowsPath(record_id).is_reserved():
+        record_id = "record-" + hashlib.sha256(record_id.encode("utf-8")).hexdigest()
+    folder = root / record_id
+    if folder.resolve() != folder:
+        raise ValueError("Redirected asset directory")
+    return folder
+
+
+def resolve_vault_asset_path(record_id: str, filename: str, *, assets_root: Path | None = None) -> Path | None:
+    if not re.fullmatch(r"[\w-]+\.(?:webp|jpe?g|png)", filename, re.I) or PureWindowsPath(filename).is_reserved():
+        return None
+    try:
+        folder = safe_asset_dir(record_id, assets_root=assets_root)
+        path = folder / filename
+        if folder.name == record_id and path.resolve() == path and path.is_file():
+            return path
+    except (ValueError, OSError, RuntimeError):
+        pass
+    return None
+
+
+def _is_forbidden_ip(ip_obj) -> bool:
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _is_safe_remote_url(url: str) -> bool:
+    try:
+        parts = urlsplit(str(url))
+    except Exception:
+        return False
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return False
+    host = parts.hostname.strip().lower()
+    if host in ("localhost",) or host.endswith((".local", ".internal")):
+        return False
+    if parts.port is not None and parts.port not in (80, 443):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        return not _is_forbidden_ip(ip_obj)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+        for info in infos:
+            addr = info[4][0]
+            try:
+                if _is_forbidden_ip(ipaddress.ip_address(addr)):
+                    return False
+            except ValueError:
+                continue
+    except Exception:
+        # Offline environments cannot DNS-resolve external hostnames; allow non-numeric domain hosts.
+        return True
+    return True
+
+
+def _referer_for(host: str, explicit_referer: str) -> str:
+    if explicit_referer:
+        return explicit_referer
+    low = (host or "").lower()
+    for suffix, ref in _REFERER_RULES:
+        if low.endswith(suffix):
+            return ref
+    return ""
+
+
+def _save(image: Image.Image, folder: Path, stem: str, index: int, max_width: int, quality: int) -> dict:
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    if image.width > max_width:
+        image = image.resize((max_width, max(1, round(image.height * max_width / image.width))), Image.Resampling.LANCZOS)
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = ".webp" if features.check("webp") else ".jpg"
+    path = folder / (stem + suffix)
+    with NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        temporary = Path(tmp.name)
+    try:
+        image.save(temporary, format="WEBP" if suffix == ".webp" else "JPEG", quality=quality)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    relative = f"assets/{folder.name}/{path.name}"
+    return dict(
+        index=index,
+        filename=path.name,
+        abs_path=str(path),
+        rel_vault_path=relative,
+        api_url="/api/" + quote(relative),
+        caption="",
+    )
+
+
+@contextmanager
+def _video_reader(path, use_av: bool):
+    if use_av:
+        import av
+
+        with av.open(str(path)) as container:
+            if not container.streams.video:
+                raise ValueError("No video stream")
+            stream = container.streams.video[0]
+            base = float(stream.time_base)
+            origin = stream.start_time or 0
+            duration = stream.duration * base if stream.duration else (container.duration or 0) / av.time_base
+            if duration <= 0:
+                raise ValueError("Unknown video duration")
+
+            def read(ts):
+                container.seek(origin + int(ts / base), stream=stream)
+                for frame in container.decode(stream):
+                    if frame.pts is not None:
+                        actual = (frame.pts - origin) * base
+                        if actual + 1e-6 >= ts:
+                            return actual, frame.to_ndarray(format="bgr24")
+                return None
+
+            yield duration, read
+    else:
+        cap = cv2.VideoCapture(str(path))
+        try:
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            if not cap.isOpened() or fps <= 0:
+                raise ValueError(f"Unreadable video: {path}")
+
+            def read(ts):
+                number = round(ts * fps)
+                cap.set(cv2.CAP_PROP_POS_FRAMES, number)
+                ok, frame = cap.read()
+                return (number / fps, frame) if ok else None
+
+            yield cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps, read
+        finally:
+            cap.release()
+
+
+def _label(ts: float) -> str:
+    minutes, seconds = divmod(max(0, int(ts)), 60)
+    return f"{minutes:02}:{seconds:02}"
+
+
+def extract_video_keyframes(
+    video_path: str | Path,
+    record_id: str,
+    *,
+    max_frames: int = 5,
+    target_timestamps: list[float] | None = None,
+    min_interval_sec: float = 3.0,
+    dedupe_hamming: int = 8,
+    prefer_slides_over_faces: bool = True,
+    max_width: int = 1280,
+    quality: int = 82,
+    assets_root: Path | None = None,
+) -> list[dict]:
+    if max_frames <= 0:
+        return []
+    folder = safe_asset_dir(record_id, assets_root=assets_root)
+    for use_av in (True, False):
+        try:
+            with _video_reader(video_path, use_av) as (duration, read):
+                anchors = {t for t in (target_timestamps or []) if 0 <= t < duration}
+                step = max(1.0, duration / 600)
+                samples = sorted(anchors.union(i * step for i in range(max(1, math.ceil(duration / step)))))
+                candidates = []
+                fallback_candidates = []
+                previous = None
+                for sample in samples:
+                    result = read(sample)
+                    if result is None:
+                        continue
+                    ts, frame = result
+                    h, w = frame.shape[:2]
+                    if h <= 0 or w <= 0:
+                        continue
+                    thumb = cv2.resize(frame, (320, max(1, round(320 * h / w))), interpolation=cv2.INTER_AREA)
+                    gray = cv2.cvtColor(thumb, cv2.COLOR_BGR2GRAY)
+                    change = 0 if previous is None else cv2.absdiff(previous, gray).mean() / 255
+                    previous = gray
+                    sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+                    edges = cv2.Canny(gray, 60, 150).mean() / 255
+                    info = math.log1p(sharp) + (12 * edges if prefer_slides_over_faces else 0)
+                    tiny = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
+                    dhash = int.from_bytes(np.packbits(tiny[:, 1:] > tiny[:, :-1]).tobytes(), "big")
+                    entry = (sample in anchors, info + 6 * change, -ts, sample, dhash, sharp, info)
+                    if sharp >= 12:
+                        candidates.append(entry)
+                    else:
+                        fallback_candidates.append(entry)
+
+                pool = candidates if candidates else fallback_candidates
+                selected = []
+                for candidate in sorted(pool, reverse=True):
+                    if any(
+                        abs(candidate[2] - other[2]) < min_interval_sec
+                        or (candidate[4] ^ other[4]).bit_count() <= dedupe_hamming
+                        for other in selected
+                    ):
+                        continue
+                    selected.append(candidate)
+                    if len(selected) == max_frames:
+                        break
+
+                output = []
+                for _, _, _, sample, _, sharp, info in sorted(selected, key=lambda c: c[3]):
+                    res = read(sample)
+                    if res is None:
+                        continue
+                    ts, frame = res
+                    index = len(output) + 1
+                    minutes, seconds = divmod(max(0, int(ts)), 60)
+                    stem = f"frame_{index:02}_{minutes:02}m{seconds:02}s"
+                    image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                    item = _save(image, folder, stem, index, max_width, quality)
+                    output.append(dict(item, ts=ts, ts_label=_label(ts), sharpness=sharp, info_score=float(info)))
+                return output
+        except (ImportError, OSError, ValueError, IndexError):
+            if not use_av:
+                raise
+    return []
+
+
+def persist_record_images(
+    image_sources: list[str],
+    record_id: str,
+    *,
+    referer: str = "",
+    max_images: int = 12,
+    max_width: int = 1440,
+    quality: int = 85,
+    assets_root: Path | None = None,
+) -> list[dict]:
+    folder = safe_asset_dir(record_id, assets_root=assets_root)
+    output = []
+    for source in image_sources:
+        if len(output) >= max_images:
+            break
+        try:
+            src_str = str(source).strip()
+            low = src_str.lower()
+            if low.startswith(("https://", "http://")):
+                if not _is_safe_remote_url(src_str):
+                    continue
+                headers = {"User-Agent": "Mozilla/5.0"}
+                host = urlsplit(src_str).hostname or ""
+                ref = _referer_for(host, referer)
+                if ref:
+                    headers["Referer"] = ref
+                with urlopen(Request(src_str, headers=headers), timeout=20) as response:
+                    data = response.read(_MAX_REMOTE_IMAGE_BYTES + 1)
+                if len(data) > _MAX_REMOTE_IMAGE_BYTES:
+                    continue
+                img_input = io.BytesIO(data)
+            else:
+                if "://" in src_str or low.startswith(("javascript:", "data:", "file:")):
+                    continue
+                local_path = Path(src_str)
+                if not local_path.is_file():
+                    continue
+                img_input = local_path
+            with Image.open(img_input) as image:
+                index = len(output) + 1
+                output.append(_save(image, folder, f"img_{index:02}", index, max_width, quality))
+        except (ValueError, OSError, Image.DecompressionBombError):
+            continue
+    return output
+
+
+def _embed(item: dict, prefix: str) -> str:
+    label = f"[{item['ts_label']}] 关键画面" if "ts_label" in item else f"配图 {item['index']}"
+    path = item["rel_vault_path"].removeprefix("assets/")
+    return f"![{label}]({prefix.rstrip('/')}/{quote(path)})"
+
+
+def build_rich_markdown_gallery(frames: list[dict], images: list[dict], *, relative_prefix: str = "../assets") -> str:
+    return "\n\n".join(_embed(item, relative_prefix) for item in [*frames, *images])
+
+
+def inject_frames_into_transcript_md(segments: list, frames: list[dict], *, relative_prefix: str = "../assets") -> str:
+    entries = []
+    for segment in segments:
+        if not isinstance(segment, dict):
+            segment = segment.to_dict()
+        ts = float(segment["start"])
+        entries.append((ts, f"[{_label(ts)}] {segment['text']}"))
+    entries.extend((f["ts"], _embed(f, relative_prefix)) for f in frames)
+    return "\n\n".join(text for _, text in sorted(entries, key=lambda entry: entry[0]))

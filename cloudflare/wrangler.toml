@@ -1,0 +1,29 @@
+# 知枢工作台 V2 Cloudflare Worker 中转配置模板（免费层 D1 + R2）
+# 部署前：
+# 1. npx wrangler d1 create khub
+# 2. npx wrangler r2 bucket create khub-assets
+# 3. 将生成的 database_id 填入下方 REPLACE_WITH_D1_DATABASE_ID
+# 4. npx wrangler d1 execute khub --remote --file=./schema.sql
+# 5. npx wrangler secret put API_TOKEN   （设置高强度随机 Bearer Token）
+
+name = "khub-relay"
+main = "worker.js"
+compatibility_date = "2024-09-01"
+
+[vars]
+# 建议生产环境填入你自己的 Cloudflare Pages 前端域名（如 "https://zhishu.yourdomain.com"）
+ALLOWED_ORIGIN = "*"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "khub"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "khub-assets"
+
+# 国内网络访问建议绑定自有便宜域名，避免 *.workers.dev 访问受限
+[[routes]]
+pattern = "relay.example.com/*"
+custom_domain = true

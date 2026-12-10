@@ -15,15 +15,35 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, channels, config, dehydrator, pipeline, weaver, workbench
+from . import (
+    __version__,
+    channels,
+    cloud_sync,
+    config,
+    dehydrator,
+    media_frames,
+    pipeline,
+    secretary,
+    settings_schema,
+    taxonomy,
+    weaver,
+    workbench,
+)
 from .adapters import douyin as dy_ad
+from .adapters import facebook as fb_ad
+from .adapters import social_login
+from .adapters import x_twitter as x_ad
+from .adapters import youtube_enhanced as yt_enh
 from .store import Store
+from .triage import TriageStore
 from .vendor import bili as vbili
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ICON_PATH = config.ROOT_DIR / "assets" / "app.ico"
 
 _tl = threading.local()
+_all_stores: list[Store] = []
+_all_triage_stores: list[TriageStore] = []
 _wake = threading.Event()
 _stop_event = threading.Event()
 _state_lock = threading.Lock()
@@ -37,9 +57,161 @@ _worker_state = {
 
 
 def get_store() -> Store:
-    if getattr(_tl, "store", None) is None:
-        _tl.store = Store()
+    target = str(config.DB_PATH)
+    if getattr(_tl, "store", None) is None or getattr(_tl, "store_path", None) != target:
+        if getattr(_tl, "store", None) is not None:
+            try:
+                _tl.store.con.close()
+            except Exception:
+                pass
+        st = Store()
+        _tl.store = st
+        _tl.store_path = target
+        with _state_lock:
+            _all_stores.append(st)
     return _tl.store
+
+
+def get_triage_store() -> TriageStore:
+    target = str(config.DATA_DIR / "triage.sqlite3")
+    if getattr(_tl, "triage_store", None) is None or getattr(_tl, "triage_path", None) != target:
+        if getattr(_tl, "triage_store", None) is not None:
+            try:
+                _tl.triage_store.close()
+            except Exception:
+                pass
+        ts = TriageStore(db_path=target)
+        _tl.triage_store = ts
+        _tl.triage_path = target
+        with _state_lock:
+            _all_triage_stores.append(ts)
+    return _tl.triage_store
+
+
+def close_all_stores():
+    """Close all thread-local Store and TriageStore connections cleanly."""
+    with _state_lock:
+        stores = list(_all_stores)
+        triage_stores = list(_all_triage_stores)
+        _all_stores.clear()
+        _all_triage_stores.clear()
+    for st in stores:
+        try:
+            st.con.close()
+        except Exception:
+            pass
+    for ts in triage_stores:
+        try:
+            ts.close()
+        except Exception:
+            pass
+    for attr in ("store", "triage_store"):
+        if hasattr(_tl, attr):
+            setattr(_tl, attr, None)
+
+
+def _enrich_record_dict(rd: dict) -> dict:
+    extra = rd.get("extra") if isinstance(rd.get("extra"), dict) else {}
+    crumb = extra.get("source_breadcrumb")
+    if not isinstance(crumb, dict) or not crumb.get("breadcrumb"):
+        crumb = taxonomy.format_source_breadcrumb(
+            rd.get("platform", ""),
+            rd.get("source", ""),
+            {"author": rd.get("author", ""), "container_name": extra.get("container_name", "")},
+        )
+    rd["source_breadcrumb"] = crumb
+    rd["keyframes"] = extra.get("keyframes") or []
+    rd["vault_images"] = extra.get("vault_images") or []
+    return rd
+
+
+def _build_cloud_client(settings: dict | None = None, overrides: dict | None = None) -> cloud_sync.CloudSyncClient:
+    s = settings or config.load_settings()
+    cm = s.get("cloud_mobile") or {}
+    ov = overrides or {}
+    url = ov.get("worker_url") if ov.get("worker_url") is not None else cm.get("worker_url", "")
+    tok = ov.get("bearer_token") if ov.get("bearer_token") is not None else cm.get("bearer_token", "")
+    return cloud_sync.CloudSyncClient(str(url or ""), str(tok or ""))
+
+
+def _run_triage_refresh(ts: TriageStore, payload: dict, log=None) -> dict:
+    log = log or app_log
+    lane = (payload.get("lane") or "").strip()
+    limit = int(payload.get("limit") or 30)
+    if lane == "douyin_dm":
+        target = payload.get("container")
+        if target in (None, ""):
+            convs = social_login.list_douyin_dm_conversations(headless=True, log=log)
+            synced = []
+            for conv in convs[:5]:
+                cid = f"douyin_dm:{conv['title']}"
+                items = social_login.fetch_douyin_dm_preview(conv["title"], limit=limit, headless=True, log=log)
+                ts.upsert_container(cid, "douyin", "dm", conv["title"], item_count=len(items))
+                ts.upsert_items(cid, items)
+                synced.append({"container_id": cid, "count": len(items)})
+            return {"lane": lane, "containers": synced}
+        cid = f"douyin_dm:{target}"
+        items = social_login.fetch_douyin_dm_preview(target, limit=limit, raw_pb=payload.get("raw_pb"), headless=True, log=log)
+        ts.upsert_container(cid, "douyin", "dm", str(target), item_count=len(items))
+        ts.upsert_items(cid, items)
+        return {"lane": lane, "container_id": cid, "count": len(items)}
+    if lane == "douyin_collection":
+        items = social_login.sync_douyin_collection_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("douyin_collection:default", "douyin", "favorites", "抖音收藏夹", item_count=len(items))
+        ts.upsert_items("douyin_collection:default", items)
+        return {"lane": lane, "count": len(items)}
+    if lane == "douyin_like":
+        items = social_login.sync_douyin_like_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("douyin_like:default", "douyin", "like", "抖音红心预览", item_count=len(items))
+        ts.upsert_items("douyin_like:default", items)
+        return {"lane": lane, "count": len(items)}
+    if lane == "bilibili_favorites":
+        folders = social_login.list_bilibili_fav_folders(data=payload.get("folders_data"), log=log)
+        synced = []
+        for f in folders:
+            mid = f.get("media_id")
+            title = f.get("title") or str(mid)
+            cid = f"bilibili_fav:{mid}"
+            items = social_login.fetch_bilibili_folder_preview(mid, title, limit=limit, data=payload.get("folder_items_data"), log=log)
+            ts.upsert_container(cid, "bilibili", "favorites", title, item_count=len(items))
+            ts.upsert_items(cid, items)
+            synced.append({"container_id": cid, "count": len(items)})
+        return {"lane": lane, "containers": synced}
+    if lane == "youtube_rss":
+        ch = (payload.get("channel") or "").strip()
+        items = yt_enh.fetch_channel_rss(ch, limit=limit)
+        cid = f"youtube_rss:{ch}"
+        ts.upsert_container(cid, "youtube", "rss", payload.get("title") or ch, item_count=len(items))
+        ts.upsert_items(cid, items)
+        return {"lane": lane, "container_id": cid, "count": len(items)}
+    if lane == "youtube_playlist":
+        url = (payload.get("url") or "").strip()
+        items = yt_enh.fetch_playlist_preview(url, limit=limit)
+        cid = f"youtube_playlist:{abs(hash(url))}"
+        ts.upsert_container(cid, "youtube", "playlist", payload.get("title") or "YouTube 播放列表", item_count=len(items))
+        ts.upsert_items(cid, items)
+        return {"lane": lane, "container_id": cid, "count": len(items)}
+    if lane == "x_bookmarks":
+        items = x_ad.fetch_x_bookmarks_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("x_bookmarks:default", "x", "bookmarks", "X 书签", item_count=len(items))
+        ts.upsert_items("x_bookmarks:default", items)
+        return {"lane": lane, "count": len(items)}
+    if lane == "fb_saved":
+        items = fb_ad.fetch_fb_saved_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("fb_saved:default", "facebook", "saved", "Facebook 收藏", item_count=len(items))
+        ts.upsert_items("fb_saved:default", items)
+        return {"lane": lane, "count": len(items)}
+    if lane == "xhs_favorites":
+        items = social_login.fetch_xhs_favorites_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("xhs_fav:default", "xiaohongshu", "favorites", "小红书收藏", item_count=len(items))
+        ts.upsert_items("xhs_fav:default", items)
+        return {"lane": lane, "count": len(items)}
+    if lane == "zhihu_favorites":
+        items = social_login.fetch_zhihu_favorites_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
+        ts.upsert_container("zhihu_fav:default", "zhihu", "favorites", "知乎收藏夹", item_count=len(items))
+        ts.upsert_items("zhihu_fav:default", items)
+        return {"lane": lane, "count": len(items)}
+    raise ValueError(f"不支持的分拣刷新通道：{lane}")
 
 
 def app_log(msg: str):
@@ -100,6 +272,12 @@ def _execute_job(st: Store, job: dict):
         "backfill": f"正在批量补齐存量 AI 脱水（本批 {payload.get('limit', 15)} 条）…",
         "login_douyin": "正在打开抖音扫码登录窗口，请在弹出的浏览器中扫码…",
         "login_bilibili": "正在打开 B 站扫码登录窗口，请在弹出的浏览器中扫码…",
+        "login_x": "正在打开 X/Twitter 登录窗口…",
+        "login_fb": "正在打开 Facebook 登录窗口…",
+        "login_xhs": "正在打开小红书登录窗口…",
+        "login_zhihu": "正在打开知乎登录窗口…",
+        "triage_refresh": f"正在刷新分拣台预览：{payload.get('lane', '')}",
+        "cloud_pull": "正在从云端中转站拉取移动端投递队列…",
     }
     with _state_lock:
         _worker_state["busy"] = True
@@ -148,6 +326,33 @@ def _execute_job(st: Store, job: dict):
                 st.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
                 st.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
             st.finish_job(jid, "done", result={"ok": bool(ck)})
+        elif kind == "login_x":
+            ok = x_ad.interactive_login_x(log=app_log)
+            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind == "login_fb":
+            ok = fb_ad.interactive_login_fb(log=app_log)
+            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind == "login_xhs":
+            ok = social_login.interactive_login_xhs(log=app_log)
+            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind == "login_zhihu":
+            ok = social_login.interactive_login_zhihu(log=app_log)
+            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind == "triage_refresh":
+            res = _run_triage_refresh(get_triage_store(), payload, log=app_log)
+            st.finish_job(jid, "done", result=res)
+        elif kind == "cloud_pull":
+            client = _build_cloud_client()
+            res = client.sync_pending_with_handler(
+                lambda item: pipeline.ingest_smart(
+                    item.get("payload_text") or item.get("local_image_path") or "",
+                    store=st,
+                    source=item.get("source_app") or "cloud_relay",
+                    log=app_log,
+                ),
+                download_dir=config.INBOX_DONE_DIR,
+            )
+            st.finish_job(jid, "done", result=res)
         else:
             st.finish_job(jid, "skipped", result={"reason": f"未知任务 {kind}"})
     except Exception as e:
@@ -311,6 +516,27 @@ class KHubHandler(BaseHTTPRequestHandler):
         if path == "/favicon.ico":
             return self._send_file(ICON_PATH, "image/x-icon")
 
+        if path.startswith("/api/assets/"):
+            rest = path[len("/api/assets/"):]
+            parts = rest.split("/", 1)
+            if len(parts) != 2:
+                return self._send_json({"error": "无效的资产路径"}, 404)
+            rid = urllib.parse.unquote(parts[0])
+            fname = urllib.parse.unquote(parts[1])
+            asset_path = media_frames.resolve_vault_asset_path(
+                rid, fname, assets_root=config.VAULT_DIR / "assets"
+            )
+            if asset_path is None:
+                return self._send_json({"error": "资产不存在或路径非法"}, 404)
+            ext = asset_path.suffix.lower()
+            mime = {
+                ".webp": "image/webp",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".png": "image/png",
+            }.get(ext, "application/octet-stream")
+            return self._send_file(asset_path, mime)
+
         st = get_store()
         try:
             if path == "/api/ping":
@@ -342,17 +568,17 @@ class KHubHandler(BaseHTTPRequestHandler):
                 for r in picks_raw:
                     rd = r.to_dict(include_transcript=False)
                     rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
-                    picks.append(rd)
+                    picks.append(_enrich_record_dict(rd))
                 # 2) 正在推进的落地课题
                 wb_raw = st.list_records(workbench_state="open_wb", vocab_mode="exclude", limit=8)
                 active_tasks = []
                 for r in wb_raw:
                     rd = r.to_dict(include_transcript=False)
                     rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
-                    active_tasks.append(rd)
+                    active_tasks.append(_enrich_record_dict(rd))
                 # 3) 底部可展开抽查的低密水文折叠列表
                 low_raw = st.list_records(tier="low", vocab_mode="exclude", limit=30)
-                folded_low = [r.to_dict(include_transcript=False) for r in low_raw]
+                folded_low = [_enrich_record_dict(r.to_dict(include_transcript=False)) for r in low_raw]
                 with _state_lock:
                     ws = dict(_worker_state)
                 return self._send_json({
@@ -373,7 +599,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     for r in rows:
                         rd = r.to_dict(include_transcript=False)
                         rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
-                        enriched.append(rd)
+                        enriched.append(_enrich_record_dict(rd))
                     cols[col_key] = enriched
                 return self._send_json(cols)
 
@@ -420,7 +646,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                 for r in rows:
                     rd = r.to_dict(include_transcript=False)
                     rd["progress"] = step_map.get(r.record_id) or {"steps_total": 0, "steps_done": 0, "deliverables": 0}
-                    items.append(rd)
+                    items.append(_enrich_record_dict(rd))
                 return self._send_json({
                     "items": items,
                     "count": len(items),
@@ -432,7 +658,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if not rec:
                     return self._send_json({"error": "记录不存在"}, 404)
                 return self._send_json({
-                    "record": rec.to_dict(include_transcript=True),
+                    "record": _enrich_record_dict(rec.to_dict(include_transcript=True)),
                     "steps": st.list_action_steps(rid),
                     "deliverables": st.list_deliverables(rid),
                     "discussions": st.list_discussions(rid),
@@ -493,12 +719,60 @@ class KHubHandler(BaseHTTPRequestHandler):
 
             if path == "/api/settings":
                 s = config.load_settings()
-                safe = dict(s)
+                safe = settings_schema.export_settings_bundle(s, include_secrets=False)["settings"]
                 safe["llm_api_key_masked"] = (
                     (s["llm_api_key"][:6] + "••••" + s["llm_api_key"][-4:])
                     if len(s.get("llm_api_key") or "") >= 10 else ("已配置" if s.get("llm_api_key") else "")
                 )
                 return self._send_json(safe)
+
+            if path == "/api/settings/schema":
+                s = config.load_settings()
+                safe_all = settings_schema.export_settings_bundle(s, include_secrets=False)["settings"]
+                return self._send_json({
+                    "schema": settings_schema.get_settings_schema_meta(),
+                    "values": {k: safe_all.get(k) for k in settings_schema.CUSTOM_SETTINGS_SCHEMA},
+                })
+
+            if path == "/api/taxonomy":
+                s = config.load_settings()
+                return self._send_json({
+                    "categories": taxonomy.list_categories(s),
+                    "counts": st.category_counts(),
+                    "isolated_vocab": taxonomy.ISOLATED_VOCAB_CATEGORY,
+                    "entertainment_category": taxonomy.ENTERTAINMENT_CATEGORY,
+                })
+
+            if path == "/api/triage/containers":
+                ts = get_triage_store()
+                return self._send_json({
+                    "items": ts.list_containers(platform=q1("platform"), container_kind=q1("kind")),
+                })
+
+            if path == "/api/triage/items":
+                ts = get_triage_store()
+                return self._send_json({
+                    "items": ts.list_items(
+                        container_id=q1("container_id"),
+                        status=q1("status"),
+                        limit=int(q1("limit", "100")),
+                    ),
+                })
+
+            if path == "/api/triage/summary":
+                ts = get_triage_store()
+                return self._send_json(ts.summary_counts())
+
+            if path == "/api/cloud/status":
+                s = config.load_settings()
+                cm = s.get("cloud_mobile") or {}
+                client = _build_cloud_client(s)
+                return self._send_json({
+                    "configured": client.is_configured(),
+                    "worker_url": cm.get("worker_url", ""),
+                    "sync_enabled": bool(cm.get("sync_enabled", False)),
+                    "push_schedule": bool(cm.get("push_schedule", False)),
+                })
 
             self._send_json({"error": f"未知路径 {path}"}, 404)
         except Exception as e:
@@ -791,6 +1065,10 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if plat == "bilibili":
                     jid, _ = enqueue_job("login_bilibili", {}, idem="login-bilibili")
                     return self._send_json({"ok": True, "job_id": jid, "message": "正在打开 B 站登录窗口，请用手机 B 站扫码登录"})
+                if plat in ("x", "facebook", "xiaohongshu", "zhihu"):
+                    job_map = {"x": "login_x", "facebook": "login_fb", "xiaohongshu": "login_xhs", "zhihu": "login_zhihu"}
+                    jid, _ = enqueue_job(job_map[plat], {}, idem=f"login-{plat}")
+                    return self._send_json({"ok": True, "job_id": jid, "message": f"正在打开 {plat} 登录窗口"})
                 return self._send_json({"error": f"不支持扫码的平台：{plat}"}, 400)
 
             if path == "/api/maintenance/backfill":
@@ -815,8 +1093,190 @@ class KHubHandler(BaseHTTPRequestHandler):
                 # 若前端没改密码框（传空或不传），保留原 api_key
                 if "llm_api_key" in body and not str(body["llm_api_key"]).strip():
                     body.pop("llm_api_key")
+                custom_part = {k: v for k, v in body.items() if k in settings_schema.CUSTOM_SETTINGS_SCHEMA}
+                if custom_part:
+                    clean_custom, errs = settings_schema.validate_settings_patch(custom_part)
+                    fatal = [e for e in errs if "clipped to" not in e]
+                    if fatal:
+                        return self._send_json({"error": "; ".join(fatal), "errors": fatal}, 400)
+                    body = {**body, **clean_custom}
                 saved = config.save_settings(body)
-                return self._send_json({"ok": True, "settings": saved})
+                return self._send_json({"ok": True, "settings": settings_schema.export_settings_bundle(saved, include_secrets=False)["settings"]})
+
+            if path == "/api/settings/export":
+                s = config.load_settings()
+                bundle = settings_schema.export_settings_bundle(s, include_secrets=bool(body.get("include_secrets", False)))
+                return self._send_json(bundle)
+
+            if path == "/api/settings/import":
+                try:
+                    merged = settings_schema.import_settings_bundle(body, config.load_settings())
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                saved = config.save_settings(merged)
+                return self._send_json({"ok": True, "settings": settings_schema.export_settings_bundle(saved, include_secrets=False)["settings"]})
+
+            if path == "/api/taxonomy/upsert":
+                try:
+                    cats = taxonomy.upsert_category(body)
+                except (ValueError, KeyError) as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"ok": True, "categories": cats})
+
+            if path == "/api/taxonomy/delete":
+                cats = taxonomy.delete_category(body.get("id") or "")
+                return self._send_json({"ok": True, "categories": cats})
+
+            if path == "/api/taxonomy/reorder":
+                try:
+                    cats = taxonomy.reorder_categories(body.get("ordered_ids") or [])
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"ok": True, "categories": cats})
+
+            if path == "/api/taxonomy/backfill":
+                stats = taxonomy.backfill_empty_categories(st, dry_run=bool(body.get("dry_run", False)))
+                return self._send_json({"ok": True, **stats})
+
+            if path == "/api/record/category":
+                try:
+                    ok = st.update_record_category(
+                        body.get("record_id") or "",
+                        body.get("category") or "",
+                        body.get("subcategory") or "",
+                    )
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                if not ok:
+                    return self._send_json({"error": "记录不存在或受词汇隔离保护不可修改"}, 400)
+                return self._send_json({"ok": True})
+
+            if path == "/api/triage/containers/upsert":
+                ts = get_triage_store()
+                ts.upsert_container(
+                    body["container_id"],
+                    body["platform"],
+                    body.get("container_kind") or "favorites",
+                    body["title"],
+                    subtitle=body.get("subtitle") or "",
+                    item_count=int(body.get("item_count") or 0),
+                    meta=body.get("meta"),
+                )
+                return self._send_json({"ok": True})
+
+            if path == "/api/triage/items/upsert":
+                ts = get_triage_store()
+                try:
+                    ts.upsert_items(body["container_id"], body.get("items") or [])
+                except (KeyError, ValueError) as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"ok": True})
+
+            if path == "/api/triage/items/status":
+                ts = get_triage_store()
+                try:
+                    ts.mark_items_status(
+                        body.get("item_keys") or [],
+                        body.get("status") or "pending",
+                        record_id=body.get("record_id") or "",
+                    )
+                except ValueError as ve:
+                    return self._send_json({"error": str(ve)}, 400)
+                return self._send_json({"ok": True})
+
+            if path == "/api/triage/ingest":
+                ts = get_triage_store()
+                keys = body.get("item_keys")
+                if not keys:
+                    keys = [it["item_key"] for it in ts.list_items(status="selected", limit=200)]
+                res = ts.ingest_selected(
+                    keys,
+                    lambda item: pipeline.ingest_one(
+                        item["source_url"],
+                        store=st,
+                        source=f"{item['source']}:{item['source_sub']}" if item.get("source_sub") else item["source"],
+                        log=app_log,
+                    ),
+                )
+                return self._send_json({"ok": True, **res})
+
+            if path == "/api/triage/refresh":
+                if body.get("sync_now"):
+                    res = _run_triage_refresh(get_triage_store(), body, log=app_log)
+                    return self._send_json({"queued": False, "result": res})
+                jid, reused = enqueue_job("triage_refresh", body, idem=f"triage-{body.get('lane', '')}")
+                return self._send_json({"queued": True, "job_id": jid, "reused": reused})
+
+            if path == "/api/cloud/pull":
+                client = _build_cloud_client(overrides=body)
+                if not client.is_configured():
+                    return self._send_json({"error": "未配置 Cloudflare Worker 地址与 Token"}, 400)
+                res = client.sync_pending_with_handler(
+                    lambda item: pipeline.ingest_smart(
+                        item.get("payload_text") or item.get("local_image_path") or "",
+                        store=st,
+                        source=item.get("source_app") or "cloud_relay",
+                        log=app_log,
+                    ),
+                    download_dir=config.INBOX_DONE_DIR,
+                )
+                return self._send_json({"ok": True, **res})
+
+            if path == "/api/cloud/push_snapshot":
+                client = _build_cloud_client(overrides=body)
+                if not client.is_configured():
+                    return self._send_json({"error": "未配置 Cloudflare Worker 地址与 Token"}, 400)
+                cards = body.get("cards")
+                if cards is None:
+                    recs = st.list_records(exclude_low=True, vocab_mode="exclude", limit=30)
+                    cards = [
+                        {
+                            "record_id": r.record_id,
+                            "platform": r.platform,
+                            "source_sub": r.source,
+                            "category": r.category,
+                            "title": r.title,
+                            "one_liner": r.one_liner,
+                            "density_score": r.density_score,
+                            "thumb_r2_key": "",
+                            "source_url": r.source_url,
+                            "updated_at": r.updated_at,
+                        }
+                        for r in recs
+                    ]
+                schedules = body.get("schedules") or []
+                res = client.push_snapshot(cards, schedules)
+                return self._send_json({"ok": True, **res})
+
+            if path == "/api/secretary/parse_chat":
+                mode = (body.get("mode") or "turns").lower()
+                if mode == "wechat":
+                    turns = secretary.WeChatMergedTextParser().parse(body.get("text") or "")
+                elif mode == "onebot":
+                    bridge = secretary.OneBotReadonlyBridge()
+                    if body.get("action"):
+                        try:
+                            bridge.guard_action(body["action"])
+                        except PermissionError as pe:
+                            return self._send_json({"error": str(pe)}, 403)
+                    turns = bridge.parse(body.get("items") or [])
+                else:
+                    turns = list(body.get("turns") or [])
+                ref = None
+                if body.get("ref_date"):
+                    from datetime import date as _date
+
+                    ref = _date.fromisoformat(str(body["ref_date"]))
+                llm_cfg = config.llm_runtime_cfg() if body.get("use_llm") else None
+                sched = secretary.synthesize_context_schedule(turns, ref_date=ref, llm_cfg=llm_cfg)
+                return self._send_json({"ok": True, "turns": turns, "schedule": sched})
+
+            if path == "/api/secretary/export_ics":
+                events = body.get("events")
+                if events is None and body.get("turns"):
+                    events = secretary.synthesize_context_schedule(body["turns"]).get("events", [])
+                ics = secretary.export_ics(events or [])
+                return self._send_json({"ok": True, "ics": ics})
 
             if path == "/api/open_local":
                 target = Path(body.get("path") or str(config.VAULT_DIR)).resolve()

@@ -1,0 +1,10 @@
+{
+  "name": "知枢工作台 · 移动入口",
+  "short_name": "知枢",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#111827",
+  "background_color": "#0b0f17",
+  "icons": []
+}

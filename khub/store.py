@@ -537,6 +537,14 @@ class Store:
             lines += [f"> **一句话脱水**：{rec.one_liner}", ""]
         if rec.noise_reason and rec.density_tier == "low":
             lines += [f"> ⚠️ **低密度折叠原因**：{rec.noise_reason}", ""]
+        keyframes = (rec.extra or {}).get("keyframes") or []
+        vault_images = (rec.extra or {}).get("vault_images") or []
+        if keyframes or vault_images:
+            from . import media_frames
+
+            gallery = media_frames.build_rich_markdown_gallery(keyframes, vault_images, relative_prefix="../assets")
+            if gallery:
+                lines += ["## 关键画面与配图", "", gallery, ""]
         if rec.summary:
             lines += ["## 精华摘要", "", rec.summary, ""]
         if rec.key_points:
@@ -552,7 +560,11 @@ class Store:
             ] + [""]
         if rec.transcript:
             lines += ["## 原文 / 时间戳字稿", ""]
-            if rec.segments:
+            if rec.segments and keyframes:
+                from . import media_frames
+
+                lines += [media_frames.inject_frames_into_transcript_md(rec.segments, keyframes, relative_prefix="../assets"), ""]
+            elif rec.segments:
                 lines += [f"- `[{fmt_ts(s.start)}]` {s.text}" for s in rec.segments]
             else:
                 lines += [rec.transcript]
@@ -747,6 +759,25 @@ class Store:
                 )
             self.con.commit()
             return cur.rowcount > 0
+
+    def update_record_category(
+        self,
+        record_id: str,
+        category: str,
+        subcategory: str = "",
+        *,
+        allow_vocab: bool = False,
+    ) -> bool:
+        from .taxonomy import update_record_category as _tax_update
+
+        return _tax_update(self, record_id, category, subcategory, allow_vocab=allow_vocab)
+
+    def category_counts(self) -> dict[str, int]:
+        rows = self.con.execute(
+            "SELECT COALESCE(NULLIF(TRIM(category), ''), '未分类') AS cat, COUNT(*) AS c "
+            "FROM records WHERE NOT (source='codex-vocab' OR category='语言与词汇积累') GROUP BY cat"
+        ).fetchall()
+        return {r["cat"]: r["c"] for r in rows}
 
     def set_read_state(self, record_id: str, is_read: bool = True) -> bool:
         with _lock:

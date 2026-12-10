@@ -7,7 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import adapters, asr, config, dehydrator
+from . import adapters, asr, config, dehydrator, media_frames, taxonomy
 from .schema import Record, Segment
 from .store import Store
 
@@ -215,6 +215,77 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
         rec = dehydrator.dehydrate_record(rec, log=log)
     else:
         rec = dehydrator._apply_heuristic(rec)
+
+    # 2.5) 抽取视频关键帧与持久化永久富媒体资产（必须在清理临时视频之前完成）
+    assets_root = config.VAULT_DIR / "assets"
+    mf_cfg = s.get("media_frames") or {}
+    if mf_cfg.get("enabled", True) and rec.media_type == "video" and rec.media_path:
+        mp = Path(rec.media_path)
+        if mp.is_file():
+            try:
+                chapters = (rec.extra or {}).get("chapters") or []
+                anchors = [float(c["start"]) for c in chapters if isinstance(c, dict) and "start" in c]
+                if not anchors and segs:
+                    step_n = max(1, len(segs) // 5)
+                    anchors = [float(segs[i].start) for i in range(0, len(segs), step_n)]
+                frames = media_frames.extract_video_keyframes(
+                    mp,
+                    rec.record_id,
+                    max_frames=int(mf_cfg.get("max_frames") or 5),
+                    target_timestamps=anchors or None,
+                    min_interval_sec=float(mf_cfg.get("min_interval_sec") or 3.0),
+                    dedupe_hamming=int(mf_cfg.get("dedupe_hamming") or 8),
+                    prefer_slides_over_faces=bool(mf_cfg.get("prefer_slides_over_faces", True)),
+                    quality=int(mf_cfg.get("image_quality") or 82),
+                    assets_root=assets_root,
+                )
+                if frames:
+                    rec.extra["keyframes"] = frames
+            except Exception as exc:
+                log(f"[khub] 关键帧抽取跳过：{exc}")
+
+    if fr.images:
+        try:
+            ref_map = {
+                "wechat": "https://mp.weixin.qq.com/",
+                "xiaohongshu": "https://www.xiaohongshu.com/",
+                "zhihu": "https://www.zhihu.com/",
+                "bilibili": "https://www.bilibili.com/",
+                "douyin": "https://www.douyin.com/",
+            }
+            persisted = media_frames.persist_record_images(
+                list(fr.images),
+                rec.record_id,
+                referer=ref_map.get(rec.platform, ""),
+                quality=int(mf_cfg.get("image_quality") or 85),
+                assets_root=assets_root,
+            )
+            if persisted:
+                rec.extra["vault_images"] = persisted
+        except Exception as exc:
+            log(f"[khub] 富媒体图片持久化跳过：{exc}")
+
+    # 2.8) 补充受控基础分类与精确来源面包屑（严格保护 codex-vocab）
+    if rec.source != "codex-vocab":
+        if not (rec.category or "").strip():
+            tax_res = taxonomy.classify_record_taxonomy(
+                rec.title,
+                rec.summary,
+                rec.transcript,
+                rec.platform,
+                rec.source,
+                rules=s,
+            )
+            if tax_res.get("category"):
+                rec.category = tax_res["category"]
+            rec.extra["category_id"] = tax_res.get("category_id", "")
+            rec.extra["subcategory"] = tax_res.get("subcategory", "")
+            rec.extra["is_entertainment"] = bool(tax_res.get("is_entertainment"))
+    rec.extra["source_breadcrumb"] = taxonomy.format_source_breadcrumb(
+        rec.platform,
+        rec.source,
+        {"author": rec.author, "container_name": (rec.extra or {}).get("container_name", "")},
+    )
 
     # 3) 转写/脱水成功后清理临时音视频缓存
     if rec.status in SKIP_STATUS:

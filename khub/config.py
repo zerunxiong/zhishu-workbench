@@ -18,12 +18,16 @@ INBOX_DIR = DATA_DIR / "inbox"
 INBOX_DONE_DIR = INBOX_DIR / "done"
 INBOX_FAILED_DIR = INBOX_DIR / "failed"
 VAULT_DIR = DATA_DIR / "vault"
+VAULT_ASSETS_DIR = VAULT_DIR / "assets"
 DOCS_DIR = VAULT_DIR / "docs"
 TOPICS_DIR = VAULT_DIR / "topics"
 DELIVERABLES_DIR = VAULT_DIR / "deliverables"
 BACKUPS_DIR = DATA_DIR / "backups"
 BILI_BROWSER_DIR = DATA_DIR / "browser_bili"
 SOCIAL_BROWSER_DIR = DATA_DIR / "browser_xhs"
+X_BROWSER_DIR = DATA_DIR / "browser_x"
+FB_BROWSER_DIR = DATA_DIR / "browser_fb"
+ZHIHU_BROWSER_DIR = DATA_DIR / "browser_zhihu"
 APP_WINDOW_DIR = DATA_DIR / "app_window"
 LOG_PATH = DATA_DIR / "server.log"
 
@@ -82,8 +86,8 @@ _cfg_lock = threading.Lock()
 def ensure_dirs():
     for d in (
         DATA_DIR, MEDIA_DIR, INBOX_DIR, INBOX_DONE_DIR, INBOX_FAILED_DIR,
-        VAULT_DIR, DOCS_DIR, TOPICS_DIR, DELIVERABLES_DIR, BACKUPS_DIR,
-        BILI_BROWSER_DIR, SOCIAL_BROWSER_DIR, APP_WINDOW_DIR,
+        VAULT_DIR, VAULT_ASSETS_DIR, DOCS_DIR, TOPICS_DIR, DELIVERABLES_DIR, BACKUPS_DIR,
+        BILI_BROWSER_DIR, SOCIAL_BROWSER_DIR, X_BROWSER_DIR, FB_BROWSER_DIR, ZHIHU_BROWSER_DIR, APP_WINDOW_DIR,
     ):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -129,6 +133,8 @@ def _bootstrap_from_legacy(s: dict) -> dict:
 
 
 def load_settings() -> dict:
+    from .settings_schema import merge_with_legacy_settings
+
     ensure_dirs()
     with _cfg_lock:
         s = json.loads(json.dumps(DEFAULT_SETTINGS))
@@ -145,17 +151,16 @@ def load_settings() -> dict:
             s = _bootstrap_from_legacy(s)
         if first_time and not SETTINGS_PATH.is_file():
             SETTINGS_PATH.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
-        return s
+        return merge_with_legacy_settings(s)
 
 
 def save_settings(patch: dict) -> dict:
+    from .settings_schema import _merge
+
     ensure_dirs()
     s = load_settings()
     with _cfg_lock:
-        if "channels" in patch and isinstance(patch["channels"], dict):
-            s["channels"] = {**s.get("channels", {}), **patch["channels"]}
-            patch = {k: v for k, v in patch.items() if k != "channels"}
-        s.update(patch)
+        s = _merge(s, patch or {})
         SETTINGS_PATH.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
     return s
 

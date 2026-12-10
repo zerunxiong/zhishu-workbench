@@ -5,9 +5,11 @@ from pathlib import Path
 
 from .bilibili import BilibiliAdapter
 from .douyin import DouyinAdapter
+from .facebook import FacebookAdapter
 from .local import LocalAdapter
 from .social_post import XiaohongshuAdapter, ZhihuAdapter
 from .wechat_web import WeChatWebAdapter
+from .x_twitter import XTwitterAdapter
 from .youtube import YouTubeAdapter
 
 # 注意顺序：专用平台优先，通用网页 WeChatWebAdapter 放最后兜底
@@ -18,6 +20,8 @@ ADAPTERS = [
     XiaohongshuAdapter(),
     ZhihuAdapter(),
     YouTubeAdapter(),
+    XTwitterAdapter(),
+    FacebookAdapter(),
     WeChatWebAdapter(),
 ]
 
