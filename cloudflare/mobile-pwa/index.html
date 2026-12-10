@@ -1,60 +1,218 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="知枢" />
+  <meta name="theme-color" content="#F8FAFC" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#09090B" media="(prefers-color-scheme: dark)" />
   <link rel="manifest" href="manifest.json" />
-  <title>知枢 · 随手投递与速读</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>知枢 · Bento 移动端</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --surface: #131924;
-      --surface-2: #1c2433;
-      --border: #2a3447;
-      --text: #f3f6fc;
-      --muted: #9aa7bd;
-      --accent: #3b82f6;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --safe-top: env(safe-area-inset-top, 12px);
-      --safe-bottom: env(safe-area-inset-bottom, 16px);
+      color-scheme: light dark;
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-2: #F1F5F9;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --text: #0F172A;
+      --text-2: #475569;
+      --muted: #94A3B8;
+      --accent: #2563EB;
+      --accent-2: #7C3AED;
+      --on-accent: #FFFFFF;
+      --accent-soft: #EFF6FF;
+      --ent-soft: #FDF2F8;
+      --ent-fg: #BE185D;
+      --ok: #16A34A;
+      --warn: #D97706;
+      --danger: #DC2626;
+      --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 30px rgba(15, 23, 42, .07);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --tabbar-h: 60px;
     }
-    * { box-sizing: border-box; }
+    [data-theme="dark"] {
+      --bg: #09090B;
+      --surface: #18181B;
+      --surface-2: #27272A;
+      --border: #27272A;
+      --border-strong: #3F3F46;
+      --text: #F4F4F5;
+      --text-2: #D4D4D8;
+      --muted: #71717A;
+      --accent: #3B82F6;
+      --accent-2: #A78BFA;
+      --on-accent: #FFFFFF;
+      --accent-soft: #172554;
+      --ent-soft: #3B0764;
+      --ent-fg: #F9A8D4;
+      --ok: #4ADE80;
+      --warn: #FBBF24;
+      --danger: #F87171;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 10px 30px rgba(0, 0, 0, .45);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]):not([data-theme="dark"]) {
+        --bg: #09090B;
+        --surface: #18181B;
+        --surface-2: #27272A;
+        --border: #27272A;
+        --border-strong: #3F3F46;
+        --text: #F4F4F5;
+        --text-2: #D4D4D8;
+        --muted: #71717A;
+        --accent: #3B82F6;
+        --accent-2: #A78BFA;
+        --on-accent: #FFFFFF;
+        --accent-soft: #172554;
+        --ent-soft: #3B0764;
+        --ent-fg: #F9A8D4;
+        --ok: #4ADE80;
+        --warn: #FBBF24;
+        --danger: #F87171;
+        --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 10px 30px rgba(0, 0, 0, .45);
+      }
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; }
     body {
-      margin: 0;
-      padding: calc(var(--safe-top) + 12px) 16px calc(88px + var(--safe-bottom));
       background: var(--bg);
       color: var(--text);
-      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font: 15px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+      min-height: 100vh;
+      padding-top: calc(var(--safe-top));
+      padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px);
     }
-    header {
+
+    /* ---- top bar ---- */
+    header.appbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      margin-bottom: 14px;
+      gap: 10px;
+      padding: 10px 16px;
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
     }
-    header h1 { margin: 0; font-size: 19px; font-weight: 700; }
+    .brand-mark {
+      width: 36px; height: 36px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center;
+      flex: 0 0 auto;
+    }
+    .brand-mark svg { width: 20px; height: 20px; }
+    .brand-text { flex: 1 1 auto; min-width: 0; }
+    .brand-text h1 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.2; }
+    .brand-text p { margin: 0; font-size: 12px; color: var(--muted); }
+
     .icon-btn {
-      min-height: 44px;
-      padding: 0 14px;
+      min-width: 44px; min-height: 44px;
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: 6px; padding: 0 12px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      font-size: 14px;
+      font-size: 13px; font-weight: 600;
+      cursor: pointer;
     }
+    .icon-btn:active { transform: scale(.96); }
+    .icon-btn svg { width: 18px; height: 18px; }
+
+    /* ---- panels ---- */
+    main { padding: 14px 16px 24px; }
     .panel { display: none; }
     .panel.active { display: block; }
+    .panel-title { margin: 4px 0 12px; font-size: 20px; font-weight: 750; }
+    .hint { color: var(--muted); font-size: 13px; margin: 2px 0 12px; }
+
+    /* ---- chips ---- */
+    .chips {
+      display: flex; flex-wrap: wrap; gap: 8px;
+      margin-bottom: 14px;
+    }
+    .chip {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-size: 13px; font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+    }
+    .chip.ent.active { background: var(--accent-2); border-color: var(--accent-2); }
+
+    /* ---- bento cards ---- */
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
+      box-shadow: var(--shadow);
       padding: 14px;
       margin-bottom: 12px;
+      overflow: hidden;
     }
-    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .card.clickable { cursor: pointer; }
+    .card.clickable:active { transform: scale(.985); }
+    .card .thumb {
+      width: 100%; height: 150px;
+      object-fit: cover;
+      border-radius: 12px;
+      margin-bottom: 12px;
+      background: var(--surface-2);
+      display: block;
+    }
+    .card .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .pill {
+      display: inline-flex; align-items: center;
+      min-height: 24px; padding: 0 9px;
+      border-radius: 8px;
+      font-size: 11px; font-weight: 700;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .pill.ent { background: var(--ent-soft); color: var(--ent-fg); }
+    .pill.neutral { background: var(--surface-2); color: var(--text-2); }
+    .card .title { font-size: 16px; font-weight: 700; line-height: 1.4; margin: 0 0 6px; }
+    .card .oneliner { font-size: 13.5px; color: var(--text-2); margin: 0 0 10px; }
+    .card .meta-row {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--muted);
+    }
+    .score {
+      font-variant-numeric: tabular-nums;
+      font-weight: 700; color: var(--accent);
+    }
+
+    .empty {
+      padding: 28px 18px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+      border: 1px dashed var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+    }
+
+    /* ---- forms ---- */
+    label { display: block; font-size: 12px; color: var(--text-2); margin: 0 0 6px; font-weight: 600; }
     textarea, input[type="text"], input[type="url"], input[type="password"] {
       width: 100%;
       padding: 12px;
@@ -63,252 +221,893 @@
       background: var(--surface-2);
       color: var(--text);
       font-size: 15px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
+      font-family: inherit;
     }
-    textarea { min-height: 112px; resize: vertical; }
+    textarea { min-height: 108px; resize: vertical; }
+    input:focus, textarea:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: transparent;
+    }
+    .file-field {
+      display: flex; align-items: center; gap: 8px;
+      min-height: 44px;
+      margin-bottom: 12px;
+    }
+    .file-field input[type="file"] { font-size: 13px; color: var(--text-2); }
+
     .primary-btn {
       width: 100%;
-      min-height: 48px;
+      min-height: 50px;
       border: 0;
       border-radius: 14px;
-      background: var(--accent);
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
       color: #fff;
-      font-size: 16px;
-      font-weight: 600;
+      font-size: 16px; font-weight: 700;
+      cursor: pointer;
     }
+    .primary-btn:active { transform: scale(.98); }
+    .primary-btn:disabled { opacity: .55; }
+
     .secondary-btn {
       width: 100%;
-      min-height: 44px;
+      min-height: 46px;
       border: 1px solid var(--border);
       border-radius: 12px;
       background: var(--surface-2);
       color: var(--text);
-      font-size: 14px;
+      font-size: 14px; font-weight: 600;
       margin-bottom: 10px;
+      cursor: pointer;
     }
-    .meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-    .title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
-    .oneliner { font-size: 13px; color: #dbeafe; }
-    .status { font-size: 13px; margin-top: 8px; color: var(--ok); min-height: 20px; }
-    .thumb { width: 100%; max-height: 160px; object-fit: cover; border-radius: 10px; margin-top: 8px; }
-    .tabbar {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      padding: 8px 12px calc(8px + var(--safe-bottom));
-      background: rgba(19, 25, 36, 0.96);
-      border-top: 1px solid var(--border);
-      backdrop-filter: blur(12px);
-    }
-    .tabbar button {
-      min-height: 48px;
-      border: 0;
+    .danger-btn {
+      width: 100%;
+      min-height: 46px;
+      border: 1px solid var(--danger);
       border-radius: 12px;
       background: transparent;
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: 600;
+      color: var(--danger);
+      font-size: 14px; font-weight: 600;
+      margin-bottom: 10px;
+      cursor: pointer;
     }
-    .tabbar button.active { background: var(--surface-2); color: #fff; }
-    #cfg-drawer { display: none; }
-    #cfg-drawer.open { display: block; }
+
+    .status { font-size: 13px; margin-top: 10px; min-height: 20px; color: var(--text-2); }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--danger); }
+
+    .section-card { margin-bottom: 16px; }
+    .section-card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+
+    /* ---- queue ---- */
+    .queue-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-2);
+      margin-bottom: 8px;
+    }
+    .queue-item .q-text {
+      flex: 1 1 auto; min-width: 0;
+      font-size: 13px; color: var(--text-2);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .q-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+    .q-btn {
+      min-width: 44px; min-height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px; font-weight: 600;
+      cursor: pointer;
+    }
+    .q-btn.del { color: var(--danger); }
+
+    /* ---- timeline ---- */
+    .timeline { position: relative; padding-left: 18px; }
+    .timeline::before {
+      content: "";
+      position: absolute; left: 5px; top: 6px; bottom: 6px;
+      width: 2px; background: var(--border);
+    }
+    .tl-item { position: relative; margin-bottom: 12px; }
+    .tl-dot {
+      position: absolute; left: -18px; top: 5px;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--bg);
+    }
+    .tl-item.prep .tl-dot {
+      background: transparent;
+      border: 2px dashed var(--accent-2);
+      width: 12px; height: 12px;
+    }
+    .tl-item .card { margin-bottom: 0; }
+    .tl-kind {
+      font-size: 11px; font-weight: 700;
+      padding: 2px 8px; border-radius: 7px;
+      display: inline-block; margin-bottom: 6px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .tl-item.prep .tl-kind { background: var(--surface-2); color: var(--accent-2); }
+    .tl-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* ---- bottom sheet ---- */
+    #sheet-backdrop {
+      position: fixed; inset: 0; z-index: 40;
+      background: rgba(0, 0, 0, .45);
+      display: none;
+    }
+    #sheet-backdrop.open { display: block; }
+    #detail-sheet {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 41;
+      background: var(--surface);
+      border-radius: 22px 22px 0 0;
+      border-top: 1px solid var(--border);
+      padding: 14px 16px calc(20px + var(--safe-bottom));
+      max-height: 82vh;
+      overflow-y: auto;
+      transform: translateY(105%);
+      transition: transform .28s cubic-bezier(.22, 1, .36, 1);
+    }
+    #detail-sheet.open { transform: translateY(0); }
+    .sheet-grab {
+      width: 40px; height: 5px; border-radius: 3px;
+      background: var(--border-strong);
+      margin: 0 auto 14px;
+    }
+    .sheet-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .sheet-head h2 { flex: 1 1 auto; margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; }
+    .sheet-close {
+      min-width: 44px; min-height: 44px;
+      border-radius: 12px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text);
+      font-size: 16px; cursor: pointer;
+    }
+    .sheet-body { font-size: 14px; color: var(--text-2); }
+    .sheet-body .row { margin-bottom: 8px; }
+    .sheet-body .k { color: var(--muted); font-size: 12px; }
+    .sheet-link {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 46px; padding: 0 16px;
+      margin-top: 8px;
+      border-radius: 12px;
+      background: var(--accent); color: var(--on-accent);
+      font-size: 15px; font-weight: 700; text-decoration: none;
+    }
+
+    /* ---- tabbar ---- */
+    nav.tabbar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      padding: 6px 10px calc(6px + var(--safe-bottom));
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border);
+    }
+    nav.tabbar button {
+      min-height: 48px;
+      border: 0; border-radius: 12px;
+      background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      cursor: pointer;
+    }
+    nav.tabbar button svg { width: 22px; height: 22px; }
+    nav.tabbar button.active { background: var(--accent-soft); color: var(--accent); }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>知枢 V2</h1>
-    <button class="icon-btn" type="button" id="toggle-cfg">连接设置</button>
+  <header class="appbar">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+        <rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect>
+        <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect>
+        <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+        <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <h1>知枢 · Bento</h1>
+      <p>随手投递 · 今日速读 · 群秘书日程</p>
+    </div>
+    <button class="icon-btn" type="button" id="theme-toggle" aria-label="切换深浅主题">
+      <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+      <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+    </button>
   </header>
 
-  <section id="cfg-drawer" class="card">
-    <label for="worker-url">Cloudflare 中转域名</label>
-    <input id="worker-url" type="url" placeholder="https://relay.example.com" />
-    <label for="api-token">安全 Bearer Token</label>
-    <input id="api-token" type="password" placeholder="仅保存在本机 Safari localStorage" />
-    <button class="secondary-btn" type="button" id="save-cfg">保存并测试连通</button>
-    <div id="cfg-status" class="status"></div>
-  </section>
+  <main>
+    <!-- ============ FEED ============ -->
+    <section id="tab-feed" class="panel active">
+      <h2 class="panel-title">今日速读</h2>
+      <div class="chips" id="feed-chips" role="tablist" aria-label="分类筛选">
+        <button class="chip active" type="button" data-cat="">全部</button>
+        <button class="chip" type="button" data-cat="AI 与工程">AI 与工程</button>
+        <button class="chip" type="button" data-cat="科研与论文">科研与论文</button>
+        <button class="chip" type="button" data-cat="效率与工具">效率与工具</button>
+        <button class="chip" type="button" data-cat="商业与财经">商业与财经</button>
+        <button class="chip" type="button" data-cat="生活与健康">生活与健康</button>
+        <button class="chip" type="button" data-cat="视野与人文">视野与人文</button>
+        <button class="chip ent" type="button" data-cat="娱乐与休闲预览">娱乐 · 隔离</button>
+      </div>
+      <div id="feed-list"></div>
+    </section>
 
-  <section id="tab-push" class="panel active">
-    <div class="card">
-      <label for="push-text">粘贴链接、抖音/B站分享口令或群通知</label>
-      <textarea id="push-text" placeholder="粘贴即可，1 秒投递至云端中转站…"></textarea>
-      <label for="push-file">可选：选择相册截图 / 拍照</label>
-      <input id="push-file" type="file" accept="image/*" />
-      <button class="primary-btn" type="button" id="btn-push">1秒投递到知枢</button>
-      <div id="push-status" class="status"></div>
-    </div>
-  </section>
+    <!-- ============ CAPTURE ============ -->
+    <section id="tab-capture" class="panel">
+      <h2 class="panel-title">快录投递</h2>
+      <p class="hint">粘贴链接 / 分享口令 / 群通知，或选一张截图，1 秒受理到云端中转站。</p>
+      <div class="card">
+        <label for="cap-text">文字或链接</label>
+        <textarea id="cap-text" placeholder="粘贴即可，例如 https://v.douyin.com/xxxx"></textarea>
+        <label for="cap-file">图片（png / jpg / webp / gif，≤ 8 MiB）</label>
+        <div class="file-field">
+          <input id="cap-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
+        </div>
+        <button class="primary-btn" type="button" id="btn-capture">投递到知枢</button>
+        <div id="capture-status" class="status"></div>
+      </div>
+      <div class="card">
+        <h3>离线待重试队列（<span id="queue-count">0</span>）</h3>
+        <div id="queue-list"></div>
+        <button class="secondary-btn" type="button" id="btn-retry-all" style="display:none">一键重发全部</button>
+      </div>
+    </section>
 
-  <section id="tab-feed" class="panel">
-    <button class="secondary-btn" type="button" id="btn-reload-feed">刷新今日速读</button>
-    <div id="feed-list"></div>
-  </section>
+    <!-- ============ SCHEDULE ============ -->
+    <section id="tab-schedule" class="panel">
+      <h2 class="panel-title">群秘书日程</h2>
+      <button class="secondary-btn" type="button" id="btn-export-ics">导出 .ics 到 iPhone 日历</button>
+      <div class="timeline" id="sched-list"></div>
+    </section>
 
-  <section id="tab-schedule" class="panel">
-    <button class="secondary-btn" type="button" id="btn-reload-sched">刷新群秘书日程</button>
-    <div id="sched-list"></div>
-  </section>
+    <!-- ============ SETTINGS ============ -->
+    <section id="tab-settings" class="panel">
+      <h2 class="panel-title">连接设置</h2>
+      <div class="card section-card">
+        <label for="worker-url">Relay URL（Cloudflare 中转域名）</label>
+        <input id="worker-url" type="url" placeholder="https://relay.example.com" autocomplete="url" />
+        <label for="api-token">API Token（Bearer）</label>
+        <input id="api-token" type="password" placeholder="仅保存在本机 Safari localStorage" autocomplete="off" />
+        <button class="primary-btn" type="button" id="btn-save-cfg">保存配置</button>
+        <button class="secondary-btn" type="button" id="btn-test-conn">测试连接（GET /api/health）</button>
+        <div id="cfg-status" class="status"></div>
+      </div>
+      <div class="card section-card">
+        <h3>视觉主题</h3>
+        <button class="secondary-btn" type="button" id="btn-theme-cycle">切换主题（跟随系统 / 浅色 / 深色）</button>
+        <p class="hint" id="theme-label">当前：跟随系统</p>
+      </div>
+      <div class="card section-card">
+        <h3>本地数据</h3>
+        <button class="danger-btn" type="button" id="btn-clear-drafts">清空离线草稿队列</button>
+        <button class="danger-btn" type="button" id="btn-clear-images">清空图片缓存（释放内存）</button>
+      </div>
+    </section>
+  </main>
 
   <nav class="tabbar" aria-label="底部主导航">
-    <button type="button" class="active" data-tab="push">1秒投递</button>
-    <button type="button" data-tab="feed">今日速读</button>
-    <button type="button" data-tab="schedule">群秘书日程</button>
+    <button type="button" class="active" data-tab="feed">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+      速读
+    </button>
+    <button type="button" data-tab="capture">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+      投递
+    </button>
+    <button type="button" data-tab="schedule">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path></svg>
+      日程
+    </button>
+    <button type="button" data-tab="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      设置
+    </button>
   </nav>
 
-  <script>
-    const $ = (s) => document.querySelector(s);
-    const STORAGE_URL = "khub_worker_url";
-    const STORAGE_TOK = "khub_api_token";
-    $("#worker-url").value = localStorage.getItem(STORAGE_URL) || "";
-    $("#api-token").value = localStorage.getItem(STORAGE_TOK) || "";
+  <!-- bottom sheet -->
+  <div id="sheet-backdrop"></div>
+  <div id="detail-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <button class="sheet-close" type="button" id="sheet-close" aria-label="关闭">✕</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
 
+  <script>
+    "use strict";
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+    /* ---------- storage keys (keep compatible with prior build) ---------- */
+    const K_URL = "khub_worker_url";
+    const K_TOK = "khub_api_token";
+    const K_THEME = "khub_theme";
+    const K_QUEUE = "khub_pending_queue";
+
+    const ENT_CATEGORY = "娱乐与休闲预览";
+    const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+    const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
+
+    /* ---------- helpers ---------- */
     function cfg() {
       return {
         url: ($("#worker-url").value || "").trim().replace(/\/+$/, ""),
         token: ($("#api-token").value || "").trim(),
       };
     }
-
-    function esc(s) {
-      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    function authHeaders(token) {
+      return { Authorization: "Bearer " + token };
+    }
+    function setStatus(el, text, kind) {
+      el.textContent = text;
+      el.className = "status" + (kind ? " " + kind : "");
+    }
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+      if (d.toDateString() === now.toDateString()) return "今天 " + hm;
+      return (d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
+    }
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function safeOpen(rawUrl) {
+      const u = String(rawUrl || "").trim();
+      if (/^https?:\/\//i.test(u)) {
+        window.open(u, "_blank", "noopener,noreferrer");
+      }
     }
 
-    $("#toggle-cfg").addEventListener("click", () => {
-      $("#cfg-drawer").classList.toggle("open");
-    });
+    /* ---------- theme ---------- */
+    const THEME_ORDER = ["system", "light", "dark"];
+    function currentTheme() {
+      return localStorage.getItem(K_THEME) || "system";
+    }
+    function applyTheme(t) {
+      if (t === "system") {
+        document.documentElement.setAttribute("data-theme", "");
+      } else {
+        document.documentElement.setAttribute("data-theme", t);
+      }
+      const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const isDark = t === "dark" || (t === "system" && dark);
+      $("#theme-icon-sun").style.display = isDark ? "none" : "block";
+      $("#theme-icon-moon").style.display = isDark ? "block" : "none";
+      const label = t === "system" ? "跟随系统" : t === "light" ? "浅色" : "深色";
+      const labelEl = $("#theme-label");
+      if (labelEl) labelEl.textContent = "当前：" + label;
+    }
+    function cycleTheme() {
+      const i = THEME_ORDER.indexOf(currentTheme());
+      const next = THEME_ORDER[(i + 1) % THEME_ORDER.length];
+      localStorage.setItem(K_THEME, next);
+      applyTheme(next);
+    }
 
-    $("#save-cfg").addEventListener("click", async () => {
-      const { url, token } = cfg();
-      localStorage.setItem(STORAGE_URL, url);
-      localStorage.setItem(STORAGE_TOK, token);
-      if (!url || !token) {
-        $("#cfg-status").textContent = "请填写域名和 Token";
+    /* ---------- authenticated image fetch ---------- */
+    const objectUrls = new Set();
+    function revokeObjectUrls() {
+      objectUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (_) {} });
+      objectUrls.clear();
+    }
+    async function fetchImageWithAuth(assetPath, token) {
+      if (!assetPath || !token) return null;
+      const u = /^https?:\/\//i.test(assetPath) ? assetPath : (cfg().url + assetPath);
+      try {
+        const res = await fetch(u, { headers: authHeaders(token) });
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        objectUrls.add(objUrl);
+        return objUrl;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    /* ---------- tab switching ---------- */
+    function switchTab(name) {
+      $$(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      $$(".panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+      if (name === "feed") loadFeed();
+      if (name === "schedule") loadSchedule();
+      if (name === "capture") renderQueue();
+    }
+
+    /* ---------- FEED ---------- */
+    let feedData = [];
+    let feedFilter = "";
+
+    function renderFeed() {
+      const box = $("#feed-list");
+      box.textContent = "";
+      const items = feedData.filter((it) => !feedFilter || (it.category || "") === feedFilter);
+      if (!items.length) {
+        box.appendChild(el("div", "empty", "暂无速读卡片。可在桌面端推送快照，或先完成一次投递。"));
         return;
       }
-      try {
-        const res = await fetch(url + "/api/health", { headers: { Authorization: "Bearer " + token } });
-        $("#cfg-status").textContent = res.ok ? "连接成功（已鉴权）" : "鉴权或地址异常：" + res.status;
-      } catch (e) {
-        $("#cfg-status").textContent = "网络异常：" + e.message;
-      }
-    });
+      revokeObjectUrls();
+      items.forEach((it) => {
+        const card = el("div", "card clickable");
 
-    document.querySelectorAll(".tabbar button").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".tabbar button").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        $("#tab-" + btn.dataset.tab).classList.add("active");
-        if (btn.dataset.tab === "feed") loadFeed();
-        if (btn.dataset.tab === "schedule") loadSchedule();
+        if (it.thumb_url) {
+          const img = el("img", "thumb");
+          img.alt = "";
+          img.loading = "lazy";
+          img.decoding = "async";
+          card.appendChild(img);
+          fetchImageWithAuth(it.thumb_url, cfg().token).then((objUrl) => {
+            if (objUrl) img.src = objUrl;
+            else img.remove();
+          });
+        }
+
+        const pillRow = el("div", "pill-row");
+        const cat = it.category || "未分类";
+        const isEnt = cat === ENT_CATEGORY;
+        pillRow.appendChild(el("span", "pill" + (isEnt ? " ent" : ""), cat));
+        const platform = it.platform ? (String(it.platform).toUpperCase().slice(0, 6)) : "";
+        if (platform) pillRow.appendChild(el("span", "pill neutral", platform));
+        if (it.source_sub) pillRow.appendChild(el("span", "pill neutral", String(it.source_sub)));
+        card.appendChild(pillRow);
+
+        card.appendChild(el("div", "title", it.title || "（无标题）"));
+        if (it.one_liner) card.appendChild(el("div", "oneliner", it.one_liner));
+
+        const meta = el("div", "meta-row");
+        const score = el("span", "score", "密度 " + (it.density_score != null ? it.density_score : "—"));
+        meta.appendChild(score);
+        const t = fmtTime(it.updated_at);
+        if (t) meta.appendChild(el("span", "", t));
+        card.appendChild(meta);
+
+        card.addEventListener("click", () => openDetail(it));
+        box.appendChild(card);
       });
-    });
-
-    $("#btn-push").addEventListener("click", async () => {
-      const { url, token } = cfg();
-      const text = $("#push-text").value.trim();
-      const file = $("#push-file").files[0];
-      if (!url || !token) {
-        $("#cfg-drawer").classList.add("open");
-        $("#push-status").textContent = "请先配置 Worker 地址和 Token";
-        return;
-      }
-      if (!text && !file) {
-        $("#push-status").textContent = "请输入内容或选择图片";
-        return;
-      }
-      $("#push-status").textContent = "正在投递…";
-      try {
-        let res;
-        if (file) {
-          const fd = new FormData();
-          fd.append("text", text);
-          fd.append("source_app", "iphone_pwa");
-          fd.append("image", file);
-          res = await fetch(url + "/api/push", {
-            method: "POST",
-            headers: { Authorization: "Bearer " + token },
-            body: fd,
-          });
-        } else {
-          res = await fetch(url + "/api/push", {
-            method: "POST",
-            headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-            body: JSON.stringify({ text, source_app: "iphone_pwa" }),
-          });
-        }
-        const data = await res.json();
-        if (res.ok && data.ok) {
-          $("#push-text").value = "";
-          $("#push-file").value = "";
-          $("#push-status").textContent = "已受理入云（ID: " + data.id.slice(0, 8) + "），回家电脑开机即自动同步";
-        } else {
-          $("#push-status").textContent = "投递失败：" + (data.error || res.status);
-        }
-      } catch (e) {
-        $("#push-status").textContent = "网络失败：" + e.message;
-      }
-    });
+    }
 
     async function loadFeed() {
       const { url, token } = cfg();
       const box = $("#feed-list");
       if (!url || !token) {
-        box.innerHTML = '<div class="card">请先在右上角「连接设置」填入 Worker 地址与 Token。</div>';
+        box.textContent = "";
+        box.appendChild(el("div", "empty", "请先在「设置」填入 Relay URL 与 API Token。"));
         return;
       }
-      box.innerHTML = '<div class="card">加载中…</div>';
-      const res = await fetch(url + "/api/mobile/feed", { headers: { Authorization: "Bearer " + token } });
-      const data = await res.json();
-      const items = data.items || data.results || [];
+      box.textContent = "";
+      box.appendChild(el("div", "empty", "加载中…"));
+      try {
+        const res = await fetch(url + "/api/mobile/feed", { headers: authHeaders(token) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.status);
+        feedData = data.items || data.results || [];
+        renderFeed();
+      } catch (e) {
+        box.textContent = "";
+        box.appendChild(el("div", "empty", "加载失败：" + (e.message || "网络异常")));
+      }
+    }
+
+    /* ---------- detail sheet ---------- */
+    function openDetail(it) {
+      $("#sheet-title").textContent = it.title || "（无标题）";
+      const body = $("#sheet-body");
+      body.textContent = "";
+      const addRow = (k, v) => {
+        if (v === undefined || v === null || v === "") return;
+        const row = el("div", "row");
+        row.appendChild(el("div", "k", k));
+        row.appendChild(el("div", "", String(v)));
+        body.appendChild(row);
+      };
+      addRow("分类", it.category);
+      addRow("平台", it.platform);
+      addRow("来源子通道", it.source_sub);
+      addRow("摘要", it.one_liner);
+      if (it.density_score != null) addRow("信息密度", it.density_score);
+      addRow("更新时间", it.updated_at ? fmtTime(it.updated_at) : "");
+      const url = String(it.source_url || "").trim();
+      if (/^https?:\/\//i.test(url)) {
+        const a = el("a", "sheet-link", "打开原始链接 ↗");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.addEventListener("click", (ev) => { ev.preventDefault(); safeOpen(url); });
+        body.appendChild(a);
+      } else if (url) {
+        addRow("原始链接（仅允许 http/https 打开）", url);
+      }
+      $("#sheet-backdrop").classList.add("open");
+      $("#detail-sheet").classList.add("open");
+    }
+    function closeDetail() {
+      $("#sheet-backdrop").classList.remove("open");
+      $("#detail-sheet").classList.remove("open");
+    }
+
+    /* ---------- CAPTURE + offline queue ---------- */
+    function loadQueue() {
+      try {
+        const raw = localStorage.getItem(K_QUEUE);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch (_) {
+        return [];
+      }
+    }
+    function saveQueue(q) {
+      localStorage.setItem(K_QUEUE, JSON.stringify(q));
+    }
+    function enqueue(item) {
+      const q = loadQueue();
+      q.push(item);
+      saveQueue(q);
+      renderQueue();
+    }
+    function removeFromQueue(id) {
+      saveQueue(loadQueue().filter((i) => i.id !== id));
+      renderQueue();
+    }
+    function dataUrlToBlob(dataUrl) {
+      const m = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl || "");
+      if (!m) return null;
+      const mime = m[1];
+      const b64 = m[2];
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    }
+    function queueSummary(item) {
+      let s = item.text || item.url || "";
+      if (item.imageDataUrl) s = (s ? s + " " : "") + "[图片]";
+      return s || "（空）";
+    }
+    function renderQueue() {
+      const q = loadQueue();
+      $("#queue-count").textContent = String(q.length);
+      const box = $("#queue-list");
+      box.textContent = "";
+      $("#btn-retry-all").style.display = q.length ? "block" : "none";
+      q.forEach((item) => {
+        const row = el("div", "queue-item");
+        row.appendChild(el("div", "q-text", queueSummary(item)));
+        const actions = el("div", "q-actions");
+        const retry = el("button", "q-btn", "重发");
+        retry.type = "button";
+        retry.addEventListener("click", () => sendQueueItem(item, true));
+        const del = el("button", "q-btn del", "删除");
+        del.type = "button";
+        del.addEventListener("click", () => removeFromQueue(item.id));
+        actions.appendChild(retry);
+        actions.appendChild(del);
+        row.appendChild(actions);
+        box.appendChild(row);
+      });
+    }
+
+    async function sendPayload(text, file) {
+      const { url, token } = cfg();
+      if (!url || !token) throw new Error("请先配置 Relay URL 与 Token");
+      let res;
+      if (file) {
+        const fd = new FormData();
+        if (text) fd.append("text", text);
+        fd.append("source_app", "iphone_pwa");
+        fd.append("image", file, file.name || "image");
+        res = await fetch(url + "/api/push", {
+          method: "POST",
+          headers: authHeaders(token),
+          body: fd,
+        });
+      } else {
+        res = await fetch(url + "/api/push", {
+          method: "POST",
+          headers: Object.assign(authHeaders(token), { "Content-Type": "application/json" }),
+          body: JSON.stringify({ text: text, source_app: "iphone_pwa" }),
+        });
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || ("HTTP " + res.status));
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    async function sendQueueItem(item, manual) {
+      const statusEl = $("#capture-status");
+      try {
+        let file = null;
+        if (item.imageDataUrl) {
+          const blob = dataUrlToBlob(item.imageDataUrl);
+          if (blob) file = new File([blob], item.imageName || "image", { type: blob.type });
+        }
+        const data = await sendPayload(item.text || item.url || "", file);
+        removeFromQueue(item.id);
+        if (manual) setStatus(statusEl, "已重发成功（ID: " + String(data.id || "").slice(0, 8) + "）", "ok");
+      } catch (e) {
+        if (manual) setStatus(statusEl, "重发失败：" + e.message, "err");
+      }
+    }
+
+    async function retryAll() {
+      const q = loadQueue();
+      if (!q.length) return;
+      setStatus($("#capture-status"), "正在重发 " + q.length + " 条…", "");
+      for (const item of q.slice()) {
+        await sendQueueItem(item, false);
+      }
+      renderQueue();
+      setStatus($("#capture-status"), "重发完成，剩余 " + loadQueue().length + " 条待处理。", "ok");
+    }
+
+    function validateFile(file) {
+      if (!file) return null;
+      if (!IMAGE_TYPES.has(file.type)) {
+        return "仅支持 png / jpg / webp / gif 图片";
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        return "图片超过 8 MiB 上限";
+      }
+      return null;
+    }
+
+    async function submitCapture() {
+      const statusEl = $("#capture-status");
+      const text = $("#cap-text").value.trim();
+      const file = $("#cap-file").files[0];
+      if (!text && !file) {
+        setStatus(statusEl, "请输入内容或选择图片", "err");
+        return;
+      }
+      const fileErr = validateFile(file);
+      if (fileErr) {
+        setStatus(statusEl, fileErr, "err");
+        return;
+      }
+      if (!cfg().url || !cfg().token) {
+        switchTab("settings");
+        setStatus($("#cfg-status"), "请先填写 Relay URL 与 Token", "err");
+        return;
+      }
+      setStatus(statusEl, "正在投递…", "");
+      try {
+        const data = await sendPayload(text, file);
+        $("#cap-text").value = "";
+        $("#cap-file").value = "";
+        setStatus(statusEl, "已受理入云（ID: " + String(data.id || "").slice(0, 8) + "），回家电脑开机即自动同步", "ok");
+      } catch (e) {
+        const offline = !e.status || e.status >= 500;
+        if (offline) {
+          const item = { id: "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7), text, url: "", imageDataUrl: null, imageName: null, createdAt: Date.now() };
+          if (file) {
+            try {
+              item.imageDataUrl = await new Promise((resolve, reject) => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(fr.result);
+                fr.onerror = reject;
+                fr.readAsDataURL(file);
+              });
+              item.imageName = file.name;
+            } catch (_) {
+              item.imageDataUrl = null;
+            }
+          }
+          enqueue(item);
+          $("#cap-text").value = "";
+          $("#cap-file").value = "";
+          setStatus(statusEl, "已离线暂存（联网后可在「待重试队列」一键重发）", "");
+        } else {
+          setStatus(statusEl, "投递失败：" + e.message, "err");
+        }
+      }
+    }
+
+    /* ---------- SCHEDULE + ICS ---------- */
+    function icsEscape(s) {
+      return String(s == null ? "" : s)
+        .replace(/\\/g, "\\\\")
+        .replace(/;/g, "\\;")
+        .replace(/,/g, "\\,")
+        .replace(/\r?\n/g, "\\n");
+    }
+    function icsStamp(iso) {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      const pad = (n) => String(n).padStart(2, "0");
+      return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) +
+        "T" + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + "Z";
+    }
+    function buildIcs(items) {
+      const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//知枢//Bento 群秘书日程//ZH-CN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+      items.forEach((it) => {
+        const start = icsStamp(it.start_at);
+        if (it.kind === "prep_task") {
+          lines.push("BEGIN:VTODO");
+          lines.push("UID:" + (it.id || crypto.randomUUID()) + "@zhishu");
+          lines.push("DTSTAMP:" + icsStamp(it.updated_at || it.start_at || new Date().toISOString()));
+          lines.push("SUMMARY:" + icsEscape("【前置准备】" + it.title));
+          if (it.evidence_quote) lines.push("DESCRIPTION:" + icsEscape(it.evidence_quote));
+          if (it.location) lines.push("LOCATION:" + icsEscape(it.location));
+          lines.push("STATUS:NEEDS-ACTION");
+          lines.push("END:VTODO");
+        } else {
+          lines.push("BEGIN:VEVENT");
+          lines.push("UID:" + (it.id || crypto.randomUUID()) + "@zhishu");
+          lines.push("DTSTAMP:" + icsStamp(it.updated_at || new Date().toISOString()));
+          lines.push("SUMMARY:" + icsEscape(it.title));
+          if (start) {
+            lines.push("DTSTART:" + start);
+            const end = icsStamp(it.end_at);
+            lines.push("DTEND:" + (end || start));
+          }
+          if (it.location) lines.push("LOCATION:" + icsEscape(it.location));
+          if (it.evidence_quote) lines.push("DESCRIPTION:" + icsEscape(it.evidence_quote));
+          lines.push("END:VEVENT");
+        }
+      });
+      lines.push("END:VCALENDAR");
+      return lines.join("\r\n");
+    }
+    function exportIcs(items) {
+      if (!items.length) return;
+      const blob = new Blob([buildIcs(items)], { type: "text/calendar;charset=utf-8" });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = "zhishu-schedule.ics";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+    }
+
+    function renderSchedule(items) {
+      const box = $("#sched-list");
+      box.textContent = "";
       if (!items.length) {
-        box.innerHTML = '<div class="card">暂无手机同步速读卡片，待电脑端推送快照。</div>';
+        box.appendChild(el("div", "empty", "暂无日程与前置准备任务。"));
         return;
       }
-      box.innerHTML = items
-        .map(
-          (it) => `<div class="card">
-            <div class="meta">${esc(it.category || "未分类")} · ${esc(it.platform)} ${esc(it.source_sub ? "/ " + it.source_sub : "")} · 密度 ${esc(it.density_score)}</div>
-            <div class="title">${esc(it.title)}</div>
-            <div class="oneliner">${esc(it.one_liner)}</div>
-          </div>`
-        )
-        .join("");
+      items.forEach((it) => {
+        const wrap = el("div", "tl-item" + (it.kind === "prep_task" ? " prep" : ""));
+        wrap.appendChild(el("span", "tl-dot"));
+        const card = el("div", "card");
+        card.appendChild(el("span", "tl-kind", it.kind === "prep_task" ? "前置准备" : "正式日程"));
+        card.appendChild(el("div", "title", it.title || "（无标题）"));
+        const time = it.start_at ? fmtTime(it.start_at) : "";
+        if (time) card.appendChild(el("div", "tl-time", "⏱ " + time));
+        if (it.location) card.appendChild(el("div", "oneliner", "📍 " + it.location));
+        if (it.evidence_quote) card.appendChild(el("div", "oneliner", "依据：" + it.evidence_quote));
+        wrap.appendChild(card);
+        box.appendChild(wrap);
+      });
     }
 
     async function loadSchedule() {
       const { url, token } = cfg();
       const box = $("#sched-list");
       if (!url || !token) {
-        box.innerHTML = '<div class="card">请先在右上角「连接设置」填入 Worker 地址与 Token。</div>';
+        box.textContent = "";
+        box.appendChild(el("div", "empty", "请先在「设置」填入 Relay URL 与 API Token。"));
         return;
       }
-      box.innerHTML = '<div class="card">加载中…</div>';
-      const res = await fetch(url + "/api/mobile/schedule", { headers: { Authorization: "Bearer " + token } });
-      const data = await res.json();
-      const items = data.items || data.results || [];
-      if (!items.length) {
-        box.innerHTML = '<div class="card">暂无日程与前置准备任务。</div>';
-        return;
+      box.textContent = "";
+      box.appendChild(el("div", "empty", "加载中…"));
+      try {
+        const res = await fetch(url + "/api/mobile/schedule", { headers: authHeaders(token) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.status);
+        const items = data.items || data.results || [];
+        renderSchedule(items);
+      } catch (e) {
+        box.textContent = "";
+        box.appendChild(el("div", "empty", "加载失败：" + (e.message || "网络异常")));
       }
-      box.innerHTML = items
-        .map(
-          (ev) => `<div class="card">
-            <div class="meta">${ev.kind === "prep_task" ? "前置准备" : "正式日程"} · ${esc(ev.start_at)} ${esc(ev.location ? "· " + ev.location : "")}</div>
-            <div class="title">${esc(ev.title)}</div>
-            <div class="oneliner">依据：${esc(ev.evidence_quote)}</div>
-          </div>`
-        )
-        .join("");
     }
 
-    $("#btn-reload-feed").addEventListener("click", loadFeed);
-    $("#btn-reload-sched").addEventListener("click", loadSchedule);
+    /* ---------- SETTINGS ---------- */
+    async function testConnection() {
+      const { url, token } = cfg();
+      const statusEl = $("#cfg-status");
+      if (!url || !token) {
+        setStatus(statusEl, "请先填写 Relay URL 与 Token", "err");
+        return;
+      }
+      setStatus(statusEl, "测试中…", "");
+      try {
+        const res = await fetch(url + "/api/health", { headers: authHeaders(token) });
+        setStatus(statusEl, res.ok ? "连接成功（已鉴权）" : "鉴权或地址异常：" + res.status, res.ok ? "ok" : "err");
+      } catch (e) {
+        setStatus(statusEl, "网络异常：" + e.message, "err");
+      }
+    }
+
+    /* ---------- wire events ---------- */
+    $("#theme-toggle").addEventListener("click", cycleTheme);
+    $("#btn-theme-cycle").addEventListener("click", cycleTheme);
+
+    $$(".tabbar button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+    $$("#feed-chips .chip").forEach((c) => c.addEventListener("click", () => {
+      $$("#feed-chips .chip").forEach((x) => x.classList.toggle("active", x === c));
+      feedFilter = c.dataset.cat;
+      renderFeed();
+    }));
+
+    $("#btn-capture").addEventListener("click", submitCapture);
+    $("#btn-retry-all").addEventListener("click", retryAll);
+
+    $("#btn-export-ics").addEventListener("click", async () => {
+      const { url, token } = cfg();
+      if (!url || !token) {
+        $("#sched-list").textContent = "";
+        $("#sched-list").appendChild(el("div", "empty", "请先在「设置」配置连接后再导出。"));
+        return;
+      }
+      try {
+        const res = await fetch(url + "/api/mobile/schedule", { headers: authHeaders(token) });
+        const data = await res.json();
+        const items = data.items || data.results || [];
+        if (!items.length) {
+          $("#sched-list").textContent = "";
+          $("#sched-list").appendChild(el("div", "empty", "没有可导出的日程。"));
+          return;
+        }
+        exportIcs(items);
+      } catch (e) {
+        $("#sched-list").textContent = "";
+        $("#sched-list").appendChild(el("div", "empty", "导出失败：" + (e.message || "网络异常")));
+      }
+    });
+
+    $("#btn-save-cfg").addEventListener("click", () => {
+      const { url, token } = cfg();
+      localStorage.setItem(K_URL, url);
+      localStorage.setItem(K_TOK, token);
+      setStatus($("#cfg-status"), "已保存到本机 localStorage", "ok");
+    });
+    $("#btn-test-conn").addEventListener("click", testConnection);
+    $("#btn-clear-drafts").addEventListener("click", () => {
+      saveQueue([]);
+      renderQueue();
+      setStatus($("#capture-status"), "已清空离线草稿队列", "ok");
+    });
+    $("#btn-clear-images").addEventListener("click", () => {
+      revokeObjectUrls();
+      setStatus($("#cfg-status"), "已释放图片对象缓存", "ok");
+    });
+
+    $("#sheet-close").addEventListener("click", closeDetail);
+    $("#sheet-backdrop").addEventListener("click", closeDetail);
+
+    /* ---------- init ---------- */
+    $("#worker-url").value = localStorage.getItem(K_URL) || "";
+    $("#api-token").value = localStorage.getItem(K_TOK) || "";
+    applyTheme(currentTheme());
+    renderQueue();
+    loadFeed();
   </script>
 </body>
 </html>

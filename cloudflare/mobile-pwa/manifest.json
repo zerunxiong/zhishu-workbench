@@ -1,10 +1,20 @@
 {
-  "name": "知枢工作台 · 移动入口",
+  "name": "知枢 · Bento 知识操作系统",
   "short_name": "知枢",
-  "start_url": "/",
+  "description": "知枢 Bento 移动端：随手投递、今日速读与群秘书日程。",
+  "id": "./index.html",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "theme_color": "#111827",
-  "background_color": "#0b0f17",
-  "icons": []
+  "theme_color": "#2563EB",
+  "background_color": "#F8FAFC",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }
