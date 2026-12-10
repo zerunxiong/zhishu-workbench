@@ -1,0 +1,58 @@
+# Example systemd unit for Zhishu Go Relay (hardened, non-root, low memory)
+#
+# 1. Create dedicated system user & data directory:
+#      sudo useradd --system --home /var/lib/zhishu-relay --shell /usr/sbin/nologin zhishu
+#      sudo install -d -o zhishu -g zhishu -m 0700 /var/lib/zhishu-relay
+# 2. Install binary:
+#      sudo install -m 0755 zhishu-relay /usr/local/bin/zhishu-relay
+# 3. Create /etc/zhishu-relay.env (chmod 0600, owned by root:zhishu or zhishu:zhishu):
+#      ZHISHU_API_TOKEN=REPLACE_WITH_32_BYTE_RANDOM_SECRET
+#      ZHISHU_LISTEN_ADDR=127.0.0.1:8787
+#      ZHISHU_DATA_DIR=/var/lib/zhishu-relay
+#      ZHISHU_REQUIRE_E2EE=true
+#      ZHISHU_MAX_STORAGE_MB=512
+#      ZHISHU_MAX_TTL_HOURS=168
+#      ZHISHU_SWEEP_INTERVAL=5m
+#      ZHISHU_TRUST_PROXY=true
+# 4. Copy this file to /etc/systemd/system/zhishu-relay.service and run:
+#      sudo systemctl daemon-reload
+#      sudo systemctl enable --now zhishu-relay
+
+[Unit]
+Description=Zhishu Zero-Trust E2EE Borrowed Relay Server (Go)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zhishu
+Group=zhishu
+EnvironmentFile=/etc/zhishu-relay.env
+ExecStart=/usr/local/bin/zhishu-relay
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+
+# Resource caps (borrowed-host friendly)
+MemoryMax=64M
+MemoryHigh=48M
+CPUQuota=50%
+TasksMax=64
+LimitNOFILE=4096
+
+# Filesystem & kernel hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/zhishu-relay
+
+[Install]
+WantedBy=multi-user.target
