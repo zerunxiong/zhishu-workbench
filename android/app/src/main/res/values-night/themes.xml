@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 暗色主主题：窗口底色对齐暗色 background #09090B，防止启动白屏闪屏。 -->
+    <style name="Theme.Zhishu" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/zhishu_window_background_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/zhishu_cobalt</item>
+    </style>
+
+    <!-- 暗色分享受理弹窗 -->
+    <style name="Theme.Zhishu.ShareSheet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@color/zhishu_share_scrim</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">@color/zhishu_cobalt</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

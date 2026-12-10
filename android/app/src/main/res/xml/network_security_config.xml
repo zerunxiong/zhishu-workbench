@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 网络安全配置：默认禁明文 HTTP（线上安全合规）。
+     本地 LAN 联调若确需明文，只能在 src/debug 源集对明确私有网段开口，
+     绝不可把全局 usesCleartextTraffic=true 带入 Release。
+     本文件不写死任何主机/IP/域名。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- 本地 LAN 联调示例（生产构建严禁使用）。取消注释前请将 IP 收紧到
+         实际联调的私有网段，并在 debug 源集维护，不得进入 Release：
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.100</domain>
+    </domain-config>
+    -->
+</network-security-config>

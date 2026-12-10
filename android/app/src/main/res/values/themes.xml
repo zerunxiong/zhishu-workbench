@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 主主题：干净无 ActionBar，窗口底色对齐启动防白屏。
+         亮色底 #F8FAFC，与 ui/theme/Color.kt 的 background 一致；
+         Compose 侧实际配色由 ZhishuTheme 接管，XML 主题只负责窗口骨架。 -->
+    <style name="Theme.Zhishu" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/zhishu_window_background_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/zhishu_cobalt</item>
+    </style>
+
+    <!-- 分享受理弹窗：半透明、无标题、不保留多余系统装饰，分享体验丝滑。
+         注意：Translucent 主题下 Activity 不得同时设置 windowAnimationStyle 复杂转场，
+         交由系统 Sharesheet 默认。 -->
+    <style name="Theme.Zhishu.ShareSheet" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@color/zhishu_share_scrim</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:colorAccent">@color/zhishu_cobalt</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

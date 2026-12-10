@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 可授予 URI 的受控路径。
+     仅暴露日历 .ics 导出目录，与 B1 的 IcsExporter 落盘路径 cacheDir/ics/ 严格一致；
+     不暴露 filesDir/pending_uploads 等私有草稿目录。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="ics_exports" path="ics/" />
+</paths>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下 (API < 31) 全量备份规则：
+     默认备份应用数据，但以下隐私/密钥相关数据永不出设备。说明同 data_extraction_rules.xml。 -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/" />
+    <exclude domain="file" path="pending_uploads/" />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database" path="." />
+</full-backup-content>

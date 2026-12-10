@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 前景层：2×2 Bento 矩阵徽标，全部落在自适应图标 66dp 安全区（21..87）内。
+         上排两枚实心主色瓦片（钴蓝 / 智识紫），下排两枚浅容器瓦片（含主色圆点），
+         构成“知识枢纽”意象。作为 monochrome 时由系统主题色整体染色。 -->
+
+    <!-- 左上：实心钴蓝 #2563EB -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M29,21 H44 A8,8 0 0 1 52,29 V44 A8,8 0 0 1 44,52 H29 A8,8 0 0 1 21,44 V29 A8,8 0 0 1 29,21 Z" />
+
+    <!-- 右上：实心智识紫 #7C3AED -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M64,21 H79 A8,8 0 0 1 87,29 V44 A8,8 0 0 1 79,52 H64 A8,8 0 0 1 56,44 V29 A8,8 0 0 1 64,21 Z" />
+
+    <!-- 左下：浅钴蓝容器 #DBEAFE -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M29,56 H44 A8,8 0 0 1 52,64 V79 A8,8 0 0 1 44,87 H29 A8,8 0 0 1 21,79 V64 A8,8 0 0 1 29,56 Z" />
+
+    <!-- 右下：浅智识紫容器 #EDE9FE -->
+    <path
+        android:fillColor="#EDE9FE"
+        android:pathData="M64,56 H79 A8,8 0 0 1 87,64 V79 A8,8 0 0 1 79,87 H64 A8,8 0 0 1 56,79 V64 A8,8 0 0 1 64,56 Z" />
+
+    <!-- 左下容器内钴蓝圆点 -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M41.5,71.5 a5,5 0 1 0 -10,0 a5,5 0 1 0 10,0 Z" />
+
+    <!-- 右下容器内智识紫圆点 -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M76.5,71.5 a5,5 0 1 0 -10,0 a5,5 0 1 0 10,0 Z" />
+</vector>

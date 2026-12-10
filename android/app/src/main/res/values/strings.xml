@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 应用与分享受理规范中文文案 -->
+    <string name="app_name">知枢</string>
+    <string name="share_activity_label">收藏到知枢</string>
+
+    <!-- 分享受理确认与错误（ShareReceiveActivity） -->
+    <string name="share_received_toast">已收下，后台投递</string>
+    <string name="share_empty_error">未收到可收藏的内容</string>
+    <string name="share_unsupported_error">暂不支持此类型的内容</string>
+    <string name="share_too_large_error">内容超过大小限制，未能收下</string>
+
+    <!-- 同步状态（仅“Relay 已受理”，不宣称 AI 脱水/入库完成） -->
+    <string name="sync_state_pending">等待上传</string>
+    <string name="sync_state_uploading">上传中</string>
+    <string name="sync_state_synced">Relay 已受理</string>
+    <string name="sync_state_failed">失败</string>
+    <string name="sync_state_failed_unsupported">暂不支持</string>
+</resources>

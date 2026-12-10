@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ (API 31+) 数据抽取规则：
+     云备份与设备迁移均排除敏感数据：
+     1) DataStore 偏好（含 API Token 密文、设备 UUID、主题/筛选偏好）——Android Keystore
+        密钥由系统管理、天然不可跨设备恢复，密文离机无意义且不应外泄；
+     2) pending_uploads 待上传草稿（含用户原文与图片字节，属隐私缓存）；
+     3) 全部 SharedPreferences 与数据库（Room 队列含未上传原文，禁止上云）。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="pending_uploads/" />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="pending_uploads/" />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database" path="." />
+    </device-transfer>
+</data-extraction-rules>

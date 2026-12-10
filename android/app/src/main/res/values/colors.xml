@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 品牌 Bento 主色：钴蓝 #2563EB 与 智识紫 #7C3AED。
+         完整语义色（F8FAFC / 09090B 等）由 B2 的 ui/theme/Color.kt 统一管理，
+         此处仅放 Android 资源层必须引用的品牌色与图标色。 -->
+    <color name="zhishu_cobalt">#2563EB</color>
+    <color name="zhishu_wisdom">#7C3AED</color>
+
+    <!-- 启动防白屏窗口底色：亮 #F8FAFC / 暗 #09090B（与 Theme.Zhishu 一致） -->
+    <color name="zhishu_window_background_light">#F8FAFC</color>
+    <color name="zhishu_window_background_dark">#09090B</color>
+
+    <!-- 图标底色：自适应图标背景（钴蓝→智识紫渐变由 drawable 层实现） -->
+    <color name="ic_launcher_background">#2563EB</color>
+    <color name="ic_launcher_monochrome">#FFFFFF</color>
+
+    <!-- 分享弹窗半透明遮罩 -->
+    <color name="zhishu_share_scrim">#660F172A</color>
+</resources>
