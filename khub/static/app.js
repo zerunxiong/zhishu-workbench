@@ -119,8 +119,10 @@ function lsGet(key, fallback = null) {
 function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* 隐私模式忽略 */ } }
 
 function safeUrl(u) {
+  const raw = String(u || "").trim();
+  if (!raw) return "";
   try {
-    const x = new URL(String(u || ""), window.location.href);
+    const x = new URL(raw, window.location.href);
     return x.protocol === "http:" || x.protocol === "https:" ? x.href : "";
   } catch (_) { return ""; }
 }
@@ -1107,7 +1109,7 @@ function recordAssets(rec) {
   const seen = new Set();
   const pushAsset = (item, kind) => {
     if (!item || typeof item !== "object") return;
-    const rawUrl = item.api_url || (item.filename && rec.record_id ? `/api/assets/${encodeURIComponent(rec.record_id)}/${encodeURIComponent(item.filename)}` : "");
+    const rawUrl = item.api_url || item.url || (item.filename && rec.record_id ? `/api/assets/${encodeURIComponent(rec.record_id)}/${encodeURIComponent(item.filename)}` : "");
     const url = rawUrl.startsWith("/api/assets/") ? rawUrl : safeUrl(rawUrl);
     if (!url || seen.has(url)) return;
     seen.add(url);

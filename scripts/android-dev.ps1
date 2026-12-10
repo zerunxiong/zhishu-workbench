@@ -83,7 +83,14 @@ function Invoke-Doctor {
     if (Test-Path $JavaHome) {
         if (Test-Path $JavaExe) {
             Write-Ok ("JAVA_HOME 存在: " + $JavaHome)
-            $jv = & $JavaExe -version 2>&1 | Select-Object -First 1
+            $prevEap = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $jvLine = (& $JavaExe -version 2>&1 | Select-Object -First 1)
+                $jv = if ($null -ne $jvLine) { $jvLine.ToString() } else { '' }
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
             Write-Host ("        " + $jv)
         } else {
             Write-Bad ("JAVA_HOME 存在但缺 bin\java.exe: " + $JavaHome)
@@ -118,7 +125,13 @@ function Invoke-Doctor {
     if (Test-Path $Adb) {
         Write-Ok ("adb 存在: " + $Adb)
         Write-Step "adb devices -l"
-        & $Adb devices -l
+        $prevEap = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $Adb devices -l
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
     } else {
         Write-Bad ("adb 缺失: " + $Adb)
     }

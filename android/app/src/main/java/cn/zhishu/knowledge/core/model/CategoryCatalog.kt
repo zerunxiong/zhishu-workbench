@@ -4,11 +4,12 @@ object CategoryCatalog {
     const val ENTERTAINMENT_CATEGORY = "娱乐与休闲预览"
 
     val coreCategories: List<String> = listOf(
-        "技术与编程",
-        "商业与效率",
-        "生活与工具",
-        "设计审美与创意",
-        "人文社科与认知",
+        "AI 与工程",
+        "科研与论文",
+        "效率与工具",
+        "商业与财经",
+        "生活与健康",
+        "视野与人文",
         "语言与词汇积累",
         ENTERTAINMENT_CATEGORY,
     )
