@@ -14,7 +14,7 @@ import okio.Path.Companion.toOkioPath
  * backed by the authenticated Relay [OkHttpClient].
  *
  * Explicit registration guarantees Release R8 shrinking never strips the network fetcher
- * and ensures protected `/api/asset/*` thumbnails carry the Relay Bearer header.
+ * and ensures protected `/api/asset/{id}` thumbnails carry the Relay Bearer header.
  */
 class RelayImageLoaderFactory(
     private val context: Context,

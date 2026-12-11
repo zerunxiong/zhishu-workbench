@@ -5,7 +5,7 @@ import okhttp3.Response
 
 /**
  * Injects `Authorization: Bearer <token>` strictly for requests targeting the currently
- * configured Relay origin (including `/api/health`, `/api/push`, `/api/mobile/*`, and `/api/asset/*`).
+ * configured Relay origin (including `/api/health`, `/api/push`, `/api/mobile/...`, and `/api/asset/{id}`).
  *
  * Security invariants:
  * - Never attaches Bearer credentials to non-Relay hosts.
