@@ -35,13 +35,49 @@ param(
     [string]$PairAddress = '',
     [string]$ConnectAddress = '',
 
-    # 可选：覆盖本机工具路径（默认即 Boss 本机已核实路径）
-    [string]$JavaHome = 'D:\APP\tools\jdk-21',
+    # 可选：覆盖本机工具路径（默认自动挑选带 jlink.exe 的 JDK 17-21，如 D:\APP\tools\temurin-jdk-21）
+    [string]$JavaHome = '',
     [string]$AndroidHome = 'D:\APP\AndroidSdk'
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+
+function Get-JavaMajorVersion {
+    param([string]$JavaBin)
+    if (-not (Test-Path $JavaBin)) { return 0 }
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $first = (& $JavaBin -version 2>&1 | Select-Object -First 1)
+        $line = if ($null -ne $first) { $first.ToString() } else { '' }
+        $m = [regex]::Match($line, 'version "(\d+)')
+        if ($m.Success) { return [int]$m.Groups[1].Value }
+        return 0
+    } catch {
+        return 0
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($JavaHome)) {
+    $candidates = @($env:JAVA_HOME, 'D:\APP\tools\temurin-jdk-21', 'D:\APP\tools\jdk-21', 'D:\APP\AndroidStudio\jbr') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    $picked = $candidates | Where-Object {
+        $jBin = Join-Path $_ 'bin\java.exe'
+        $lBin = Join-Path $_ 'bin\jlink.exe'
+        if ((Test-Path $jBin) -and (Test-Path $lBin)) {
+            $maj = Get-JavaMajorVersion $jBin
+            $maj -ge 17 -and $maj -le 21
+        } else {
+            $false
+        }
+    } | Select-Object -First 1
+    if (-not $picked) {
+        $picked = $candidates | Where-Object { Test-Path (Join-Path $_ 'bin\java.exe') } | Select-Object -First 1
+    }
+    $JavaHome = if ($picked) { $picked } else { 'D:\APP\tools\temurin-jdk-21' }
+}
 
 # -----------------------------------------------------------------------------
 # 路径解析
@@ -52,6 +88,7 @@ $AndroidDir  = Join-Path $RepoRoot 'android'
 $Gradlew     = Join-Path $AndroidDir 'gradlew.bat'
 $Adb         = Join-Path $AndroidHome 'platform-tools\adb.exe'
 $JavaExe     = Join-Path $JavaHome 'bin\java.exe'
+$JlinkExe    = Join-Path $JavaHome 'bin\jlink.exe'
 $Platform35  = Join-Path $AndroidHome 'platforms\android-35'
 $BuildTools  = Join-Path $AndroidHome 'build-tools'
 $DebugApk    = Join-Path $AndroidDir 'app\build\outputs\apk\debug\app-debug.apk'
@@ -92,6 +129,17 @@ function Invoke-Doctor {
                 $ErrorActionPreference = $prevEap
             }
             Write-Host ("        " + $jv)
+            $maj = Get-JavaMajorVersion $JavaExe
+            if ($maj -ge 17 -and $maj -le 21) {
+                Write-Ok ("JDK 主版本兼容 Gradle 8.9: Java " + $maj)
+            } else {
+                Write-Bad ("JDK 主版本不兼容 Gradle 8.9（需 Java 17-21，当前为 " + $maj + "）: " + $JavaHome)
+            }
+            if (Test-Path $JlinkExe) {
+                Write-Ok ("jlink 存在: " + $JlinkExe)
+            } else {
+                Write-Bad ("JAVA_HOME 缺 bin\jlink.exe（AGP 8.7 需要完整 JDK 17-21）: " + $JavaHome)
+            }
         } else {
             Write-Bad ("JAVA_HOME 存在但缺 bin\java.exe: " + $JavaHome)
         }
@@ -148,12 +196,26 @@ function Invoke-Gradle {
     if (-not (Test-Path $JavaExe)) {
         throw ("未找到 Java: " + $JavaExe + "。请核对 -JavaHome。")
     }
+    if (-not (Test-Path $JlinkExe)) {
+        throw ("JAVA_HOME 缺少 bin\jlink.exe（AGP 8.7 需要完整 JDK 17-21，如 D:\APP\tools\temurin-jdk-21）: " + $JavaHome)
+    }
+    $maj = Get-JavaMajorVersion $JavaExe
+    if ($maj -lt 17 -or $maj -gt 21) {
+        throw ("JAVA_HOME 主版本不兼容 Gradle 8.9（需 Java 17-21，当前 Java " + $maj + "）: " + $JavaHome)
+    }
     $env:JAVA_HOME = $JavaHome
+    $env:ANDROID_HOME = $AndroidHome
     Push-Location $AndroidDir
     try {
         Write-Step ("gradlew " + ($Tasks -join ' '))
-        & .\gradlew.bat @Tasks
-        $code = $LASTEXITCODE
+        $prevEap = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & .\gradlew.bat @Tasks
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
         if ($code -ne 0) {
             throw ("gradlew 失败(退出码 " + $code + "): " + ($Tasks -join ' '))
         }
