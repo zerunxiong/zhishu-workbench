@@ -297,6 +297,21 @@ function skeletonCards(n = 4) {
   return Array.from({ length: n }, () => h("div", { class: "skel-card", "aria-hidden": "true" },
     h("div", { class: "skel skel-line w40" }), h("div", { class: "skel skel-line w90 tall" }), h("div", { class: "skel skel-line w70" }), h("div", { class: "skel skel-block" })));
 }
+/* 250ms 防闪烁骨架屏调度：接口 < 250ms 返回时直接清定时器，避免瞬态骨架闪烁 */
+function scheduleSkeleton(target, count = 4, { delay = 250, onShow } = {}) {
+  let done = false;
+  const timer = setTimeout(() => {
+    if (done) return;
+    if (typeof onShow === "function") onShow();
+    if (target) mount(target, skeletonCards(count));
+  }, delay);
+  return {
+    cancel() {
+      done = true;
+      clearTimeout(timer);
+    },
+  };
+}
 function spinner(label) { return h("span", { class: "spin-wrap" }, h("span", { class: "spin", "aria-hidden": "true" }), label ? h("span", {}, label) : null); }
 
 function brandChip(platform, size = "") {
@@ -488,9 +503,9 @@ const store = {
   showEnt: lsGet("khub_show_ent") === "1",
   taxOpen: new Set(),
   hero: { briefing: null, triage: null, gtd: null, unread: null, error: null },
-  feed: { items: [], raw: [], loading: false, loadedOnce: false, error: null, active: -1, selected: new Set(), offset: 0, more: false },
+  feed: { items: [], raw: [], loading: false, showSkeleton: false, loadedOnce: false, error: null, active: -1, selected: new Set(), offset: 0, more: false },
   triage: null,
-  wb: { id: "", data: null, mode: "canvas", kind: "verify", busy: false, loading: false, error: null, delivIdx: 0, transcriptQ: "" },
+  wb: { id: "", data: null, mode: "canvas", kind: "verify", busy: false, loading: false, showSkeleton: false, error: null, delivIdx: 0, transcriptQ: "" },
   tools: { tab: "kanban", gtdTab: "inbox", gtdData: null, gtdCtx: "all", gtdEnergy: "all", gtdArea: "", clarify: null },
   onboardingChecked: false,
   gtdBadge: 0,
@@ -523,6 +538,226 @@ function toast(message, opts = {}) {
 }
 const toastOk = (m, o) => toast(m, { type: "ok", ...(o || {}) });
 const toastInfo = (m, o) => toast(m, { type: "info", ...(o || {}) });
+const undoState = { timer: null, action: null, node: null };
+function clearUndo({ keepAction = false } = {}) {
+  if (undoState.timer) { clearInterval(undoState.timer); undoState.timer = null; }
+  if (undoState.node) { undoState.node.remove(); undoState.node = null; }
+  if (!keepAction) undoState.action = null;
+}
+function consumeUndo() {
+  const fn = undoState.action;
+  undoState.action = null;
+  clearUndo({ keepAction: true });
+  if (fn) Promise.resolve(fn()).catch(toastError);
+}
+function offerUndo(message, action, seconds = 5) {
+  clearUndo();
+  document.querySelectorAll(".toast-undo").forEach((el) => el.remove());
+  undoState.action = action;
+  const box = $("#toasts");
+  if (!box) return;
+  let left = seconds;
+  const countEl = h("span", { class: "toast-count num" }, `${left}s`);
+  const node = h("div", { class: "toast toast-undo", role: "status" },
+    icon("info", "ic ic-sm toast-ic"),
+    h("span", { class: "toast-msg" }, message),
+    countEl,
+    h("button", { class: "toast-action", type: "button", onclick: consumeUndo }, "撤销"),
+    h("button", { class: "toast-x", type: "button", "aria-label": "关闭提示", onclick: () => clearUndo() }, icon("x", "ic ic-xs")));
+  undoState.node = node;
+  box.appendChild(node);
+  undoState.timer = setInterval(() => {
+    left -= 1;
+    if (countEl) countEl.textContent = `${left}s`;
+    if (left <= 0) clearUndo();
+  }, 1000);
+}
+
+/* 乐观更新 + 真实服务端回滚的轻量非破坏动作封装 */
+async function toggleRecordRead(rec, nextRead, { onUpdate } = {}) {
+  if (!rec || !rec.record_id) return;
+  const prevRead = !!(rec.extra && rec.extra._is_read);
+  if (prevRead === !!nextRead) return;
+  rec.extra = Object.assign({}, rec.extra || {}, { _is_read: !!nextRead });
+  if (onUpdate) onUpdate();
+  else renderFeed();
+  try {
+    await api("/api/record/read", { body: { record_id: rec.record_id, is_read: !!nextRead } });
+    offerUndo(nextRead ? "已标记为已读" : "已标记为未读", async () => {
+      rec.extra = Object.assign({}, rec.extra || {}, { _is_read: prevRead });
+      if (onUpdate) onUpdate();
+      else renderFeed();
+      await api("/api/record/read", { body: { record_id: rec.record_id, is_read: prevRead } });
+    });
+  } catch (e) {
+    rec.extra = Object.assign({}, rec.extra || {}, { _is_read: prevRead });
+    if (onUpdate) onUpdate();
+    else renderFeed();
+    toastError(e);
+  }
+}
+
+async function toggleRecordStar(rec, { onUpdate } = {}) {
+  if (!rec || !rec.record_id) return;
+  const prevStar = !!rec.starred;
+  rec.starred = !prevStar;
+  if (onUpdate) onUpdate();
+  else renderFeed();
+  try {
+    const r = await api("/api/record/star", { body: { record_id: rec.record_id } });
+    rec.starred = r && r.starred !== undefined ? !!r.starred : !prevStar;
+    if (onUpdate) onUpdate();
+    else renderFeed();
+    offerUndo(rec.starred ? "已加星标" : "已取消星标", async () => {
+      const rr = await api("/api/record/star", { body: { record_id: rec.record_id } });
+      rec.starred = rr && rr.starred !== undefined ? !!rr.starred : prevStar;
+      if (onUpdate) onUpdate();
+      else renderFeed();
+    });
+  } catch (e) {
+    rec.starred = prevStar;
+    if (onUpdate) onUpdate();
+    else renderFeed();
+    toastError(e);
+  }
+}
+
+async function updateRecordWorkbenchState(rec, targetState, { onUpdate, onAfterSync } = {}) {
+  if (!rec || !rec.record_id) return false;
+  const prevState = rec.workbench_state || "none";
+  if (prevState === targetState) return true;
+  const syncRecState = (val) => {
+    rec.workbench_state = val;
+    const feedRec = store.feed.raw.find((r) => r.record_id === rec.record_id);
+    if (feedRec) feedRec.workbench_state = val;
+    if (store.wb.data && store.wb.data.record && store.wb.data.record.record_id === rec.record_id) {
+      store.wb.data.record.workbench_state = val;
+    }
+  };
+  syncRecState(targetState);
+  if (onUpdate) onUpdate(targetState);
+  try {
+    await api("/api/record/state", { body: { record_id: rec.record_id, workbench_state: targetState } });
+    pollSummary();
+    if (onAfterSync) await onAfterSync(targetState);
+    const label = targetState === "archived"
+      ? "已归档沉淀"
+      : targetState === "none"
+        ? "已移出工作台"
+        : `状态已切为「${WB_STATE_LABEL[targetState] || targetState}」`;
+    offerUndo(label, async () => {
+      syncRecState(prevState);
+      if (onUpdate) onUpdate(prevState);
+      await api("/api/record/state", { body: { record_id: rec.record_id, workbench_state: prevState } });
+      pollSummary();
+      if (onAfterSync) await onAfterSync(prevState);
+    });
+    return true;
+  } catch (e) {
+    syncRecState(prevState);
+    if (onUpdate) onUpdate(prevState);
+    toastError(e);
+    return false;
+  }
+}
+
+let activeContextMenuCleanup = null;
+function closeContextMenu() {
+  if (activeContextMenuCleanup) { activeContextMenuCleanup(); activeContextMenuCleanup = null; }
+  document.querySelector(".context-menu")?.remove();
+}
+function openContextMenu(x, y, items) {
+  closeContextMenu();
+  const valid = (items || []).filter(Boolean);
+  if (!valid.length) return;
+  const menu = h("div", { class: "context-menu", role: "menu" }, valid.map((item) => {
+    if (item.sep) return h("div", { class: "context-menu-sep", role: "separator" });
+    return h("button", {
+      type: "button",
+      role: "menuitem",
+      disabled: !!item.disabled,
+      onclick: () => { closeContextMenu(); if (item.run) item.run(); },
+    }, item.ic ? icon(item.ic, "ic ic-xs") : null, h("span", {}, item.label));
+  }));
+  menu.style.visibility = "hidden";
+  menu.style.left = "0px";
+  menu.style.top = "0px";
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  const pad = 8;
+  const left = clamp(x, pad, Math.max(pad, window.innerWidth - rect.width - pad));
+  const top = clamp(y, pad, Math.max(pad, window.innerHeight - rect.height - pad));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.visibility = "";
+
+  const onPointerDown = (e) => { if (!menu.contains(e.target)) closeContextMenu(); };
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeContextMenu(); }
+  };
+  const onDismiss = () => closeContextMenu();
+  activeContextMenuCleanup = () => {
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("scroll", onDismiss, true);
+    window.removeEventListener("resize", onDismiss);
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("scroll", onDismiss, true);
+  window.addEventListener("resize", onDismiss);
+  setTimeout(() => {
+    if (!menu.isConnected) return;
+    document.addEventListener("pointerdown", onPointerDown, true);
+  }, 0);
+  menu.querySelector("button:not(:disabled)")?.focus();
+}
+function initContextMenus() {
+  document.addEventListener("contextmenu", (e) => {
+    const card = e.target.closest(".card, .tri-item");
+    if (!card) return;
+    e.preventDefault();
+    const recId = card.dataset.recordId;
+    const itemKey = card.dataset.itemKey;
+    const items = [];
+    if (recId) {
+      const rec = store.feed.raw.find((r) => r.record_id === recId) || recordIndex.get(recId);
+      if (rec) {
+        const isRead = !!(rec.extra && rec.extra._is_read);
+        const origUrl = safeUrl(rec.source_url);
+        items.push(
+          { label: "进入落地工作台", ic: "workbench", run: () => go("workbench", rec.record_id) },
+          { label: rec.starred ? "取消星标" : "加星标", ic: "star", run: () => toggleRecordStar(rec) },
+          { label: isRead ? "标为未读" : "标为已读", ic: isRead ? "eye-off" : "eye", run: () => toggleRecordRead(rec, !isRead) },
+          { label: "调整分类归属", ic: "tag", run: () => assignRecordCategory(rec, () => { renderFeed(); renderHero(); }) },
+          { label: rec.workbench_state === "archived" ? "移出归档（待深挖）" : "归档沉淀", ic: "archive", run: () => updateRecordWorkbenchState(rec, rec.workbench_state === "archived" ? "inbox" : "archived", { onUpdate: () => { renderFeed(); renderHero(); } }) },
+        );
+        if (origUrl) {
+          items.push({ sep: true }, { label: "复制原文链接", ic: "copy", run: async () => { if (await copyText(origUrl)) toastOk("已复制原文链接"); } });
+        }
+      }
+    } else if (itemKey) {
+      const ts = initTriageState();
+      const it = (ts.items || []).find((x) => x.item_key === itemKey);
+      if (it) {
+        const srcUrl = safeUrl(it.source_url);
+        items.push({ label: "查看详情预览", ic: "eye", run: () => { ts.previewKey = it.item_key; renderTriage(); } });
+        if (it.status === "ingested") {
+          if (it.record_id) items.push({ label: "在工作台打开", ic: "workbench", run: () => go("workbench", it.record_id) });
+        } else {
+          items.push(
+            { label: it.status === "selected" ? "取消勾选（移回待分拣）" : "勾选加入待搬箱", ic: "check", run: () => setTriageStatus([itemKey], it.status === "selected" ? "pending" : "selected") },
+            { label: it.status === "ignored" ? "恢复为待分拣" : "忽略此条", ic: "eye-off", run: () => setTriageStatus([itemKey], it.status === "ignored" ? "pending" : "ignored") },
+          );
+        }
+        if (srcUrl) {
+          items.push({ sep: true }, { label: "复制原文链接", ic: "copy", run: async () => { if (await copyText(srcUrl)) toastOk("已复制原文链接"); } });
+        }
+      }
+    }
+    if (items.length) openContextMenu(e.clientX, e.clientY, items);
+  });
+}
+
 function toastError(e, retry) {
   toast(errText(e), { type: "err", action: retry ? { label: "重试", onClick: retry } : undefined });
 }
@@ -1307,7 +1542,26 @@ function renderHero() {
           h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: () => go("secretary") }, icon("calendar", "ic ic-xs"), "群秘书日程"),
           h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => go("tools", "gtd") }, icon("target", "ic ic-xs"), "GTD 待办"))));
 
-  mount(box, kpiLibrary, kpiUnread, kpiTriage, kpiCloud, tileDist, tileWb);
+  const collapsed = lsGet("khub_hero_collapsed", "1") !== "0";
+  const toggleBtn = h("button", {
+    id: "btn-hero-toggle",
+    class: "btn btn-xs btn-ghost hero-toggle-btn",
+    type: "button",
+    "aria-expanded": String(!collapsed),
+    onclick: (e) => {
+      const nextCollapsed = box.classList.toggle("hero-collapsed");
+      lsSet("khub_hero_collapsed", nextCollapsed ? "1" : "0");
+      e.currentTarget.setAttribute("aria-expanded", String(!nextCollapsed));
+      e.currentTarget.textContent = nextCollapsed ? "展开状态" : "收起状态";
+    },
+  }, collapsed ? "展开状态" : "收起状态");
+  const status = h("div", { class: "hero-status" },
+    h("span", { class: "status-dot", "aria-hidden": "true" }),
+    h("strong", { class: "num" }, `${fmtNum(totalMain)} 条馆藏`),
+    h("span", { class: "muted num" }, `${fmtNum(unreadCount)} 条待速读 · ${fmtNum(triPending)} 条待分拣`),
+    toggleBtn);
+  box.classList.toggle("hero-collapsed", collapsed);
+  mount(box, status, kpiLibrary, kpiUnread, kpiTriage, kpiCloud, tileDist, tileWb);
 }
 
 function renderFeedModes() {
@@ -1446,20 +1700,13 @@ function buildFeedCard(rec, idx) {
           type: "button",
           title: rec.starred ? "取消星标" : "加星标",
           "aria-pressed": String(!!rec.starred),
-          onclick: async (e) => {
-            const r = await run(e.currentTarget, () => api("/api/record/star", { body: { record_id: rec.record_id } }));
-            if (r) { rec.starred = !!r.starred; renderFeed(); }
-          },
+          onclick: () => toggleRecordStar(rec),
         }, icon("star", "ic ic-sm")),
         h("button", {
           class: "icon-btn icon-btn-sm",
           type: "button",
           title: isRead ? "标为未读" : "标为已读",
-          onclick: async (e) => {
-            const next = !isRead;
-            const r = await run(e.currentTarget, () => api("/api/record/read", { body: { record_id: rec.record_id, is_read: next } }));
-            if (r) { rec.extra = Object.assign({}, rec.extra || {}, { _is_read: next }); renderFeed(); }
-          },
+          onclick: () => toggleRecordRead(rec, !isRead),
         }, icon(isRead ? "eye-off" : "eye", "ic ic-sm")),
         h("button", {
           class: "icon-btn icon-btn-sm",
@@ -1526,7 +1773,7 @@ function renderFeed() {
   const cntEl = $("#feed-count");
   if (store.feed.loading && !store.feed.loadedOnce) {
     if (cntEl) cntEl.textContent = "加载中…";
-    mount(box, skeletonCards(6));
+    if (store.feed.showSkeleton) mount(box, skeletonCards(6));
     return;
   }
   if (store.feed.error) {
@@ -1615,8 +1862,17 @@ async function loadFeed({ append = false, btn = null } = {}) {
   if (f.q) params.q = f.q;
 
   store.feed.loading = true;
+  store.feed.showSkeleton = false;
   store.feed.error = null;
-  if (!append) renderFeed();
+  let skelTimer = null;
+  if (!append && !store.feed.loadedOnce) {
+    skelTimer = setTimeout(() => {
+      if (store.feed.loading && !store.feed.loadedOnce) {
+        store.feed.showSkeleton = true;
+        renderFeed();
+      }
+    }, 250);
+  }
   try {
     const fetcher = () => api("/api/records" + qs(params));
     const res = btn ? await run(btn, fetcher, { retry: false }) : await fetcher();
@@ -1630,6 +1886,8 @@ async function loadFeed({ append = false, btn = null } = {}) {
   } catch (e) {
     store.feed.error = e;
   } finally {
+    if (skelTimer) clearTimeout(skelTimer);
+    store.feed.showSkeleton = false;
     store.feed.loading = false;
     applyFeedClientFilters();
   }
@@ -1882,8 +2140,14 @@ async function loadWorkbench(recordId) {
   }
   store.wb.id = rid;
   store.wb.loading = true;
+  store.wb.showSkeleton = false;
   store.wb.error = null;
-  renderWorkbench();
+  const skelTimer = setTimeout(() => {
+    if (store.wb.loading && !store.wb.data) {
+      store.wb.showSkeleton = true;
+      renderWorkbench();
+    }
+  }, 250);
   try {
     const data = await api("/api/record" + qs({ id: rid }));
     store.wb.data = data;
@@ -1892,6 +2156,8 @@ async function loadWorkbench(recordId) {
   } catch (e) {
     store.wb.error = e;
   } finally {
+    clearTimeout(skelTimer);
+    store.wb.showSkeleton = false;
     store.wb.loading = false;
     renderWorkbench();
   }
@@ -1900,12 +2166,13 @@ async function loadWorkbench(recordId) {
 async function renderWorkbenchPicker() {
   const root = $("#wb-root");
   if (!root) return;
-  mount(root, skeletonCards(4));
+  const skel = scheduleSkeleton(root, 4);
   try {
     const [kb, recent] = await Promise.all([
       api("/api/kanban"),
       api("/api/records?exclude_low=1&limit=12"),
     ]);
+    skel.cancel();
     const active = [].concat(kb.active || [], kb.inbox || []);
     const seen = new Set(active.map((r) => r.record_id));
     const more = (recent.items || []).filter((r) => !seen.has(r.record_id));
@@ -1946,6 +2213,7 @@ async function renderWorkbenchPicker() {
         h("h3", { class: "section-sub" }, "近期高密精选 · 随选随练"),
         h("div", { class: "wb-pick-grid" }, more.slice(0, 8).map(pickCard))) : null));
   } catch (e) {
+    skel.cancel();
     mount(root, errorState(e, () => renderWorkbenchPicker(), "无法读取工作台候选记录"));
   }
 }
@@ -1955,7 +2223,7 @@ function renderWorkbench() {
   const headAct = $("#wb-head-actions");
   if (!root || !headAct) return;
   if (store.wb.loading && !store.wb.data) {
-    mount(root, skeletonCards(2));
+    if (store.wb.showSkeleton) mount(root, skeletonCards(2));
     return;
   }
   if (store.wb.error) {
@@ -1978,19 +2246,21 @@ function renderWorkbench() {
   const stateSel = h("select", {
     class: "select",
     "aria-label": "工作台状态",
-    onchange: async (e) => {
-      const val = e.target.value;
-      try {
-        await api("/api/record/state", { body: { record_id: rec.record_id, workbench_state: val } });
-        rec.workbench_state = val;
-        toastOk(`状态已切为「${WB_STATE_LABEL[val] || val}」`);
-        pollSummary();
-      } catch (err) { toastError(err); }
+    onchange: (e) => {
+      updateRecordWorkbenchState(rec, e.target.value, { onUpdate: () => renderWorkbench() });
     },
   }, Object.entries(WB_STATE_LABEL).map(([k, lbl]) => h("option", { value: k, selected: rec.workbench_state === k }, lbl)));
 
+  const resetSplitBtn = h("button", {
+    id: "wb-reset-split",
+    class: "btn btn-sm btn-ghost",
+    type: "button",
+    title: "重置左右分栏为 5:5（亦可双击分隔条）",
+  }, "恢复 5:5");
+
   mount(headAct,
     h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => { store.wb.id = ""; go("workbench"); } }, icon("arrow-left", "ic ic-xs"), "切换记录"),
+    resetSplitBtn,
     stateSel,
     h("button", {
       class: "btn btn-sm btn-ghost",
@@ -2215,7 +2485,112 @@ function renderWorkbench() {
           h("label", { class: "check" }, webCheck, h("span", {}, "强制联网查证")),
           h("button", { id: "wb-chat-send", class: "btn btn-sm btn-primary", type: "button", onclick: (e) => sendChat(e.currentTarget) }, icon("send", "ic ic-xs"), "发送")))));
 
-  mount(root, h("div", { class: "wb-split" }, leftPane, rightPane));
+  const splitter = h("div", {
+    class: "wb-divider",
+    role: "separator",
+    tabindex: "0",
+    title: "左右拖拽调整比例；双击或按 Enter 恢复 5:5",
+    "aria-label": "调整阅读与执行栏宽度",
+    "aria-orientation": "vertical",
+    "aria-valuemin": "0",
+    "aria-valuemax": "100",
+    "aria-valuenow": "50",
+  });
+  const splitEl = h("div", { class: "wb-split" }, leftPane, splitter, rightPane);
+  const rawSaved = lsGet("khub_wb_ratio", "50");
+  const parsedSaved = rawSaved === null || rawSaved === "" ? 50 : Number(rawSaved);
+  let ratio = Number.isFinite(parsedSaved) ? clamp(parsedSaved, 0, 100) : 50;
+
+  const applyRatio = (value, { persist = false } = {}) => {
+    const v = Number(value);
+    let next = Number.isFinite(v) ? v : 50;
+    if (next <= 18) next = 0;
+    else if (next >= 82) next = 100;
+    else next = Math.round(clamp(next, 18, 82));
+    ratio = next;
+    splitEl.classList.toggle("wb-collapse-left", ratio === 0);
+    splitEl.classList.toggle("wb-collapse-right", ratio === 100);
+    if (ratio > 0 && ratio < 100) {
+      splitEl.style.setProperty("--wb-left-fr", `${ratio}fr`);
+      splitEl.style.setProperty("--wb-right-fr", `${100 - ratio}fr`);
+    }
+    splitter.setAttribute("aria-valuenow", String(ratio));
+    splitter.setAttribute("aria-valuetext", ratio === 0 ? "阅读栏已折叠" : ratio === 100 ? "执行栏已折叠" : `阅读栏 ${ratio}% / 执行栏 ${100 - ratio}%`);
+    if (persist) lsSet("khub_wb_ratio", String(ratio));
+  };
+  applyRatio(ratio);
+
+  resetSplitBtn.addEventListener("click", () => applyRatio(50, { persist: true }));
+
+  let dragging = false;
+  let prevRatio = ratio;
+  let activePointerId = null;
+  const onWinPointerMove = (e) => {
+    if (!dragging) return;
+    const rect = splitEl.getBoundingClientRect();
+    if (!rect.width) return;
+    applyRatio(((e.clientX - rect.left) / rect.width) * 100);
+  };
+  const onWinPointerUp = () => stopDrag(false);
+  const onWinPointerCancel = () => stopDrag(true);
+  const onWinKeyDown = (e) => {
+    if (!dragging || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    stopDrag(true);
+  };
+  const stopDrag = (cancelled) => {
+    if (!dragging) return;
+    dragging = false;
+    splitEl.classList.remove("is-dragging");
+    window.removeEventListener("pointermove", onWinPointerMove, true);
+    window.removeEventListener("pointerup", onWinPointerUp, true);
+    window.removeEventListener("pointercancel", onWinPointerCancel, true);
+    window.removeEventListener("keydown", onWinKeyDown, true);
+    if (activePointerId !== null) {
+      try { if (splitter.hasPointerCapture?.(activePointerId)) splitter.releasePointerCapture(activePointerId); } catch (_) { /* 忽略 */ }
+      activePointerId = null;
+    }
+    if (cancelled) applyRatio(prevRatio);
+    else lsSet("khub_wb_ratio", String(ratio));
+  };
+
+  splitter.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    prevRatio = ratio;
+    activePointerId = e.pointerId;
+    splitEl.classList.add("is-dragging");
+    try { splitter.setPointerCapture?.(e.pointerId); } catch (_) { /* 忽略 */ }
+    window.addEventListener("pointermove", onWinPointerMove, true);
+    window.addEventListener("pointerup", onWinPointerUp, true);
+    window.addEventListener("pointercancel", onWinPointerCancel, true);
+    window.addEventListener("keydown", onWinKeyDown, true);
+  });
+  splitter.addEventListener("dblclick", () => applyRatio(50, { persist: true }));
+  splitter.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      applyRatio(ratio === 100 ? 78 : ratio - 5, { persist: true });
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      applyRatio(ratio === 0 ? 22 : ratio + 5, { persist: true });
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      applyRatio(0, { persist: true });
+    } else if (e.key === "End") {
+      e.preventDefault();
+      applyRatio(100, { persist: true });
+    } else if (e.key === "Enter" || e.key === "0") {
+      e.preventDefault();
+      applyRatio(50, { persist: true });
+    } else if (e.key === "Escape" && !dragging) {
+      e.preventDefault();
+      applyRatio(50, { persist: true });
+    }
+  });
+  mount(root, splitEl);
 }
 
 ENTER.workbench = (sub) => loadWorkbench(sub || store.wb.id);
@@ -2251,6 +2626,7 @@ function initTriageState() {
       targetCat: "",
       targetSub: "",
       loading: false,
+      showSkeleton: false,
       error: null,
       lastReport: null,
     };
@@ -2266,7 +2642,19 @@ function looksEntTriageItem(it) {
 
 async function loadTriage({ quiet = false } = {}) {
   const ts = initTriageState();
-  if (!quiet) { ts.loading = true; renderTriage(); }
+  let skelTimer = null;
+  if (!quiet) {
+    ts.loading = true;
+    ts.showSkeleton = false;
+    if (!ts.containers.length && !ts.items.length) {
+      skelTimer = setTimeout(() => {
+        if (ts.loading && !ts.containers.length && !ts.items.length) {
+          ts.showSkeleton = true;
+          renderTriage();
+        }
+      }, 250);
+    }
+  }
   ts.error = null;
   try {
     const [cRes, sRes, iRes] = await Promise.all([
@@ -2290,6 +2678,8 @@ async function loadTriage({ quiet = false } = {}) {
   } catch (e) {
     ts.error = e;
   } finally {
+    if (skelTimer) clearTimeout(skelTimer);
+    ts.showSkeleton = false;
     ts.loading = false;
     renderTriage();
   }
@@ -2297,8 +2687,48 @@ async function loadTriage({ quiet = false } = {}) {
 
 async function setTriageStatus(keys, status, btn) {
   if (!keys || !keys.length) return;
+  const ts = initTriageState();
+  const previous = keys
+    .map((key) => ts.items.find((it) => it.item_key === key))
+    .filter(Boolean)
+    .map((it) => ({ item_key: it.item_key, status: it.status }));
+  previous.forEach(({ item_key }) => {
+    const cur = ts.items.find((it) => it.item_key === item_key);
+    if (cur) cur.status = status;
+  });
+  renderTriage();
   const r = await run(btn, () => api("/api/triage/items/status", { body: { item_keys: keys, status } }));
-  if (r) await loadTriage({ quiet: true });
+  if (!r) {
+    previous.forEach(({ item_key, status: old }) => {
+      const cur = ts.items.find((it) => it.item_key === item_key);
+      if (cur) cur.status = old;
+    });
+    renderTriage();
+    return;
+  }
+  await loadTriage({ quiet: true });
+  if (previous.length) {
+    const msg = status === "ignored"
+      ? `已忽略 ${previous.length} 条分拣条目`
+      : status === "selected"
+        ? `已勾选 ${previous.length} 条进入待搬箱`
+        : `已更新 ${previous.length} 条分拣状态`;
+    offerUndo(msg, async () => {
+      const byOld = new Map();
+      previous.forEach(({ item_key, status: old }) => {
+        const st = old || "pending";
+        if (!byOld.has(st)) byOld.set(st, []);
+        byOld.get(st).push(item_key);
+        const cur = ts.items.find((it) => it.item_key === item_key);
+        if (cur) cur.status = st;
+      });
+      renderTriage();
+      for (const [oldStatus, grpKeys] of byOld.entries()) {
+        await api("/api/triage/items/status", { body: { item_keys: grpKeys, status: oldStatus } });
+      }
+      await loadTriage({ quiet: true });
+    });
+  }
 }
 
 async function openTriageContainerForm() {
@@ -2451,7 +2881,7 @@ function renderTriage() {
     h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: openTriageRefreshDialog }, icon("refresh", "ic ic-xs"), "拉取平台预览"));
 
   if (ts.loading && !ts.containers.length && !ts.items.length) {
-    mount(root, skeletonCards(3));
+    if (ts.showSkeleton) mount(root, skeletonCards(3));
     return;
   }
   if (ts.error) {
@@ -2553,6 +2983,7 @@ function renderTriage() {
             checked ? "is-selected" : "",
             `tri-st-${it.status || "pending"}`,
           ].filter(Boolean).join(" "),
+          dataset: { itemKey: it.item_key },
           onclick: (e) => {
             if (e.target.closest("input, button, a")) return;
             ts.previewKey = it.item_key;
@@ -2891,7 +3322,7 @@ async function loadToolsTab() {
   renderToolsTabs();
   const root = $("#tools-root");
   if (!root) return;
-  mount(root, skeletonCards(3));
+  const skel = scheduleSkeleton(root, 3);
   const tab = store.tools.tab;
   try {
     if (tab === "kanban") await renderKanban(root);
@@ -2901,6 +3332,8 @@ async function loadToolsTab() {
     else if (tab === "channels") await renderChannels(root);
   } catch (e) {
     mount(root, errorState(e, () => loadToolsTab(), "该工具区暂时无法加载"));
+  } finally {
+    skel.cancel();
   }
 }
 
@@ -2912,44 +3345,56 @@ async function renderKanban(root) {
     { key: "active", title: "核查与实操中", desc: "正在推进步骤或与 AI 研讨" },
     { key: "archived", title: "已落地沉淀", desc: "已消化完成并形成交付物" },
   ];
+  const moveLocal = (rec, dest) => {
+    ["inbox", "active", "archived"].forEach((k) => {
+      if (Array.isArray(cols[k])) cols[k] = cols[k].filter((x) => x.record_id !== rec.record_id);
+    });
+    if (Array.isArray(cols[dest])) cols[dest].unshift(rec);
+    drawKanban();
+  };
   const moveCard = async (rec, targetState) => {
-    try {
-      await api("/api/record/state", { body: { record_id: rec.record_id, workbench_state: targetState } });
-      toastOk(`已移至「${WB_STATE_LABEL[targetState] || targetState}」`);
-      pollSummary();
-      await renderKanban(root);
-    } catch (e) { toastError(e); }
+    await updateRecordWorkbenchState(rec, targetState, {
+      onUpdate: (st) => {
+        if (store.view === "tools" && store.tools.tab === "kanban") moveLocal(rec, st);
+      },
+      onAfterSync: async () => {
+        if (store.view === "tools" && store.tools.tab === "kanban") await renderKanban(root);
+      },
+    });
   };
 
-  mount(root, h("div", { class: "kb-grid" }, defs.map((col) => {
-    const list = cols[col.key] || [];
-    indexRecords(list);
-    return h("section", { class: "kb-col" },
-      h("header", { class: "kb-col-head" },
-        h("div", {}, h("h3", {}, col.title), h("span", { class: "muted" }, col.desc)),
-        h("span", { class: "pill num" }, fmtNum(list.length))),
-      list.length
-        ? h("div", { class: "kb-cards" }, list.map((rec) => {
-          const pr = rec.progress || { steps_total: 0, steps_done: 0, deliverables: 0 };
-          const pct = pr.steps_total ? Math.round((pr.steps_done / pr.steps_total) * 100) : 0;
-          return h("article", { class: "kb-card" },
-            h("div", { class: "kb-card-top" },
-              brandChip(rec.platform, "xs"),
-              h("span", { class: "muted" }, rec.category || UNCATEGORIZED),
-              h("span", { class: "pill pill-high num" }, `${rec.density_score || 0}`)),
-            h("button", { class: "kb-card-title", type: "button", onclick: () => go("workbench", rec.record_id) }, cleanDisplayTitle(rec.title)),
-            rec.one_liner ? h("p", { class: "kb-card-sub" }, rec.one_liner) : null,
-            pr.steps_total > 0 ? h("div", { class: "kb-prog" },
-              h("div", { class: "prog-bar" }, h("span", { class: "prog-fill", style: { width: `${pct}%` } })),
-              h("span", { class: "muted num" }, `${pr.steps_done}/${pr.steps_total}`)) : null,
-            h("div", { class: "kb-card-ops" },
-              h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => go("workbench", rec.record_id) }, "打开"),
-              col.key !== "active" ? h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "active") }, "开始推进") : null,
-              col.key !== "archived" ? h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "archived") }, "归档") : null,
-              h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "none") }, "移出")));
-        }))
-        : h("div", { class: "kb-empty muted" }, "暂无课题"));
-  })));
+  function drawKanban() {
+    mount(root, h("div", { class: "kb-grid" }, defs.map((col) => {
+      const list = cols[col.key] || [];
+      indexRecords(list);
+      return h("section", { class: "kb-col" },
+        h("header", { class: "kb-col-head" },
+          h("div", {}, h("h3", {}, col.title), h("span", { class: "muted" }, col.desc)),
+          h("span", { class: "pill num" }, fmtNum(list.length))),
+        list.length
+          ? h("div", { class: "kb-cards" }, list.map((rec) => {
+            const pr = rec.progress || { steps_total: 0, steps_done: 0, deliverables: 0 };
+            const pct = pr.steps_total ? Math.round((pr.steps_done / pr.steps_total) * 100) : 0;
+            return h("article", { class: "kb-card" },
+              h("div", { class: "kb-card-top" },
+                brandChip(rec.platform, "xs"),
+                h("span", { class: "muted" }, rec.category || UNCATEGORIZED),
+                h("span", { class: "pill pill-high num" }, `${rec.density_score || 0}`)),
+              h("button", { class: "kb-card-title", type: "button", onclick: () => go("workbench", rec.record_id) }, cleanDisplayTitle(rec.title)),
+              rec.one_liner ? h("p", { class: "kb-card-sub" }, rec.one_liner) : null,
+              pr.steps_total > 0 ? h("div", { class: "kb-prog" },
+                h("div", { class: "prog-bar" }, h("span", { class: "prog-fill", style: { width: `${pct}%` } })),
+                h("span", { class: "muted num" }, `${pr.steps_done}/${pr.steps_total}`)) : null,
+              h("div", { class: "kb-card-ops" },
+                h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => go("workbench", rec.record_id) }, "打开"),
+                col.key !== "active" ? h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "active") }, "开始推进") : null,
+                col.key !== "archived" ? h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "archived") }, "归档") : null,
+                h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => moveCard(rec, "none") }, "移出")));
+          }))
+          : h("div", { class: "kb-empty muted" }, "暂无课题"));
+    })));
+  }
+  drawKanban();
 }
 
 /* ---- 13.2 专题与简报 ---- */
@@ -3534,6 +3979,7 @@ const setState = {
   fieldErrors: {},
   loaded: false,
   loading: false,
+  showSkeleton: false,
   error: null,
 };
 
@@ -3557,8 +4003,17 @@ async function hydratePrefsQuietly() {
 async function loadSettingsView(panelId) {
   if (panelId) setState.activePanel = panelId;
   setState.loading = true;
+  setState.showSkeleton = false;
   setState.error = null;
-  renderSettings();
+  let skelTimer = null;
+  if (!setState.loaded) {
+    skelTimer = setTimeout(() => {
+      if (setState.loading && !setState.loaded) {
+        setState.showSkeleton = true;
+        renderSettings();
+      }
+    }, 250);
+  }
   try {
     const [scRes, curRes] = await Promise.all([api("/api/settings/schema"), api("/api/settings")]);
     store.schema = scRes;
@@ -3574,6 +4029,8 @@ async function loadSettingsView(panelId) {
   } catch (e) {
     setState.error = e;
   } finally {
+    if (skelTimer) clearTimeout(skelTimer);
+    setState.showSkeleton = false;
     setState.loading = false;
     renderSettings();
   }
@@ -3910,7 +4367,7 @@ function renderSettings() {
     h("button", { class: "btn btn-sm btn-primary", type: "button", onclick: (e) => saveCurrentSettings(e.currentTarget) }, icon("check", "ic ic-xs"), "保存当前分区"));
 
   if (setState.loading && !setState.loaded) {
-    mount(root, skeletonCards(3));
+    if (setState.showSkeleton) mount(root, skeletonCards(3));
     return;
   }
   if (setState.error) {
@@ -3972,6 +4429,7 @@ function buildPaletteCommands(q) {
     { group: "快捷操作", title: "云中转 · 立即从云端拉取", hint: "Relay", ic: "cloud", run: () => cloudPull() },
     { group: "快捷操作", title: "云中转 · 推送精选快照到云端", hint: "Relay", ic: "upload", run: () => cloudPush() },
     { group: "快捷操作", title: "打开分类树管理器", hint: "分类", ic: "edit", run: openTaxonomyManager },
+    { group: "快捷操作", title: "打开快捷键速查表", hint: "?", ic: "command", run: openShortcutHelp },
   );
   categoryList().forEach((c) => cmds.push({
     group: "按分类筛选知识流",
@@ -4048,9 +4506,32 @@ function initPalette() {
   });
 }
 
+function openShortcutHelp() {
+  const dlg = $("#dlg-shortcuts");
+  if (!dlg) return;
+  if (dlg.open) { dlg.close(); return; }
+  openDialog(dlg);
+  dlg.querySelector("button")?.focus();
+}
+
 function initKeyboard() {
   window.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+      if (!isTypingTarget(document.activeElement) && !anyDialogOpen() && undoState.action) {
+        e.preventDefault();
+        consumeUndo();
+        return;
+      }
+    }
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(document.activeElement)) {
+      const dlg = $("#dlg-shortcuts");
+      if (!anyDialogOpen() || (dlg && dlg.open)) {
+        e.preventDefault();
+        openShortcutHelp();
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       const dlg = $("#dlg-palette");
@@ -4138,10 +4619,11 @@ async function openOnboarding() {
   const dlg = $("#dlg-onboarding");
   const grid = $("#ob-grid");
   if (!dlg || !grid) return;
-  mount(grid, skeletonCards(2));
+  const skel = scheduleSkeleton(grid, 2);
   openDialog(dlg);
   try {
     const ch = await api("/api/channels");
+    skel.cancel();
     const ps = ch.platform_status || {};
     const cards = [
       { key: "douyin", name: "抖音", desc: "同步收藏夹、分享给自己的视频与图文", st: ps.douyin || {} },
@@ -4159,6 +4641,7 @@ async function openOnboarding() {
         },
       }, c.st.logged_in ? "已连接 · 重新扫码" : `扫码连接${c.name}`))));
   } catch (e) {
+    skel.cancel();
     mount(grid, errorState(e, openOnboarding, "无法读取平台连接状态"));
   }
 }
@@ -4228,6 +4711,7 @@ function bootstrap() {
   initPalette();
   initKeyboard();
   initLightbox();
+  initContextMenus();
 
   const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || "");
   const kbdEl = $("#kbd-cmdk");

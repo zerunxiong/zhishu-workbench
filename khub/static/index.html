@@ -401,6 +401,25 @@
     <div class="overlay-card"><svg class="ic ic-xl"><use href="#i-power"/></svg><strong>知枢服务已关闭</strong><span>后台进程已经退出。需要继续使用时请重新启动程序，然后刷新本页。</span></div>
   </div>
 
+  <dialog class="dlg dlg-sm" id="dlg-shortcuts" aria-labelledby="shortcuts-title">
+    <div class="dlg-card">
+      <header class="dlg-head">
+        <h3 id="shortcuts-title">快捷键速查</h3>
+        <button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-body shortcut-list">
+        <p><kbd class="kbd">Ctrl K</kbd><span>打开或关闭全局指令面板</span></p>
+        <p><kbd class="kbd">J / K</kbd><span>在知识流或分拣台中上下移动焦点</span></p>
+        <p><kbd class="kbd">X</kbd><span>选中 / 取消选中当前知识流或分拣条目</span></p>
+        <p><kbd class="kbd">M</kbd><span>调整当前记录分类或设置分拣目标分类</span></p>
+        <p><kbd class="kbd">Enter</kbd><span>打开当前焦点记录进入落地工作台</span></p>
+        <p><kbd class="kbd">Ctrl Z</kbd><span>撤销最近一次轻量操作（已读 / 忽略 / 归档）</span></p>
+        <p><kbd class="kbd">← / →</kbd><span>切换灯箱画面，或微调工作台分栏比例</span></p>
+        <p><kbd class="kbd">?</kbd><span>打开或关闭快捷键速查表</span></p>
+        <p><kbd class="kbd">Esc</kbd><span>关闭弹窗、取消分栏拖拽或清除当前焦点</span></p>
+      </div>
+    </div>
+  </dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
   <script src="/static/app.js"></script>
 </body>
