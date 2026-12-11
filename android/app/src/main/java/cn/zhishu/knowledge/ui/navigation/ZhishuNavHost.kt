@@ -1,9 +1,5 @@
 package cn.zhishu.knowledge.ui.navigation
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -27,7 +23,7 @@ enum class ZhishuDestination(
     val route: String,
     val label: String,
 ) {
-    FEED("feed", "今日 Bento"),
+    FEED("feed", "今日知枢"),
     CAPTURE("capture", "快录投递"),
     SCHEDULE("schedule", "群日程"),
     SETTINGS("settings", "连接设置"),
@@ -36,9 +32,9 @@ enum class ZhishuDestination(
     val icon: ImageVector
         get() = when (this) {
             FEED -> ZhishuIcons.BentoGrid
-            CAPTURE -> Icons.Rounded.Add
-            SCHEDULE -> Icons.Rounded.DateRange
-            SETTINGS -> Icons.Rounded.Settings
+            CAPTURE -> ZhishuIcons.Inbox
+            SCHEDULE -> ZhishuIcons.CalendarDays
+            SETTINGS -> ZhishuIcons.Sliders
         }
 }
 
@@ -57,6 +53,7 @@ fun ZhishuNavHost(
     navController: NavHostController,
     container: AppContainer,
     onShowMessage: (String) -> Unit,
+    onShowUndo: (message: String, onUndo: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val feedViewModel: FeedViewModel = viewModel(factory = FeedViewModel.factory(container))
@@ -77,6 +74,7 @@ fun ZhishuNavHost(
                 onNavigateToSchedule = { navController.navigateToTab(ZhishuDestination.SCHEDULE) },
                 onNavigateToSettings = { navController.navigateToTab(ZhishuDestination.SETTINGS) },
                 onShowMessage = onShowMessage,
+                onShowUndo = onShowUndo,
             )
         }
 

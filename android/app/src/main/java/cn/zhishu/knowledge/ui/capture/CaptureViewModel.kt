@@ -232,12 +232,9 @@ class CaptureViewModel(
         }
     }
 
+    /** Deletion is irreversible, so every item (synced or not) goes through the confirmation dialog. */
     fun requestDelete(item: PendingCaptureEntity, onMessage: (String) -> Unit) {
-        if (item.syncState == CaptureSyncState.SYNCED) {
-            deleteImmediately(item.id, onMessage)
-        } else {
-            _uiState.update { it.copy(pendingDeleteItem = item) }
-        }
+        _uiState.update { it.copy(pendingDeleteItem = item) }
     }
 
     fun dismissDeleteDialog() {

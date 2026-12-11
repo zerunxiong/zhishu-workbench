@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cn.zhishu.knowledge.AppContainer
 import cn.zhishu.knowledge.core.model.RelayMode
+import cn.zhishu.knowledge.core.model.ScheduleItem
 import cn.zhishu.knowledge.core.schedule.IcsExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -117,13 +118,26 @@ class ScheduleViewModel(
         _uiState.update { it.copy(kindFilter = filter) }
     }
 
+    fun focusItem(id: String) {
+        _uiState.update { it.copy(focusedItemId = id) }
+    }
+
     fun exportAllToIcs(
         context: Context,
         onReady: (Uri) -> Unit,
         onError: (String) -> Unit,
     ) {
-        val currentItems = _uiState.value.items
-        if (currentItems.isEmpty()) {
+        exportToIcs(context, _uiState.value.items, onReady, onError)
+    }
+
+    /** Exports an explicit subset (e.g. the single previewed item) through the same IcsExporter. */
+    fun exportToIcs(
+        context: Context,
+        items: List<ScheduleItem>,
+        onReady: (Uri) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (items.isEmpty()) {
             onError("当前没有可导出的日程条目")
             return
         }
@@ -133,7 +147,7 @@ class ScheduleViewModel(
         viewModelScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
-                    IcsExporter.writeShareableIcs(context.applicationContext, currentItems)
+                    IcsExporter.writeShareableIcs(context.applicationContext, items)
                 }
                 _uiState.update { it.copy(isExportingIcs = false) }
                 onReady(uri)
@@ -141,7 +155,7 @@ class ScheduleViewModel(
                 throw ce
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isExportingIcs = false) }
-                onError("导出 .ics 失败：${t.message ?: "请重试"}")
+                onError("导出 .ics 失败：${t.message ?: "请稍后重试"}")
             }
         }
     }

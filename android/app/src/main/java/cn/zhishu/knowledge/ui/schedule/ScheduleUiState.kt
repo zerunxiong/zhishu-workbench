@@ -26,6 +26,8 @@ data class ScheduleUiState(
     val kindFilter: ScheduleKindFilter = ScheduleKindFilter.ALL,
     val lastSyncedAtText: String? = null,
     val errorMessage: String? = null,
+    /** Item highlighted in the wide-screen preview pane (>= 840dp). */
+    val focusedItemId: String? = null,
 ) {
     val eventCount: Int
         get() = items.count { !it.isPrepTask }
@@ -38,5 +40,12 @@ data class ScheduleUiState(
             ScheduleKindFilter.ALL -> items
             ScheduleKindFilter.EVENTS -> items.filter { !it.isPrepTask }
             ScheduleKindFilter.PREP_TASKS -> items.filter { it.isPrepTask }
+        }
+
+    /** The item the wide-screen preview pane shows: the focused one if still visible, else the first. */
+    val activeItem: ScheduleItem?
+        get() {
+            val visible = visibleItems
+            return visible.firstOrNull { it.id == focusedItemId } ?: visible.firstOrNull()
         }
 }

@@ -9,6 +9,7 @@ import cn.zhishu.knowledge.AppContainer
 import cn.zhishu.knowledge.core.model.FeedCard
 import cn.zhishu.knowledge.core.model.RelayMode
 import cn.zhishu.knowledge.core.model.ScheduleItem
+import cn.zhishu.knowledge.ui.components.FeedCardAction
 import cn.zhishu.knowledge.ui.components.SafeUrlHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -155,7 +156,48 @@ class FeedViewModel(
     }
 
     fun openDetail(card: FeedCard) {
-        _uiState.update { it.copy(selectedCard = card) }
+        _uiState.update { it.copy(selectedCard = card, readIds = it.readIds + card.id) }
+    }
+
+    /** Wide-screen master/detail: highlight a card in the right-hand reading pane. */
+    fun focusCard(card: FeedCard) {
+        _uiState.update { it.copy(focusedCardId = card.id, readIds = it.readIds + card.id) }
+    }
+
+    /**
+     * Optimistic, non-destructive triage: the UI state flips immediately. These flags are local to
+     * this device session and are never written back to the relay (the screen says so honestly).
+     */
+    fun perform(action: FeedCardAction, card: FeedCard) {
+        _uiState.update { state ->
+            when (action) {
+                FeedCardAction.MARK_READ -> state.copy(readIds = state.readIds + card.id)
+                FeedCardAction.MARK_UNREAD -> state.copy(readIds = state.readIds - card.id)
+                FeedCardAction.ARCHIVE -> state.copy(
+                    archivedIds = state.archivedIds + card.id,
+                    selectedCard = if (state.selectedCard?.id == card.id) null else state.selectedCard,
+                )
+                FeedCardAction.IGNORE -> state.copy(
+                    ignoredIds = state.ignoredIds + card.id,
+                    selectedCard = if (state.selectedCard?.id == card.id) null else state.selectedCard,
+                )
+            }
+        }
+    }
+
+    fun undo(action: FeedCardAction, cardId: String) {
+        _uiState.update { state ->
+            when (action) {
+                FeedCardAction.MARK_READ -> state.copy(readIds = state.readIds - cardId)
+                FeedCardAction.MARK_UNREAD -> state.copy(readIds = state.readIds + cardId)
+                FeedCardAction.ARCHIVE -> state.copy(archivedIds = state.archivedIds - cardId)
+                FeedCardAction.IGNORE -> state.copy(ignoredIds = state.ignoredIds - cardId)
+            }
+        }
+    }
+
+    fun restoreTriaged() {
+        _uiState.update { it.copy(archivedIds = emptySet(), ignoredIds = emptySet()) }
     }
 
     fun dismissDetail() {

@@ -4,130 +4,136 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-// Light Palette — Scheme C Bento
+/*
+ * 90 / 8 / 2 colour discipline
+ *  - 90%  cool-grey neutral canvas + card surfaces
+ *  - 8%   0.5dp / 1dp hairlines and secondary meta ink
+ *  - 2%   one single cobalt accent (Light #2563EB / Dark #5B8DEF)
+ *
+ * Status / source capsules use a neutral base plus a soft, low-saturation indicator dot or text.
+ * Dark mode never uses pure black (#000000) or pure white (#FFFFFF).
+ */
+
+// ── Light palette ────────────────────────────────────────────────────────────
 val LightCanvas = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF1F5F9)
+val LightSurfaceRaised = Color(0xFFF1F5F9)
+val LightSurfaceFloating = Color(0xFFFFFFFF)
 val LightOutline = Color(0xFFE2E8F0)
-val LightOutlineVariant = Color(0xFFCBD5E1)
+val LightOutlineStrong = Color(0xFFCBD5E1)
 val LightTextPrimary = Color(0xFF0F172A)
 val LightTextSecondary = Color(0xFF475569)
 val LightTextMuted = Color(0xFF64748B)
 
-val CobaltBlueLight = Color(0xFF2563EB)
-val CobaltContainerLight = Color(0xFFDBEAFE)
-val OnCobaltContainerLight = Color(0xFF1E3A8A)
+val CobaltLight = Color(0xFF2563EB)
+val CobaltSoftLight = Color(0xFFE8EFFD)
+val OnCobaltSoftLight = Color(0xFF1E40AF)
 
-val AiVioletLight = Color(0xFF7C3AED)
-val AiVioletContainerLight = Color(0xFFEDE9FE)
-val OnAiVioletContainerLight = Color(0xFF5B21B6)
+val SuccessDotLight = Color(0xFF3F8F6B)
+val SuccessTextLight = Color(0xFF2F6F52)
+val WarningDotLight = Color(0xFFB7791F)
+val WarningTextLight = Color(0xFF8A5A12)
+val DangerDotLight = Color(0xFFC2473D)
+val DangerTextLight = Color(0xFFB3261E)
+val DangerSoftLight = Color(0xFFFBEEED)
+val OnDangerSoftLight = Color(0xFF8C2A22)
 
-val MintLight = Color(0xFF10B981)
-val MintTextLight = Color(0xFF047857)
-val MintContainerLight = Color(0xFFECFDF5)
+// ── Dark palette (stepped elevation, anti-halation) ─────────────────────────
+// background #101216 -> card #16191F -> raised/rail #1D2129 -> floating #222732
+val DarkCanvas = Color(0xFF101216)
+val DarkSurface = Color(0xFF16191F)
+val DarkSurfaceRaised = Color(0xFF1D2129)
+val DarkSurfaceFloating = Color(0xFF222732)
+val DarkOutline = Color(0xFF262B35)
+val DarkOutlineStrong = Color(0xFF343B48)
+val DarkTextPrimary = Color(0xFFE5E7EB)
+val DarkTextSecondary = Color(0xFF9CA3AF)
+val DarkTextMuted = Color(0xFF8A93A1)
 
-val AmberLight = Color(0xFFF59E0B)
-val AmberTextLight = Color(0xFFB45309)
-val AmberContainerLight = Color(0xFFFFFBEB)
-
-val ErrorLight = Color(0xFFB91C1C)
-val ErrorContainerLight = Color(0xFFFEF2F2)
-val OnErrorContainerLight = Color(0xFF7F1D1D)
-
-// Dark Palette — Scheme C Bento
-val DarkCanvas = Color(0xFF09090B)
-val DarkSurface = Color(0xFF18181B)
-val DarkSurfaceVariant = Color(0xFF27272A)
-val DarkOutline = Color(0xFF27272A)
-val DarkOutlineVariant = Color(0xFF3F3F46)
-val DarkTextPrimary = Color(0xFFF8FAFC)
-val DarkTextSecondary = Color(0xFF94A3B8)
-val DarkTextMuted = Color(0xFF71717A)
-
-val CobaltBlueDark = Color(0xFF3B82F6)
+val CobaltDark = Color(0xFF5B8DEF)
 val OnCobaltDark = Color(0xFF0B1220)
-val CobaltContainerDark = Color(0xFF172554)
-val OnCobaltContainerDark = Color(0xFFBFDBFE)
+val CobaltSoftDark = Color(0xFF1C2A47)
+val OnCobaltSoftDark = Color(0xFFC9D8FA)
 
-val AiVioletDark = Color(0xFFA78BFA)
-val OnAiVioletDark = Color(0xFF18181B)
-val AiVioletContainerDark = Color(0xFF3B2764)
-val OnAiVioletContainerDark = Color(0xFFDDD6FE)
-
-val MintDark = Color(0xFF10B981)
-val MintTextDark = Color(0xFF34D399)
-val MintContainerDark = Color(0xFF064E3B)
-
-val AmberDark = Color(0xFFF59E0B)
-val AmberTextDark = Color(0xFFFBBF24)
-val AmberContainerDark = Color(0xFF451A03)
-
-val ErrorDark = Color(0xFFF87171)
-val ErrorContainerDark = Color(0xFF450A0A)
-val OnErrorContainerDark = Color(0xFFFECACA)
+val SuccessDotDark = Color(0xFF5FB08D)
+val SuccessTextDark = Color(0xFF86C9AA)
+val WarningDotDark = Color(0xFFC9A25A)
+val WarningTextDark = Color(0xFFD9B974)
+val DangerDotDark = Color(0xFFE07A72)
+val DangerTextDark = Color(0xFFEBA19B)
+val DangerSoftDark = Color(0xFF2A1D1F)
+val OnDangerSoftDark = Color(0xFFF0B7B2)
 
 val ZhishuLightColorScheme = lightColorScheme(
-    primary = CobaltBlueLight,
+    primary = CobaltLight,
     onPrimary = Color.White,
-    primaryContainer = CobaltContainerLight,
-    onPrimaryContainer = OnCobaltContainerLight,
-    secondary = AiVioletLight,
+    primaryContainer = CobaltSoftLight,
+    onPrimaryContainer = OnCobaltSoftLight,
+    secondary = LightTextSecondary,
     onSecondary = Color.White,
-    secondaryContainer = AiVioletContainerLight,
-    onSecondaryContainer = OnAiVioletContainerLight,
-    tertiary = MintTextLight,
+    secondaryContainer = LightSurfaceRaised,
+    onSecondaryContainer = LightTextPrimary,
+    tertiary = SuccessTextLight,
     onTertiary = Color.White,
-    tertiaryContainer = MintContainerLight,
-    onTertiaryContainer = MintTextLight,
+    tertiaryContainer = LightSurfaceRaised,
+    onTertiaryContainer = SuccessTextLight,
     background = LightCanvas,
     onBackground = LightTextPrimary,
     surface = LightSurface,
     onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceVariant,
+    surfaceVariant = LightSurfaceRaised,
     onSurfaceVariant = LightTextSecondary,
+    surfaceTint = CobaltLight,
+    inverseSurface = LightTextPrimary,
+    inverseOnSurface = Color(0xFFF1F5F9),
+    inversePrimary = CobaltDark,
     surfaceContainerLowest = LightSurface,
     surfaceContainerLow = LightCanvas,
-    surfaceContainer = LightSurface,
-    surfaceContainerHigh = LightSurfaceVariant,
+    surfaceContainer = LightSurfaceRaised,
+    surfaceContainerHigh = LightSurfaceRaised,
     surfaceContainerHighest = LightOutline,
-    outline = LightOutline,
-    outlineVariant = LightOutlineVariant,
-    error = ErrorLight,
+    outline = LightOutlineStrong,
+    outlineVariant = LightOutline,
+    error = DangerTextLight,
     onError = Color.White,
-    errorContainer = ErrorContainerLight,
-    onErrorContainer = OnErrorContainerLight,
+    errorContainer = DangerSoftLight,
+    onErrorContainer = OnDangerSoftLight,
     scrim = Color(0xFF0F172A),
 )
 
 val ZhishuDarkColorScheme = darkColorScheme(
-    primary = CobaltBlueDark,
+    primary = CobaltDark,
     onPrimary = OnCobaltDark,
-    primaryContainer = CobaltContainerDark,
-    onPrimaryContainer = OnCobaltContainerDark,
-    secondary = AiVioletDark,
-    onSecondary = OnAiVioletDark,
-    secondaryContainer = AiVioletContainerDark,
-    onSecondaryContainer = OnAiVioletContainerDark,
-    tertiary = MintTextDark,
-    onTertiary = Color(0xFF052E16),
-    tertiaryContainer = MintContainerDark,
-    onTertiaryContainer = MintTextDark,
+    primaryContainer = CobaltSoftDark,
+    onPrimaryContainer = OnCobaltSoftDark,
+    secondary = DarkTextSecondary,
+    onSecondary = DarkCanvas,
+    secondaryContainer = DarkSurfaceRaised,
+    onSecondaryContainer = DarkTextPrimary,
+    tertiary = SuccessTextDark,
+    onTertiary = DarkCanvas,
+    tertiaryContainer = DarkSurfaceRaised,
+    onTertiaryContainer = SuccessTextDark,
     background = DarkCanvas,
     onBackground = DarkTextPrimary,
     surface = DarkSurface,
     onSurface = DarkTextPrimary,
-    surfaceVariant = DarkSurfaceVariant,
+    surfaceVariant = DarkSurfaceRaised,
     onSurfaceVariant = DarkTextSecondary,
+    surfaceTint = CobaltDark,
+    inverseSurface = DarkTextPrimary,
+    inverseOnSurface = DarkCanvas,
+    inversePrimary = CobaltLight,
     surfaceContainerLowest = DarkCanvas,
     surfaceContainerLow = DarkSurface,
-    surfaceContainer = DarkSurface,
-    surfaceContainerHigh = DarkSurfaceVariant,
-    surfaceContainerHighest = DarkOutlineVariant,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineVariant,
-    error = ErrorDark,
-    onError = Color(0xFF450A0A),
-    errorContainer = ErrorContainerDark,
-    onErrorContainer = OnErrorContainerDark,
-    scrim = Color.Black,
+    surfaceContainer = DarkSurfaceRaised,
+    surfaceContainerHigh = DarkSurfaceFloating,
+    surfaceContainerHighest = DarkOutline,
+    outline = DarkOutlineStrong,
+    outlineVariant = DarkOutline,
+    error = DangerTextDark,
+    onError = DarkCanvas,
+    errorContainer = DangerSoftDark,
+    onErrorContainer = OnDangerSoftDark,
+    scrim = Color(0xFF0A0B0E),
 )

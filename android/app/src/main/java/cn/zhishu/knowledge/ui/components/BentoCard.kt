@@ -18,8 +18,8 @@ import cn.zhishu.knowledge.ui.theme.BentoDimens
 import cn.zhishu.knowledge.ui.theme.BentoTheme
 
 /**
- * Core Scheme C Bento container: 1dp hairline border, crisp 16dp-20dp corners,
- * restrained tonal elevation (no heavy drop shadows or neon glows).
+ * Flat Bento container: tiled surface (#FFFFFF light / #16191F dark), 0.5dp hairline border,
+ * crisp 16-20dp corners, zero shadow and zero tonal elevation (no glow, no ghosting).
  */
 @Composable
 fun BentoCard(

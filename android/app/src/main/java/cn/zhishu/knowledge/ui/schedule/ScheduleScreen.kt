@@ -1,48 +1,62 @@
 package cn.zhishu.knowledge.ui.schedule
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.zhishu.knowledge.core.model.RelayMode
@@ -51,16 +65,20 @@ import cn.zhishu.knowledge.core.schedule.CalendarIntentHelper
 import cn.zhishu.knowledge.ui.components.BentoCard
 import cn.zhishu.knowledge.ui.components.BentoEmptyState
 import cn.zhishu.knowledge.ui.components.EmptyIllustrationKind
+import cn.zhishu.knowledge.ui.components.QuietFilterChip
+import cn.zhishu.knowledge.ui.components.QuietPill
 import cn.zhishu.knowledge.ui.components.SafeUrlHelper
 import cn.zhishu.knowledge.ui.components.ScheduleLoadingSkeleton
 import cn.zhishu.knowledge.ui.components.ZhishuIcons
 import cn.zhishu.knowledge.ui.theme.BentoDimens
 import cn.zhishu.knowledge.ui.theme.BentoTheme
-import cn.zhishu.knowledge.ui.theme.TabularCodeStyle
-import cn.zhishu.knowledge.ui.theme.TabularSubMetricStyle
+import cn.zhishu.knowledge.ui.theme.ZhishuWidthClass
+import cn.zhishu.knowledge.ui.theme.ZhishuWindow
+import cn.zhishu.knowledge.ui.theme.forTheme
+import cn.zhishu.knowledge.ui.theme.tabularCodeStyle
+import cn.zhishu.knowledge.ui.theme.tabularSubMetricStyle
 import java.time.ZoneId
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     viewModel: ScheduleViewModel,
@@ -70,29 +88,162 @@ fun ScheduleScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val widthClass = ZhishuWindow.widthClass
+    val expanded = widthClass.isExpanded
+    val conflicts = remember(state.items) { ScheduleConflicts.detect(state.items) }
+
+    val onAddToCalendar: (ScheduleItem) -> Unit = remember(context, onShowMessage) {
+        { item ->
+            val intent = CalendarIntentHelper.buildInsertEventIntent(item)
+            runCatching {
+                context.startActivity(intent)
+            }.onFailure {
+                onShowMessage("未能打开系统日历应用，可改用导出 .ics 文件")
+            }
+        }
+    }
+
+    val onExportAllIcs: () -> Unit = remember(viewModel, context, onShowMessage) {
+        {
+            viewModel.exportAllToIcs(
+                context = context,
+                onReady = { uri ->
+                    shareIcsFile(
+                        context = context,
+                        uri = uri,
+                        subject = "知枢群日程导出",
+                        chooserTitle = "导出全部 .ics 日程",
+                        onShowMessage = onShowMessage,
+                    )
+                },
+                onError = onShowMessage,
+            )
+        }
+    }
+
+    val onExportSingleIcs: (ScheduleItem) -> Unit = remember(viewModel, context, onShowMessage) {
+        { item ->
+            viewModel.exportToIcs(
+                context = context,
+                items = listOf(item),
+                onReady = { uri ->
+                    shareIcsFile(
+                        context = context,
+                        uri = uri,
+                        subject = item.title.ifBlank { "知枢日程" },
+                        chooserTitle = "导出此条 .ics 日程",
+                        onShowMessage = onShowMessage,
+                    )
+                },
+                onError = onShowMessage,
+            )
+        }
+    }
+
+    val onCopySummary: (ScheduleItem) -> Unit = remember(context, onShowMessage) {
+        { item ->
+            val summaryText = buildScheduleSummaryText(item)
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("知枢日程", summaryText))
+            onShowMessage("已复制日程摘要")
+        }
+    }
+
+    if (expanded) {
+        val active = state.activeItem
+        Row(modifier = modifier.fillMaxSize()) {
+            ScheduleMasterList(
+                state = state,
+                conflicts = conflicts,
+                expanded = true,
+                gutter = 20.dp,
+                activeItemId = active?.id,
+                onRefresh = { viewModel.refresh(isUserRefresh = true) },
+                onSelectFilter = viewModel::selectFilter,
+                onExportAllIcs = onExportAllIcs,
+                onCardClick = { viewModel.focusItem(it.id) },
+                onAddToCalendar = onAddToCalendar,
+                onExportSingleIcs = onExportSingleIcs,
+                onNavigateToSettings = onNavigateToSettings,
+                modifier = Modifier
+                    .weight(0.45f)
+                    .fillMaxHeight(),
+            )
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = BentoDimens.DividerWidth,
+                color = BentoTheme.colors.hairline,
+            )
+            ScheduleDetailPane(
+                item = active,
+                overlaps = active?.let { conflicts[it.id].orEmpty() }.orEmpty(),
+                isExportingIcs = state.isExportingIcs,
+                onFocusItem = viewModel::focusItem,
+                onAddToCalendar = onAddToCalendar,
+                onExportSingleIcs = onExportSingleIcs,
+                onCopySummary = onCopySummary,
+                modifier = Modifier
+                    .weight(0.55f)
+                    .fillMaxHeight(),
+            )
+        }
+    } else {
+        val gutter = if (widthClass == ZhishuWidthClass.MEDIUM) 24.dp else BentoDimens.ScreenHorizontal
+        ScheduleMasterList(
+            state = state,
+            conflicts = conflicts,
+            expanded = false,
+            gutter = gutter,
+            activeItemId = null,
+            onRefresh = { viewModel.refresh(isUserRefresh = true) },
+            onSelectFilter = viewModel::selectFilter,
+            onExportAllIcs = onExportAllIcs,
+            onCardClick = null,
+            onAddToCalendar = onAddToCalendar,
+            onExportSingleIcs = onExportSingleIcs,
+            onNavigateToSettings = onNavigateToSettings,
+            modifier = modifier.fillMaxSize(),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleMasterList(
+    state: ScheduleUiState,
+    conflicts: Map<String, List<ScheduleItem>>,
+    expanded: Boolean,
+    gutter: Dp,
+    activeItemId: String?,
+    onRefresh: () -> Unit,
+    onSelectFilter: (ScheduleKindFilter) -> Unit,
+    onExportAllIcs: () -> Unit,
+    onCardClick: ((ScheduleItem) -> Unit)?,
+    onAddToCalendar: (ScheduleItem) -> Unit,
+    onExportSingleIcs: (ScheduleItem) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val bento = BentoTheme.colors
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
-        onRefresh = { viewModel.refresh(isUserRefresh = true) },
-        modifier = modifier.fillMaxSize(),
+        onRefresh = onRefresh,
+        modifier = modifier,
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(
-                start = BentoDimens.ScreenHorizontal,
-                end = BentoDimens.ScreenHorizontal,
-                top = 12.dp,
-                bottom = 28.dp,
-            ),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(BentoDimens.GridGap),
         ) {
-            // Header + Export .ics button
+            // Top editorial header
             item(key = "header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = gutter, end = gutter - 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -101,47 +252,31 @@ fun ScheduleScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
-                        val zoneLabel = ZoneId.systemDefault().id
-                        val sub = state.lastSyncedAtText?.let { "同步于 $it · 时区 $zoneLabel" }
+                        val zoneLabel = remember { ZoneId.systemDefault().id }
+                        val sub = state.lastSyncedAtText?.let { "同步于 $it · $zoneLabel" }
                             ?: "群秘书提取的正式日程与准备事项"
                         Text(
                             text = sub,
-                            style = TabularCodeStyle,
+                            style = tabularCodeStyle(),
                             color = bento.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (state.items.isNotEmpty()) {
-                            FilledTonalButton(
-                                onClick = {
-                                    viewModel.exportAllToIcs(
-                                        context = context,
-                                        onReady = { uri ->
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/calendar"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                putExtra(Intent.EXTRA_SUBJECT, "知枢群日程导出")
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent.createChooser(shareIntent, "导出全部 .ics 日程"),
-                                                )
-                                            }.onFailure {
-                                                onShowMessage("未找到可接收 .ics 文件的应用")
-                                            }
-                                        },
-                                        onError = onShowMessage,
-                                    )
-                                },
+                            OutlinedButton(
+                                onClick = onExportAllIcs,
                                 enabled = !state.isExportingIcs,
+                                modifier = Modifier.heightIn(min = BentoDimens.MinTouchTarget),
                                 shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                border = BorderStroke(BentoDimens.BorderWidth, bento.hairlineStrong),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             ) {
                                 if (state.isExportingIcs) {
                                     CircularProgressIndicator(
@@ -153,27 +288,24 @@ fun ScheduleScreen(
                                         imageVector = ZhishuIcons.ExportFile,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "导出全部 .ics",
+                                    text = "导出 .ics",
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
 
-                        FilledTonalIconButton(
-                            onClick = { viewModel.refresh(isUserRefresh = true) },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        ) {
+                        IconButton(onClick = onRefresh) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = ZhishuIcons.Refresh,
                                 contentDescription = "刷新群日程",
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(21.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -184,19 +316,19 @@ fun ScheduleScreen(
             if (state.status == ScheduleStatus.READY && state.items.isNotEmpty()) {
                 item(key = "summary_split") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = gutter),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        BentoCard(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(14.dp),
-                            borderColor = if (state.kindFilter == ScheduleKindFilter.EVENTS) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                            } else {
-                                bento.hairline
-                            },
+                        ScheduleSummaryTile(
+                            label = "正式日程",
+                            value = "${state.eventCount} 场",
+                            caption = if (conflicts.isNotEmpty()) "含 ${conflicts.size} 场时间重叠" else "按开始时间排期",
+                            dotColor = if (conflicts.isNotEmpty()) bento.warning else MaterialTheme.colorScheme.primary,
+                            selected = state.kindFilter == ScheduleKindFilter.EVENTS,
                             onClick = {
-                                viewModel.selectFilter(
+                                onSelectFilter(
                                     if (state.kindFilter == ScheduleKindFilter.EVENTS) {
                                         ScheduleKindFilter.ALL
                                     } else {
@@ -204,35 +336,17 @@ fun ScheduleScreen(
                                     },
                                 )
                             },
-                        ) {
-                            Text(
-                                text = "正式日程",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${state.eventCount} 场",
-                                style = TabularSubMetricStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "按开始时间排期",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = bento.textMuted,
-                            )
-                        }
-
-                        BentoCard(
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(14.dp),
-                            borderColor = if (state.kindFilter == ScheduleKindFilter.PREP_TASKS) {
-                                bento.aiViolet.copy(alpha = 0.55f)
-                            } else {
-                                bento.hairline
-                            },
+                        )
+
+                        ScheduleSummaryTile(
+                            label = "准备事项",
+                            value = "${state.prepTaskCount} 项",
+                            caption = "按截止时间提醒",
+                            dotColor = bento.textMuted,
+                            selected = state.kindFilter == ScheduleKindFilter.PREP_TASKS,
                             onClick = {
-                                viewModel.selectFilter(
+                                onSelectFilter(
                                     if (state.kindFilter == ScheduleKindFilter.PREP_TASKS) {
                                         ScheduleKindFilter.ALL
                                     } else {
@@ -240,54 +354,60 @@ fun ScheduleScreen(
                                     },
                                 )
                             },
-                        ) {
-                            Text(
-                                text = "准备事项",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = bento.aiViolet,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${state.prepTaskCount} 项",
-                                style = TabularSubMetricStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "按截止时间提醒",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = bento.textMuted,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Filter strip (quiet neutral chips, single cobalt selected state)
+                item(key = "filter_chips") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = gutter),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(ScheduleKindFilter.entries, key = { it.name }) { filter ->
+                            val count = when (filter) {
+                                ScheduleKindFilter.ALL -> state.items.size
+                                ScheduleKindFilter.EVENTS -> state.eventCount
+                                ScheduleKindFilter.PREP_TASKS -> state.prepTaskCount
+                            }
+                            QuietFilterChip(
+                                label = "${filter.label} $count",
+                                selected = state.kindFilter == filter,
+                                onClick = { onSelectFilter(filter) },
                             )
                         }
                     }
                 }
 
-                // Filter pills
-                item(key = "filter_chips") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ScheduleKindFilter.entries.forEach { filter ->
-                            val selected = state.kindFilter == filter
-                            FilterChip(
-                                selected = selected,
-                                onClick = { viewModel.selectFilter(filter) },
-                                label = {
-                                    Text(
-                                        text = filter.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = bento.hairline,
-                                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                                ),
-                            )
+                // Calm overlap notice banner when conflicts exist
+                if (conflicts.isNotEmpty() && state.kindFilter != ScheduleKindFilter.PREP_TASKS) {
+                    item(key = "conflict_notice") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = gutter),
+                            shape = RoundedCornerShape(12.dp),
+                            color = bento.insetSurface,
+                            border = BorderStroke(BentoDimens.BorderWidth, bento.warning.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = ZhishuIcons.Warning,
+                                    contentDescription = null,
+                                    tint = bento.warningText,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "检测到 ${conflicts.size} 场正式日程存在时段重叠，写入系统日历前请留意核对。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = bento.warningText,
+                                )
+                            }
                         }
                     }
                 }
@@ -298,18 +418,20 @@ fun ScheduleScreen(
             if (inlineError != null && state.status == ScheduleStatus.READY) {
                 item(key = "inline_error") {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = gutter),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                        border = BorderStroke(BentoDimens.BorderWidth, bento.danger.copy(alpha = 0.35f)),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Warning,
+                                imageVector = ZhishuIcons.Warning,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp),
@@ -320,7 +442,10 @@ fun ScheduleScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { viewModel.refresh(isUserRefresh = true) }) {
+                            TextButton(
+                                onClick = onRefresh,
+                                modifier = Modifier.heightIn(min = BentoDimens.MinTouchTarget),
+                            ) {
                                 Text("重试", style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -328,11 +453,11 @@ fun ScheduleScreen(
                 }
             }
 
-            // Main states
+            // Main content states
             when (state.status) {
                 ScheduleStatus.LOADING -> {
                     item(key = "skeleton") {
-                        ScheduleLoadingSkeleton()
+                        ScheduleLoadingSkeleton(modifier = Modifier.padding(horizontal = gutter))
                     }
                 }
 
@@ -341,9 +466,10 @@ fun ScheduleScreen(
                         BentoEmptyState(
                             kind = EmptyIllustrationKind.RELAY_UNCONFIGURED,
                             title = "尚未配置个人 Relay",
-                            description = "配置 Relay 地址与 API Token 后，即可查看桌面端群秘书提取的正式日程与准备事项，并一键写入手机日历。",
+                            description = "配置 Relay 地址与 API Token 后，即可查看桌面端群秘书提取的正式日程与准备事项，并一键写入系统日历。",
                             primaryActionLabel = "前往连接设置",
                             onPrimaryAction = onNavigateToSettings,
+                            modifier = Modifier.padding(horizontal = gutter),
                         )
                     }
                 }
@@ -361,6 +487,7 @@ fun ScheduleScreen(
                             description = "请切换回 Cloudflare 中继以同步群日程。",
                             primaryActionLabel = "前往连接设置",
                             onPrimaryAction = onNavigateToSettings,
+                            modifier = Modifier.padding(horizontal = gutter),
                         )
                     }
                 }
@@ -372,9 +499,10 @@ fun ScheduleScreen(
                             title = "拉取群日程失败",
                             description = state.errorMessage ?: "无法连接 Relay，请检查网络与鉴权配置。",
                             primaryActionLabel = "重新加载",
-                            onPrimaryAction = { viewModel.refresh(isUserRefresh = true) },
+                            onPrimaryAction = onRefresh,
                             secondaryActionLabel = "检查连接设置",
                             onSecondaryAction = onNavigateToSettings,
+                            modifier = Modifier.padding(horizontal = gutter),
                         )
                     }
                 }
@@ -388,7 +516,8 @@ fun ScheduleScreen(
                                 title = "目前没有待处理的群日程",
                                 description = "当桌面端群秘书从群聊或通知中提取到活动时间与准备截止项后，会自动同步到这里。",
                                 primaryActionLabel = "刷新看看",
-                                onPrimaryAction = { viewModel.refresh(isUserRefresh = true) },
+                                onPrimaryAction = onRefresh,
+                                modifier = Modifier.padding(horizontal = gutter),
                             )
                         }
                     } else if (visible.isEmpty()) {
@@ -398,7 +527,8 @@ fun ScheduleScreen(
                                 title = "当前分组下暂无日程",
                                 description = "点击下方按钮可切回查看全部 ${state.items.size} 条记录。",
                                 primaryActionLabel = "查看全部日程",
-                                onPrimaryAction = { viewModel.selectFilter(ScheduleKindFilter.ALL) },
+                                onPrimaryAction = { onSelectFilter(ScheduleKindFilter.ALL) },
+                                modifier = Modifier.padding(horizontal = gutter),
                             )
                         }
                     } else {
@@ -408,14 +538,14 @@ fun ScheduleScreen(
                         ) { item ->
                             ScheduleBentoCard(
                                 item = item,
-                                onAddToCalendar = {
-                                    val intent = CalendarIntentHelper.buildInsertEventIntent(item)
-                                    runCatching {
-                                        context.startActivity(intent)
-                                    }.onFailure {
-                                        onShowMessage("未能打开手机日历应用，可尝试右上角导出 .ics 文件")
-                                    }
-                                },
+                                overlaps = conflicts[item.id].orEmpty(),
+                                compact = expanded,
+                                selected = expanded && item.id == activeItemId,
+                                isExportingIcs = state.isExportingIcs,
+                                onClick = onCardClick?.let { click -> { click(item) } },
+                                onAddToCalendar = { onAddToCalendar(item) },
+                                onExportSingleIcs = { onExportSingleIcs(item) },
+                                modifier = Modifier.padding(horizontal = gutter),
                             )
                         }
                     }
@@ -426,76 +556,141 @@ fun ScheduleScreen(
 }
 
 @Composable
-private fun ScheduleBentoCard(
-    item: ScheduleItem,
-    onAddToCalendar: () -> Unit,
+private fun ScheduleSummaryTile(
+    label: String,
+    value: String,
+    caption: String,
+    dotColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val bento = BentoTheme.colors
-    val isPrep = item.isPrepTask
-
-    val badgeBg = if (isPrep) bento.aiVioletContainer else MaterialTheme.colorScheme.primaryContainer
-    val badgeFg = if (isPrep) bento.onAiVioletContainer else MaterialTheme.colorScheme.onPrimaryContainer
-    val badgeLabel = if (isPrep) "准备事项" else "正式日程"
-
-    val timeDisplay = if (isPrep) {
-        val rawDue = item.dueAt.ifBlank { item.startAt }
-        if (rawDue.isBlank()) "截止时间待确认" else "截止 · ${SafeUrlHelper.formatSchedulePoint(rawDue)}"
+    val containerColor = when {
+        !selected -> MaterialTheme.colorScheme.surface
+        bento.isDark -> bento.raised
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
     } else {
-        val startStr = SafeUrlHelper.formatSchedulePoint(item.startAt)
-        val endStr = if (item.endAt.isNotBlank()) SafeUrlHelper.formatSchedulePoint(item.endAt) else ""
-        when {
-            item.startAt.isBlank() -> "开始时间待确认"
-            endStr.isNotBlank() -> "$startStr — $endStr"
-            else -> startStr
-        }
+        bento.hairline
     }
 
     BentoCard(
-        modifier = Modifier.fillMaxWidth(),
-        borderColor = if (isPrep) bento.aiViolet.copy(alpha = 0.35f) else bento.hairline,
+        modifier = modifier,
+        containerColor = containerColor,
+        borderColor = borderColor,
+        borderWidth = if (selected) 1.dp else BentoDimens.BorderWidth,
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick,
     ) {
-        // Top row: Kind badge + Source group
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(dotColor, CircleShape),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = value,
+            style = tabularSubMetricStyle(),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall,
+            color = bento.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ScheduleBentoCard(
+    item: ScheduleItem,
+    overlaps: List<ScheduleItem>,
+    compact: Boolean,
+    selected: Boolean,
+    isExportingIcs: Boolean,
+    onClick: (() -> Unit)?,
+    onAddToCalendar: () -> Unit,
+    onExportSingleIcs: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bento = BentoTheme.colors
+    val isPrep = item.isPrepTask
+    val hasConflict = overlaps.isNotEmpty()
+
+    val containerColor = when {
+        !selected -> MaterialTheme.colorScheme.surface
+        bento.isDark -> bento.raised
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val borderColor = when {
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        hasConflict -> bento.warning.copy(alpha = 0.45f)
+        else -> bento.hairline
+    }
+    val borderWidth = if (selected) 1.dp else BentoDimens.BorderWidth
+    val timeDisplay = formatScheduleTimeRange(item)
+
+    BentoCard(
+        modifier = modifier.fillMaxWidth(),
+        containerColor = containerColor,
+        borderColor = borderColor,
+        borderWidth = borderWidth,
+        contentPadding = PaddingValues(16.dp),
+        onClick = onClick,
+    ) {
+        // Top row: quiet kind capsule + source group + conflict indicator
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = badgeBg,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = if (isPrep) ZhishuIcons.TaskCheck else ZhishuIcons.Clock,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = badgeFg,
-                    )
-                    Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = badgeFg,
-                    )
-                }
+            if (isPrep) {
+                QuietPill(
+                    label = "准备事项",
+                    icon = ZhishuIcons.TaskCheck,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    bordered = true,
+                )
+            } else {
+                QuietPill(
+                    label = "正式日程",
+                    dotColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    bordered = true,
+                )
             }
 
             if (item.sourceGroup.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = bento.insetSurface,
-                ) {
-                    Text(
-                        text = item.sourceGroup.trim(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        maxLines = 1,
-                    )
-                }
+                QuietPill(
+                    label = item.sourceGroup.trim(),
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+
+            if (hasConflict) {
+                QuietPill(
+                    label = "冲突 · ${overlaps.size}",
+                    dotColor = bento.warning,
+                    contentColor = bento.warningText,
+                )
             }
         }
 
@@ -506,6 +701,8 @@ private fun ScheduleBentoCard(
             text = item.title.ifBlank { "未命名日程" },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = if (compact) 2 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -519,12 +716,16 @@ private fun ScheduleBentoCard(
                 imageVector = ZhishuIcons.Clock,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
-                tint = if (isPrep) bento.aiViolet else MaterialTheme.colorScheme.primary,
+                tint = if (isPrep) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = timeDisplay,
-                style = TabularCodeStyle.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isPrep) bento.aiViolet else MaterialTheme.colorScheme.primary,
+                style = tabularCodeStyle().copy(
+                    fontWeight = FontWeight.SemiBold.forTheme(bento.isDark),
+                ),
+                color = if (isPrep) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -545,62 +746,490 @@ private fun ScheduleBentoCard(
                     text = item.location.trim(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
-        // Evidence / notes if present
-        if (item.notes.isNotBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(bento.insetSurface)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+        // In single-column mode, show conflict names, notes, and direct actions right inside the card.
+        if (!compact) {
+            if (hasConflict) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = bento.insetSurface,
+                    border = BorderStroke(BentoDimens.BorderWidth, bento.warning.copy(alpha = 0.4f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = ZhishuIcons.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = bento.warningText,
+                        )
+                        val names = overlaps.joinToString("、") { it.title.ifBlank { "未命名日程" } }
+                        Text(
+                            text = "与「$names」时段重叠",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bento.warningText,
+                        )
+                    }
+                }
+            }
+
+            if (item.notes.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bento.insetSurface)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = item.notes.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(thickness = BentoDimens.BorderWidth, color = bento.hairline)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = item.notes.trim(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = onExportSingleIcs,
+                    enabled = !isExportingIcs,
+                    modifier = Modifier.heightIn(min = BentoDimens.MinTouchTarget),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(
+                        imageVector = ZhishuIcons.ExportFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "导出 .ics",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                OutlinedButton(
+                    onClick = onAddToCalendar,
+                    modifier = Modifier.heightIn(min = BentoDimens.MinTouchTarget),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(BentoDimens.BorderWidth, bento.hairlineStrong),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        imageVector = ZhishuIcons.CalendarAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "写入系统日历",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // One-tap system calendar insert (zero calendar runtime permission required)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = if (isPrep) "创建本机日历提醒，不回写云端" else "无需日历权限，直接唤起系统日历",
-                style = MaterialTheme.typography.labelSmall,
-                color = bento.textMuted,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = onAddToCalendar,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, bento.hairlineStrong),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+/**
+ * Wide-screen right pane (>= 840dp, e.g. Xiaomi Pad 6 Pro landscape): focused schedule inspector
+ * with conflict jump links, system calendar write, and single-item .ics export.
+ */
+@Composable
+private fun ScheduleDetailPane(
+    item: ScheduleItem?,
+    overlaps: List<ScheduleItem>,
+    isExportingIcs: Boolean,
+    onFocusItem: (String) -> Unit,
+    onAddToCalendar: (ScheduleItem) -> Unit,
+    onExportSingleIcs: (ScheduleItem) -> Unit,
+    onCopySummary: (ScheduleItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bento = BentoTheme.colors
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.surface)
+            .statusBarsPadding(),
+    ) {
+        if (item == null) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 Icon(
-                    imageVector = ZhishuIcons.CalendarAdd,
+                    imageVector = ZhishuIcons.CalendarDays,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp),
+                    tint = bento.textMuted,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "写入手机日历",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = "从左侧选择一条日程查看详情与导出",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = bento.textMuted,
                 )
             }
+        } else {
+            val isPrep = item.isPrepTask
+            val timeDisplay = formatScheduleTimeRange(item)
+            val zoneLabel = remember { ZoneId.systemDefault().id }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = BentoDimens.ReadingMaxWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp, vertical = 24.dp)
+                        .navigationBarsPadding(),
+                ) {
+                    // Metadata capsules
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isPrep) {
+                            QuietPill(
+                                label = "准备事项",
+                                icon = ZhishuIcons.TaskCheck,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                bordered = true,
+                            )
+                        } else {
+                            QuietPill(
+                                label = "正式日程",
+                                dotColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                bordered = true,
+                            )
+                        }
+
+                        if (item.sourceGroup.isNotBlank()) {
+                            QuietPill(label = item.sourceGroup.trim())
+                        }
+
+                        if (overlaps.isNotEmpty()) {
+                            QuietPill(
+                                label = "时间冲突 · ${overlaps.size}",
+                                dotColor = bento.warning,
+                                contentColor = bento.warningText,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = item.title.ifBlank { "未命名日程" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Time & Location Bento inset block
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = bento.insetSurface,
+                        border = BorderStroke(BentoDimens.BorderWidth, bento.hairline),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = ZhishuIcons.Clock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (isPrep) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                )
+                                Column {
+                                    Text(
+                                        text = timeDisplay,
+                                        style = tabularCodeStyle().copy(
+                                            fontWeight = FontWeight.SemiBold.forTheme(bento.isDark),
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "设备时区 $zoneLabel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = bento.textMuted,
+                                    )
+                                }
+                            }
+
+                            if (item.location.isNotBlank()) {
+                                HorizontalDivider(thickness = BentoDimens.BorderWidth, color = bento.hairline)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = ZhishuIcons.PinLocation,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = bento.textMuted,
+                                    )
+                                    Text(
+                                        text = item.location.trim(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Conflict breakdown with one-tap jump to conflicting item
+                    if (overlaps.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = bento.insetSurface,
+                            border = BorderStroke(BentoDimens.BorderWidth, bento.warning.copy(alpha = 0.45f)),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = ZhishuIcons.Warning,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = bento.warningText,
+                                    )
+                                    Text(
+                                        text = "以下 ${overlaps.size} 场日程与本条目时段重叠",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = bento.warningText,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                overlaps.forEach { other ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = BentoDimens.MinTouchTarget)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onFocusItem(other.id) }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = other.title.ifBlank { "未命名日程" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = formatScheduleTimeRange(other),
+                                                style = tabularCodeStyle(),
+                                                color = bento.textMuted,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = ZhishuIcons.ChevronRight,
+                                            contentDescription = "查看冲突日程",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = bento.textMuted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Evidence / Notes
+                    if (item.notes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = bento.insetSurface,
+                            border = BorderStroke(BentoDimens.BorderWidth, bento.hairline),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "备注与原文摘录",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = bento.textMuted,
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = item.notes.trim(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    HorizontalDivider(thickness = BentoDimens.BorderWidth, color = bento.hairline)
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Primary action row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { onAddToCalendar(item) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(BentoDimens.MinTouchTarget),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = ZhishuIcons.CalendarAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = "写入系统日历", style = MaterialTheme.typography.labelLarge)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onExportSingleIcs(item) },
+                            enabled = !isExportingIcs,
+                            modifier = Modifier.height(BentoDimens.MinTouchTarget),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(BentoDimens.BorderWidth, bento.hairlineStrong),
+                        ) {
+                            Icon(
+                                imageVector = ZhishuIcons.ExportFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(text = "导出此条 .ics", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    TextButton(
+                        onClick = { onCopySummary(item) },
+                        modifier = Modifier.heightIn(min = BentoDimens.MinTouchTarget),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = ZhishuIcons.CopyText,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = "复制日程摘要", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (isPrep) {
+                            "写入系统日历将创建本机截止提醒，不申请日历运行时权限，也不回写云端。"
+                        } else {
+                            "无需申请日历运行时权限，直接通过系统日历或 .ics 文件完成导入，不回写云端。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = bento.textMuted,
+                    )
+                }
+            }
         }
+    }
+}
+
+private fun formatScheduleTimeRange(item: ScheduleItem): String {
+    return if (item.isPrepTask) {
+        val rawDue = item.dueAt.ifBlank { item.startAt }
+        if (rawDue.isBlank()) "截止时间待确认" else "截止 · ${SafeUrlHelper.formatSchedulePoint(rawDue)}"
+    } else {
+        val startStr = SafeUrlHelper.formatSchedulePoint(item.startAt)
+        val endStr = if (item.endAt.isNotBlank()) SafeUrlHelper.formatSchedulePoint(item.endAt) else ""
+        when {
+            item.startAt.isBlank() -> "开始时间待确认"
+            endStr.isNotBlank() -> "$startStr — $endStr"
+            else -> startStr
+        }
+    }
+}
+
+private fun buildScheduleSummaryText(item: ScheduleItem): String = buildString {
+    appendLine(item.title.ifBlank { "未命名日程" })
+    appendLine("时间：${formatScheduleTimeRange(item)}")
+    if (item.location.isNotBlank()) {
+        appendLine("地点：${item.location.trim()}")
+    }
+    if (item.sourceGroup.isNotBlank()) {
+        appendLine("来源：${item.sourceGroup.trim()}")
+    }
+    if (item.notes.isNotBlank()) {
+        append("备注：${item.notes.trim()}")
+    }
+}.trim()
+
+private fun shareIcsFile(
+    context: Context,
+    uri: Uri,
+    subject: String,
+    chooserTitle: String,
+    onShowMessage: (String) -> Unit,
+) {
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/calendar"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+    }.onFailure {
+        onShowMessage("未找到可接收 .ics 文件的应用")
     }
 }

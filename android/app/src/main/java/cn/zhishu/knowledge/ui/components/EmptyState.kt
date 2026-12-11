@@ -53,7 +53,7 @@ fun BentoEmptyState(
 ) {
     BentoCard(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -116,10 +116,10 @@ private fun GeometricIllustration(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val primarySoft = MaterialTheme.colorScheme.primaryContainer
-    val violet = BentoTheme.colors.aiViolet
-    val violetSoft = BentoTheme.colors.aiVioletContainer
-    val mint = BentoTheme.colors.mint
-    val amber = BentoTheme.colors.amber
+    val violet = MaterialTheme.colorScheme.onSurfaceVariant
+    val violetSoft = BentoTheme.colors.insetSurface
+    val mint = BentoTheme.colors.success
+    val amber = BentoTheme.colors.warning
     val error = MaterialTheme.colorScheme.error
     val hairline = BentoTheme.colors.hairlineStrong
     val surface = MaterialTheme.colorScheme.surface

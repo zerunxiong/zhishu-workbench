@@ -7,22 +7,28 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+/**
+ * Extended semantic palette. Only neutrals, hairlines and soft status dots/text live here;
+ * the single saturated accent is `MaterialTheme.colorScheme.primary`.
+ */
 @Immutable
 data class BentoExtendedColors(
     val isDark: Boolean,
     val hairline: Color,
     val hairlineStrong: Color,
+    /** Inset wells inside cards (summary strips, code lines, chips). */
     val insetSurface: Color,
+    /** Elevated panels: navigation rail, detail pane. */
+    val raised: Color,
+    /** Floating bars, popups, snackbars. */
+    val floating: Color,
     val textMuted: Color,
-    val mint: Color,
-    val mintText: Color,
-    val mintContainer: Color,
-    val amber: Color,
-    val amberText: Color,
-    val amberContainer: Color,
-    val aiViolet: Color,
-    val aiVioletContainer: Color,
-    val onAiVioletContainer: Color,
+    val success: Color,
+    val successText: Color,
+    val warning: Color,
+    val warningText: Color,
+    val danger: Color,
+    val dangerText: Color,
     val skeletonBase: Color,
     val skeletonHighlight: Color,
 )
@@ -30,53 +36,63 @@ data class BentoExtendedColors(
 val LightBentoExtendedColors = BentoExtendedColors(
     isDark = false,
     hairline = LightOutline,
-    hairlineStrong = LightOutlineVariant,
-    insetSurface = LightSurfaceVariant,
+    hairlineStrong = LightOutlineStrong,
+    insetSurface = LightSurfaceRaised,
+    raised = LightSurfaceRaised,
+    floating = LightSurfaceFloating,
     textMuted = LightTextMuted,
-    mint = MintLight,
-    mintText = MintTextLight,
-    mintContainer = MintContainerLight,
-    amber = AmberLight,
-    amberText = AmberTextLight,
-    amberContainer = AmberContainerLight,
-    aiViolet = AiVioletLight,
-    aiVioletContainer = AiVioletContainerLight,
-    onAiVioletContainer = OnAiVioletContainerLight,
-    skeletonBase = Color(0xFFE2E8F0),
+    success = SuccessDotLight,
+    successText = SuccessTextLight,
+    warning = WarningDotLight,
+    warningText = WarningTextLight,
+    danger = DangerDotLight,
+    dangerText = DangerTextLight,
+    skeletonBase = Color(0xFFE8EDF3),
     skeletonHighlight = Color(0xFFF1F5F9),
 )
 
 val DarkBentoExtendedColors = BentoExtendedColors(
     isDark = true,
     hairline = DarkOutline,
-    hairlineStrong = DarkOutlineVariant,
-    insetSurface = DarkSurfaceVariant,
+    hairlineStrong = DarkOutlineStrong,
+    insetSurface = DarkSurfaceRaised,
+    raised = DarkSurfaceRaised,
+    floating = DarkSurfaceFloating,
     textMuted = DarkTextMuted,
-    mint = MintDark,
-    mintText = MintTextDark,
-    mintContainer = MintContainerDark,
-    amber = AmberDark,
-    amberText = AmberTextDark,
-    amberContainer = AmberContainerDark,
-    aiViolet = AiVioletDark,
-    aiVioletContainer = AiVioletContainerDark,
-    onAiVioletContainer = OnAiVioletContainerDark,
-    skeletonBase = Color(0xFF27272A),
-    skeletonHighlight = Color(0xFF3F3F46),
+    success = SuccessDotDark,
+    successText = SuccessTextDark,
+    warning = WarningDotDark,
+    warningText = WarningTextDark,
+    danger = DangerDotDark,
+    dangerText = DangerTextDark,
+    skeletonBase = Color(0xFF1D2129),
+    skeletonHighlight = Color(0xFF262B35),
 )
 
 val LocalBentoColors = staticCompositionLocalOf { LightBentoExtendedColors }
 
 object BentoDimens {
     val ScreenHorizontal = 16.dp
+    val ScreenHorizontalWide = 28.dp
     val GridGap = 12.dp
     val CardPadding = 16.dp
     val CompactPadding = 12.dp
     val CardRadius = 16.dp
     val HeroRadius = 20.dp
     val PillRadius = 10.dp
-    val BorderWidth = 1.dp
+
+    /** Hairline used for card borders. */
+    val BorderWidth = 0.5.dp
+
+    /** Slightly heavier hairline for pane / rail separators. */
+    val DividerWidth = 1.dp
     val MinTouchTarget = 48.dp
+
+    /** Comfortable reading measure for long-form detail text. */
+    val ReadingMaxWidth = 680.dp
+
+    /** Settings column cap on wide windows. */
+    val SettingsMaxWidth = 720.dp
 }
 
 object BentoMotion {
@@ -84,4 +100,7 @@ object BentoMotion {
         dampingRatio = 0.9f,
         stiffness = 400f,
     )
+
+    /** Skeleton placeholders only fade in after this delay to avoid flicker on fast loads. */
+    const val SkeletonDelayMillis: Long = 250L
 }

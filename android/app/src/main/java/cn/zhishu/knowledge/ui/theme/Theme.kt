@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import cn.zhishu.knowledge.core.model.ThemeMode
 
 @Composable
@@ -22,11 +23,12 @@ fun ZhishuTheme(
     val darkTheme = shouldUseDarkTheme(themeMode)
     val colorScheme = if (darkTheme) ZhishuDarkColorScheme else ZhishuLightColorScheme
     val bentoColors = if (darkTheme) DarkBentoExtendedColors else LightBentoExtendedColors
+    val typography = remember(darkTheme) { zhishuTypography(darkTheme) }
 
     CompositionLocalProvider(LocalBentoColors provides bentoColors) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = ZhishuTypography,
+            typography = typography,
             shapes = ZhishuShapes,
             content = content,
         )
