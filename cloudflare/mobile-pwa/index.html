@@ -8,90 +8,114 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="知枢" />
   <meta name="theme-color" content="#F8FAFC" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#09090B" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <title>知枢 · Bento 移动端</title>
   <style>
+    /* ============ 90 / 8 / 2 单主色设计令牌 ============ */
     :root {
       color-scheme: light dark;
       --bg: #F8FAFC;
       --surface: #FFFFFF;
       --surface-2: #F1F5F9;
+      --surface-3: #FFFFFF;
       --border: #E2E8F0;
       --border-strong: #CBD5E1;
       --text: #0F172A;
       --text-2: #475569;
       --muted: #94A3B8;
       --accent: #2563EB;
-      --accent-2: #7C3AED;
       --on-accent: #FFFFFF;
       --accent-soft: #EFF6FF;
-      --ent-soft: #FDF2F8;
-      --ent-fg: #BE185D;
       --ok: #16A34A;
-      --warn: #D97706;
+      --warn: #B45309;
       --danger: #DC2626;
-      --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 30px rgba(15, 23, 42, .07);
+      --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 24px rgba(15, 23, 42, .06);
+      --glass-bg: rgba(248, 250, 252, .82);
+      --glass-strong: rgba(255, 255, 255, .9);
+      --glow: rgba(255, 255, 255, .28);
+      --fw-title: 600;
+      --fw-label: 600;
+      --ls: 0;
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
       --tabbar-h: 60px;
     }
     [data-theme="dark"] {
-      --bg: #09090B;
-      --surface: #18181B;
-      --surface-2: #27272A;
-      --border: #27272A;
-      --border-strong: #3F3F46;
-      --text: #F4F4F5;
-      --text-2: #D4D4D8;
-      --muted: #71717A;
-      --accent: #3B82F6;
-      --accent-2: #A78BFA;
-      --on-accent: #FFFFFF;
-      --accent-soft: #172554;
-      --ent-soft: #3B0764;
-      --ent-fg: #F9A8D4;
-      --ok: #4ADE80;
+      --bg: #101216;
+      --surface: #16191F;
+      --surface-2: #1D2129;
+      --surface-3: #222732;
+      --border: #262B35;
+      --border-strong: #363D49;
+      --text: #E5E7EB;
+      --text-2: #9CA3AF;
+      --muted: #6E7683;
+      --accent: #5B8DEF;
+      --on-accent: #F5F8FF;
+      --accent-soft: #1B2740;
+      --ok: #34D399;
       --warn: #FBBF24;
       --danger: #F87171;
       --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 10px 30px rgba(0, 0, 0, .45);
+      --glass-bg: rgba(22, 25, 31, .7);
+      --glass-strong: rgba(29, 33, 41, .86);
+      --glow: rgba(255, 255, 255, .05);
+      --fw-title: 500;
+      --fw-label: 500;
+      --ls: 0.01em;
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]):not([data-theme="dark"]) {
-        --bg: #09090B;
-        --surface: #18181B;
-        --surface-2: #27272A;
-        --border: #27272A;
-        --border-strong: #3F3F46;
-        --text: #F4F4F5;
-        --text-2: #D4D4D8;
-        --muted: #71717A;
-        --accent: #3B82F6;
-        --accent-2: #A78BFA;
-        --on-accent: #FFFFFF;
-        --accent-soft: #172554;
-        --ent-soft: #3B0764;
-        --ent-fg: #F9A8D4;
-        --ok: #4ADE80;
+        --bg: #101216;
+        --surface: #16191F;
+        --surface-2: #1D2129;
+        --surface-3: #222732;
+        --border: #262B35;
+        --border-strong: #363D49;
+        --text: #E5E7EB;
+        --text-2: #9CA3AF;
+        --muted: #6E7683;
+        --accent: #5B8DEF;
+        --on-accent: #F5F8FF;
+        --accent-soft: #1B2740;
+        --ok: #34D399;
         --warn: #FBBF24;
         --danger: #F87171;
         --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 10px 30px rgba(0, 0, 0, .45);
+        --glass-bg: rgba(22, 25, 31, .7);
+        --glass-strong: rgba(29, 33, 41, .86);
+        --glow: rgba(255, 255, 255, .05);
+        --fw-title: 500;
+        --fw-label: 500;
+        --ls: 0.01em;
       }
     }
+
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; padding: 0; }
     body {
       background: var(--bg);
       color: var(--text);
       font: 15px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+      letter-spacing: var(--ls);
       min-height: 100vh;
       padding-top: calc(var(--safe-top));
       padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px);
     }
 
-    /* ---- top bar ---- */
+    /* ============ 交互可访问性 ============ */
+    :where(button, .chip, a, input, textarea, .card.clickable):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    :where(button, .chip, .card.clickable):active { transform: scale(.97); }
+    button, .chip, a { -webkit-user-select: none; user-select: none; }
+
+    /* ---- 顶栏（唯一毛玻璃区之一） ---- */
     header.appbar {
       position: sticky;
       top: 0;
@@ -100,15 +124,16 @@
       align-items: center;
       gap: 10px;
       padding: 10px 16px;
-      background: color-mix(in srgb, var(--bg) 82%, transparent);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
       border-bottom: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 var(--glow);
     }
     .brand-mark {
       width: 36px; height: 36px;
       border-radius: 11px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      background: var(--accent);
       display: grid; place-items: center;
       flex: 0 0 auto;
     }
@@ -125,20 +150,19 @@
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      font-size: 13px; font-weight: 600;
+      font-size: 13px; font-weight: var(--fw-label);
       cursor: pointer;
     }
-    .icon-btn:active { transform: scale(.96); }
     .icon-btn svg { width: 18px; height: 18px; }
 
-    /* ---- panels ---- */
+    /* ---- 内容面板 ---- */
     main { padding: 14px 16px 24px; }
     .panel { display: none; }
     .panel.active { display: block; }
-    .panel-title { margin: 4px 0 12px; font-size: 20px; font-weight: 750; }
+    .panel-title { margin: 4px 0 12px; font-size: 20px; font-weight: var(--fw-title); letter-spacing: .002em; }
     .hint { color: var(--muted); font-size: 13px; margin: 2px 0 12px; }
 
-    /* ---- chips ---- */
+    /* ---- 筛选胶囊 ---- */
     .chips {
       display: flex; flex-wrap: wrap; gap: 8px;
       margin-bottom: 14px;
@@ -150,7 +174,7 @@
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text-2);
-      font-size: 13px; font-weight: 600;
+      font-size: 13px; font-weight: var(--fw-label);
       cursor: pointer;
     }
     .chip.active {
@@ -158,9 +182,8 @@
       border-color: var(--accent);
       color: var(--on-accent);
     }
-    .chip.ent.active { background: var(--accent-2); border-color: var(--accent-2); }
 
-    /* ---- bento cards ---- */
+    /* ---- 卡片：纯平哑光 + hairline 边框 + 克制留白 ---- */
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -172,6 +195,8 @@
     }
     .card.clickable { cursor: pointer; }
     .card.clickable:active { transform: scale(.985); }
+    .card.read { opacity: .88; }
+    .card.read .title { color: var(--muted); }
     .card .thumb {
       width: 100%; height: 150px;
       object-fit: cover;
@@ -180,17 +205,26 @@
       background: var(--surface-2);
       display: block;
     }
-    .card .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-    .pill {
-      display: inline-flex; align-items: center;
-      min-height: 24px; padding: 0 9px;
-      border-radius: 8px;
-      font-size: 11px; font-weight: 700;
-      background: var(--accent-soft); color: var(--accent);
+    [data-theme="dark"] .card .thumb { filter: brightness(.92); }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]):not([data-theme="dark"]) .card .thumb { filter: brightness(.92); }
     }
-    .pill.ent { background: var(--ent-soft); color: var(--ent-fg); }
-    .pill.neutral { background: var(--surface-2); color: var(--text-2); }
-    .card .title { font-size: 16px; font-weight: 700; line-height: 1.4; margin: 0 0 6px; }
+
+    .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .site-icon { width: 18px; height: 18px; color: var(--muted); flex: 0 0 auto; }
+    .card-head .src {
+      font-size: 12.5px; font-weight: var(--fw-label); color: var(--text-2);
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .card-head .time { font-size: 12px; color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+    .card-head .cat {
+      margin-left: auto; flex: 0 0 auto;
+      font-size: 11px; color: var(--text-2);
+      background: var(--surface-2);
+      border-radius: 7px; padding: 2px 8px; min-height: 22px;
+      display: inline-flex; align-items: center; white-space: nowrap;
+    }
+    .card .title { font-size: 16px; font-weight: var(--fw-title); line-height: 1.4; margin: 0 0 6px; }
     .card .oneliner { font-size: 13.5px; color: var(--text-2); margin: 0 0 10px; }
     .card .meta-row {
       display: flex; align-items: center; gap: 8px;
@@ -198,8 +232,9 @@
     }
     .score {
       font-variant-numeric: tabular-nums;
-      font-weight: 700; color: var(--accent);
+      font-weight: var(--fw-title); color: var(--accent);
     }
+    .read-tag { color: var(--muted); }
 
     .empty {
       padding: 28px 18px;
@@ -211,8 +246,27 @@
       background: var(--surface);
     }
 
-    /* ---- forms ---- */
-    label { display: block; font-size: 12px; color: var(--text-2); margin: 0 0 6px; font-weight: 600; }
+    /* ---- 105° 柔光渐变骨架屏（>250ms 才显露） ---- */
+    .skeleton .sk-thumb {
+      height: 96px; border-radius: 12px; margin-bottom: 12px;
+    }
+    .skeleton .sk-line {
+      height: 12px; border-radius: 7px; margin-bottom: 10px;
+    }
+    .skeleton .sk-line.w80 { width: 80%; }
+    .skeleton .sk-line.w50 { width: 50%; }
+    .skeleton .sk-thumb, .skeleton .sk-line {
+      background: linear-gradient(105deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%);
+      background-size: 200% 100%;
+      animation: sk-pulse 1.4s ease-in-out infinite;
+    }
+    @keyframes sk-pulse {
+      0% { background-position: 120% 0; }
+      100% { background-position: -80% 0; }
+    }
+
+    /* ---- 表单 ---- */
+    label { display: block; font-size: 12px; color: var(--text-2); margin: 0 0 6px; font-weight: var(--fw-label); }
     textarea, input[type="text"], input[type="url"], input[type="password"] {
       width: 100%;
       padding: 12px;
@@ -242,9 +296,9 @@
       min-height: 50px;
       border: 0;
       border-radius: 14px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      color: #fff;
-      font-size: 16px; font-weight: 700;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 16px; font-weight: var(--fw-title);
       cursor: pointer;
     }
     .primary-btn:active { transform: scale(.98); }
@@ -257,7 +311,7 @@
       border-radius: 12px;
       background: var(--surface-2);
       color: var(--text);
-      font-size: 14px; font-weight: 600;
+      font-size: 14px; font-weight: var(--fw-label);
       margin-bottom: 10px;
       cursor: pointer;
     }
@@ -268,7 +322,7 @@
       border-radius: 12px;
       background: transparent;
       color: var(--danger);
-      font-size: 14px; font-weight: 600;
+      font-size: 14px; font-weight: var(--fw-label);
       margin-bottom: 10px;
       cursor: pointer;
     }
@@ -278,9 +332,9 @@
     .status.err { color: var(--danger); }
 
     .section-card { margin-bottom: 16px; }
-    .section-card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+    .section-card h3 { margin: 0 0 10px; font-size: 14px; font-weight: var(--fw-title); }
 
-    /* ---- queue ---- */
+    /* ---- 离线队列 ---- */
     .queue-item {
       display: flex; align-items: center; gap: 10px;
       padding: 10px 12px;
@@ -301,12 +355,14 @@
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      font-size: 12px; font-weight: 600;
+      font-size: 12px; font-weight: var(--fw-label);
       cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     }
     .q-btn.del { color: var(--danger); }
+    .q-btn svg { width: 15px; height: 15px; }
 
-    /* ---- timeline ---- */
+    /* ---- 时间线 ---- */
     .timeline { position: relative; padding-left: 18px; }
     .timeline::before {
       content: "";
@@ -322,29 +378,36 @@
     }
     .tl-item.prep .tl-dot {
       background: transparent;
-      border: 2px dashed var(--accent-2);
+      border: 2px dashed var(--accent);
       width: 12px; height: 12px;
     }
     .tl-item .card { margin-bottom: 0; }
     .tl-kind {
-      font-size: 11px; font-weight: 700;
+      font-size: 11px; font-weight: var(--fw-label);
       padding: 2px 8px; border-radius: 7px;
       display: inline-block; margin-bottom: 6px;
-      background: var(--accent-soft); color: var(--accent);
+      background: var(--surface-2); color: var(--text-2);
     }
-    .tl-item.prep .tl-kind { background: var(--surface-2); color: var(--accent-2); }
-    .tl-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .tl-meta {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 12.5px; color: var(--text-2);
+      margin-top: 6px;
+    }
+    .tl-meta svg { width: 14px; height: 14px; color: var(--muted); flex: 0 0 auto; }
+    .tl-meta span { min-width: 0; }
 
-    /* ---- bottom sheet ---- */
+    /* ---- 半屏底部 Action Sheet（毛玻璃 + 微光） ---- */
     #sheet-backdrop {
       position: fixed; inset: 0; z-index: 40;
-      background: rgba(0, 0, 0, .45);
+      background: rgba(0, 0, 0, .4);
       display: none;
     }
     #sheet-backdrop.open { display: block; }
     #detail-sheet {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 41;
-      background: var(--surface);
+      background: var(--glass-strong);
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
       border-radius: 22px 22px 0 0;
       border-top: 1px solid var(--border);
       padding: 14px 16px calc(20px + var(--safe-bottom));
@@ -360,55 +423,138 @@
       margin: 0 auto 14px;
     }
     .sheet-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-    .sheet-head h2 { flex: 1 1 auto; margin: 0; font-size: 17px; font-weight: 700; line-height: 1.35; }
+    .sheet-head h2 { flex: 1 1 auto; margin: 0; font-size: 17px; font-weight: var(--fw-title); line-height: 1.35; }
     .sheet-close {
       min-width: 44px; min-height: 44px;
       border-radius: 12px; border: 1px solid var(--border);
       background: var(--surface-2); color: var(--text);
       font-size: 16px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
     }
+    .sheet-close svg { width: 18px; height: 18px; }
     .sheet-body { font-size: 14px; color: var(--text-2); }
     .sheet-body .row { margin-bottom: 8px; }
     .sheet-body .k { color: var(--muted); font-size: 12px; }
     .sheet-link {
-      display: inline-flex; align-items: center; justify-content: center;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       min-height: 46px; padding: 0 16px;
       margin-top: 8px;
       border-radius: 12px;
       background: var(--accent); color: var(--on-accent);
-      font-size: 15px; font-weight: 700; text-decoration: none;
+      font-size: 15px; font-weight: var(--fw-title); text-decoration: none;
     }
+    .sheet-link svg { width: 16px; height: 16px; }
+    .sheet-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .sheet-action {
+      flex: 1 1 0;
+      min-height: 46px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px; font-weight: var(--fw-label);
+      cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .sheet-action svg { width: 16px; height: 16px; }
 
-    /* ---- tabbar ---- */
+    /* ---- 底部 Tab Bar（毛玻璃） ---- */
     nav.tabbar {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
       padding: 6px 10px calc(6px + var(--safe-bottom));
-      background: color-mix(in srgb, var(--surface) 92%, transparent);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
       border-top: 1px solid var(--border);
     }
     nav.tabbar button {
       min-height: 48px;
       border: 0; border-radius: 12px;
       background: transparent; color: var(--muted);
-      font-size: 12px; font-weight: 600;
+      font-size: 12px; font-weight: var(--fw-label);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
       cursor: pointer;
     }
     nav.tabbar button svg { width: 22px; height: 22px; }
     nav.tabbar button.active { background: var(--accent-soft); color: var(--accent); }
 
+    /* ---- 5 秒毛玻璃 Undo 浮条 ---- */
+    #undo-bar {
+      position: fixed; left: 12px; right: 12px;
+      bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 10px);
+      z-index: 32;
+      display: none;
+      align-items: center; gap: 12px;
+      padding: 8px 8px 8px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: var(--glass-strong);
+      backdrop-filter: blur(18px) saturate(1.2);
+      -webkit-backdrop-filter: blur(18px) saturate(1.2);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    #undo-bar.open { display: flex; }
+    .undo-ic { width: 18px; height: 18px; color: var(--accent); flex: 0 0 auto; }
+    #undo-msg { flex: 1 1 auto; font-size: 13.5px; color: var(--text-2); min-width: 0; }
+    .undo-btn {
+      min-height: 44px; min-width: 64px;
+      border: 0; border-radius: 11px;
+      background: var(--accent); color: var(--on-accent);
+      font-size: 14px; font-weight: var(--fw-label);
+      cursor: pointer; flex: 0 0 auto;
+    }
+    #undo-progress {
+      position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+      background: var(--accent);
+      transform-origin: left center;
+      animation: undo-shrink 5s linear forwards;
+    }
+    @keyframes undo-shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+    /* ---- 无障碍降级 ---- */
+    @media (prefers-reduced-transparency: reduce) {
+      header.appbar, nav.tabbar, #detail-sheet, #undo-bar {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        background: var(--surface);
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; }
+      * { transition: none !important; animation: none !important; }
     }
   </style>
 </head>
 <body>
+  <!-- 原厂内联 SVG 图标库（站点 + 细线 UI，单色 currentColor） -->
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <defs>
+      <!-- 站点图标 -->
+      <symbol id="ic-douyin" viewBox="0 0 24 24"><path fill="currentColor" d="M19 3v9.06a3.5 3.5 0 1 1-1-2.46V6.4L8 8.06v8.44a3.5 3.5 0 1 1-1-2.46V7.35L19 3Z"/></symbol>
+      <symbol id="ic-bilibili" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5.5" width="19" height="13" rx="3.5"/><path d="M8.5 3.2 12 5.5l3.5-2.3"/><path d="M7.4 9.6h2.2M14.4 9.6h2.2"/></g></symbol>
+      <symbol id="ic-xiaohongshu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8 4 4.5 4.5v12c3.5-.5 6 .5 7.5 2.5 1.5-2 4-3 7.5-2.5v-12C16 4 13.5 5 12 6.5Z"/><path d="M12 6.5v12.5"/></g></symbol>
+      <symbol id="ic-wechat" viewBox="0 0 24 24"><g><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V5Z"/><circle cx="9" cy="9" r="1" fill="currentColor"/><circle cx="15" cy="9" r="1" fill="currentColor"/></g></symbol>
+      <symbol id="ic-zhihu" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.6 2.6 0 1 1 3.5 2.4c-.6.3-.9.8-.9 1.6"/><circle cx="12" cy="16.5" r="1" fill="currentColor"/></g></symbol>
+      <symbol id="ic-youtube" viewBox="0 0 24 24"><g><rect x="2.5" y="6" width="19" height="12" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.2 9.2v5.6l4.8-2.8-4.8-2.8Z" fill="currentColor"/></g></symbol>
+      <symbol id="ic-x" viewBox="0 0 24 24"><path fill="currentColor" d="M3.5 3h5l3.6 4.8L15.9 3h4.6l-6.7 7.7L21 21h-5l-3.9-5.2L8.1 21H3.5l7-8L3.5 3Z"/></symbol>
+      <symbol id="ic-facebook" viewBox="0 0 24 24"><path fill="currentColor" d="M14.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5H17.4V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.4-4 4v2.2H8.5v3H11v7h3.5Z"/></symbol>
+      <symbol id="ic-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></g></symbol>
+      <!-- 细线 UI 图标 -->
+      <symbol id="ic-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="ic-archive" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></g></symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12.5l5 5L20 6.5"/></symbol>
+      <symbol id="ic-undo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-6.7L3 13"/></g></symbol>
+      <symbol id="ic-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></g></symbol>
+      <symbol id="ic-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></g></symbol>
+      <symbol id="ic-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6.5-5.3-6.5-10a6.5 6.5 0 0 1 13 0C18.5 15.7 12 21 12 21Z"/><circle cx="12" cy="11" r="2.2"/></g></symbol>
+      <symbol id="ic-external" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5h5v5"/><path d="M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></g></symbol>
+    </defs>
+  </svg>
+
   <header class="appbar">
     <div class="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="2" stroke-linecap="round">
         <rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect>
         <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect>
         <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
@@ -437,7 +583,7 @@
         <button class="chip" type="button" data-cat="商业与财经">商业与财经</button>
         <button class="chip" type="button" data-cat="生活与健康">生活与健康</button>
         <button class="chip" type="button" data-cat="视野与人文">视野与人文</button>
-        <button class="chip ent" type="button" data-cat="娱乐与休闲预览">娱乐 · 隔离</button>
+        <button class="chip" type="button" data-cat="娱乐与休闲预览">娱乐 · 隔离</button>
       </div>
       <div id="feed-list"></div>
     </section>
@@ -454,7 +600,7 @@
           <input id="cap-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" />
         </div>
         <button class="primary-btn" type="button" id="btn-capture">投递到知枢</button>
-        <div id="capture-status" class="status"></div>
+        <div id="capture-status" class="status" aria-live="polite"></div>
       </div>
       <div class="card">
         <h3>离线待重试队列（<span id="queue-count">0</span>）</h3>
@@ -480,7 +626,7 @@
         <input id="api-token" type="password" placeholder="仅保存在本机 Safari localStorage" autocomplete="off" />
         <button class="primary-btn" type="button" id="btn-save-cfg">保存配置</button>
         <button class="secondary-btn" type="button" id="btn-test-conn">测试连接（GET /api/health）</button>
-        <div id="cfg-status" class="status"></div>
+        <div id="cfg-status" class="status" aria-live="polite"></div>
       </div>
       <div class="card section-card">
         <h3>视觉主题</h3>
@@ -509,7 +655,7 @@
       日程
     </button>
     <button type="button" data-tab="settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
       设置
     </button>
   </nav>
@@ -520,21 +666,34 @@
     <div class="sheet-grab"></div>
     <div class="sheet-head">
       <h2 id="sheet-title"></h2>
-      <button class="sheet-close" type="button" id="sheet-close" aria-label="关闭">✕</button>
+      <button class="sheet-close" type="button" id="sheet-close" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-close"></use></svg>
+      </button>
     </div>
     <div class="sheet-body" id="sheet-body"></div>
+  </div>
+
+  <!-- 5 秒毛玻璃 Undo 浮条 -->
+  <div id="undo-bar" role="status" aria-live="polite">
+    <svg class="undo-ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-undo"></use></svg>
+    <span id="undo-msg"></span>
+    <button class="undo-btn" type="button" id="undo-undo">撤销</button>
+    <span id="undo-progress"></span>
   </div>
 
   <script>
     "use strict";
     const $ = (s) => document.querySelector(s);
     const $$ = (s) => Array.from(document.querySelectorAll(s));
+    const SVG_NS = "http://www.w3.org/2000/svg";
 
     /* ---------- storage keys (keep compatible with prior build) ---------- */
     const K_URL = "khub_worker_url";
     const K_TOK = "khub_api_token";
     const K_THEME = "khub_theme";
     const K_QUEUE = "khub_pending_queue";
+    const K_READ = "khub_read_feed";
+    const K_HIDDEN = "khub_hidden_feed";
 
     const ENT_CATEGORY = "娱乐与休闲预览";
     const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -570,11 +729,61 @@
       if (text !== undefined) node.textContent = text;
       return node;
     }
+    function iconSvg(id, cls) {
+      const svg = document.createElementNS(SVG_NS, "svg");
+      svg.setAttribute("aria-hidden", "true");
+      if (cls) svg.setAttribute("class", cls);
+      svg.setAttribute("viewBox", "0 0 24 24");
+      const use = document.createElementNS(SVG_NS, "use");
+      use.setAttribute("href", "#" + id);
+      svg.appendChild(use);
+      return svg;
+    }
     function safeOpen(rawUrl) {
       const u = String(rawUrl || "").trim();
       if (/^https?:\/\//i.test(u)) {
         window.open(u, "_blank", "noopener,noreferrer");
       }
+    }
+    function loadJsonSet(key) {
+      try {
+        const v = JSON.parse(localStorage.getItem(key) || "[]");
+        return Array.isArray(v) ? v : [];
+      } catch (_) {
+        return [];
+      }
+    }
+    function saveJsonSet(key, arr) {
+      localStorage.setItem(key, JSON.stringify(arr));
+    }
+
+    /* ---------- 站点图标 / 标签映射（单色，无彩色徽章） ---------- */
+    function siteIcon(platform) {
+      const p = String(platform || "").toLowerCase();
+      if (/douyin|抖音/.test(p)) return "ic-douyin";
+      if (/bilibili|b站|哔哩/.test(p)) return "ic-bilibili";
+      if (/小红书|xiaohongshu|xhs|\bred\b/.test(p)) return "ic-xiaohongshu";
+      if (/wechat|weixin|微信|公众号/.test(p)) return "ic-wechat";
+      if (/zhihu|知乎/.test(p)) return "ic-zhihu";
+      if (/youtube|youtu/.test(p)) return "ic-youtube";
+      if (/twitter|推特|\bx\b/.test(p)) return "ic-x";
+      if (/facebook|\bfb\b/.test(p)) return "ic-facebook";
+      return "ic-globe";
+    }
+    function platformLabel(platform) {
+      const p = String(platform || "").trim();
+      if (!p) return "";
+      const map = {
+        "抖音": "抖音", "douyin": "抖音",
+        "哔哩哔哩": "B站", "bilibili": "B站", "b站": "B站",
+        "小红书": "小红书", "xiaohongshu": "小红书",
+        "微信": "微信", "公众号": "公众号", "wechat": "微信",
+        "知乎": "知乎", "zhihu": "知乎",
+        "youtube": "YouTube",
+        "x": "X", "twitter": "X",
+        "facebook": "Facebook",
+      };
+      return map[p.toLowerCase()] || p.slice(0, 12);
     }
 
     /* ---------- theme ---------- */
@@ -624,6 +833,35 @@
       }
     }
 
+    /* ---------- 骨架屏（>250ms 才显露） ---------- */
+    const skeletonTimers = new Map();
+    function skeletonEl() {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < 3; i++) {
+        const c = el("div", "card skeleton");
+        c.appendChild(el("div", "sk-thumb"));
+        c.appendChild(el("div", "sk-line w80"));
+        c.appendChild(el("div", "sk-line"));
+        c.appendChild(el("div", "sk-line w50"));
+        frag.appendChild(c);
+      }
+      return frag;
+    }
+    function showSkeleton(box) {
+      clearTimeout(skeletonTimers.get(box));
+      box.setAttribute("aria-busy", "true");
+      box.textContent = "";
+      skeletonTimers.set(box, setTimeout(() => {
+        box.textContent = "";
+        box.appendChild(skeletonEl());
+      }, 250));
+    }
+    function clearSkeleton(box) {
+      clearTimeout(skeletonTimers.get(box));
+      skeletonTimers.delete(box);
+      box.removeAttribute("aria-busy");
+    }
+
     /* ---------- tab switching ---------- */
     function switchTab(name) {
       $$(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
@@ -640,14 +878,21 @@
     function renderFeed() {
       const box = $("#feed-list");
       box.textContent = "";
-      const items = feedData.filter((it) => !feedFilter || (it.category || "") === feedFilter);
-      if (!items.length) {
+      const hidden = loadJsonSet(K_HIDDEN);
+      const read = loadJsonSet(K_READ);
+      const visible = feedData.filter((it) =>
+        (!feedFilter || (it.category || "") === feedFilter) &&
+        !hidden.includes(String(it.id))
+      );
+      if (!visible.length) {
         box.appendChild(el("div", "empty", "暂无速读卡片。可在桌面端推送快照，或先完成一次投递。"));
         return;
       }
       revokeObjectUrls();
-      items.forEach((it) => {
-        const card = el("div", "card clickable");
+      visible.forEach((it) => {
+        const id = String(it.id);
+        const isRead = read.includes(id);
+        const card = el("div", "card clickable" + (isRead ? " read" : ""));
 
         if (it.thumb_url) {
           const img = el("img", "thumb");
@@ -661,23 +906,22 @@
           });
         }
 
-        const pillRow = el("div", "pill-row");
-        const cat = it.category || "未分类";
-        const isEnt = cat === ENT_CATEGORY;
-        pillRow.appendChild(el("span", "pill" + (isEnt ? " ent" : ""), cat));
-        const platform = it.platform ? (String(it.platform).toUpperCase().slice(0, 6)) : "";
-        if (platform) pillRow.appendChild(el("span", "pill neutral", platform));
-        if (it.source_sub) pillRow.appendChild(el("span", "pill neutral", String(it.source_sub)));
-        card.appendChild(pillRow);
+        const head = el("div", "card-head");
+        head.appendChild(iconSvg(siteIcon(it.platform), "site-icon"));
+        const pl = platformLabel(it.platform);
+        const sub = it.source_sub ? (" · " + it.source_sub) : "";
+        head.appendChild(el("span", "src", (pl || "来源") + sub));
+        const t = fmtTime(it.updated_at);
+        if (t) head.appendChild(el("span", "time", t));
+        head.appendChild(el("span", "cat", it.category || "未分类"));
+        card.appendChild(head);
 
         card.appendChild(el("div", "title", it.title || "（无标题）"));
         if (it.one_liner) card.appendChild(el("div", "oneliner", it.one_liner));
 
         const meta = el("div", "meta-row");
-        const score = el("span", "score", "密度 " + (it.density_score != null ? it.density_score : "—"));
-        meta.appendChild(score);
-        const t = fmtTime(it.updated_at);
-        if (t) meta.appendChild(el("span", "", t));
+        meta.appendChild(el("span", "score", "密度 " + (it.density_score != null ? it.density_score : "—")));
+        if (isRead) meta.appendChild(el("span", "read-tag", "已读"));
         card.appendChild(meta);
 
         card.addEventListener("click", () => openDetail(it));
@@ -689,22 +933,51 @@
       const { url, token } = cfg();
       const box = $("#feed-list");
       if (!url || !token) {
+        clearSkeleton(box);
         box.textContent = "";
         box.appendChild(el("div", "empty", "请先在「设置」填入 Relay URL 与 API Token。"));
         return;
       }
-      box.textContent = "";
-      box.appendChild(el("div", "empty", "加载中…"));
+      showSkeleton(box);
       try {
         const res = await fetch(url + "/api/mobile/feed", { headers: authHeaders(token) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.status);
         feedData = data.items || data.results || [];
+        clearSkeleton(box);
         renderFeed();
       } catch (e) {
+        clearSkeleton(box);
         box.textContent = "";
         box.appendChild(el("div", "empty", "加载失败：" + (e.message || "网络异常")));
       }
+    }
+
+    /* ---------- 乐观操作：已读 / 归档 ---------- */
+    function toggleRead(it) {
+      const id = String(it.id);
+      const read = loadJsonSet(K_READ);
+      const wasRead = read.includes(id);
+      saveJsonSet(K_READ, wasRead ? read.filter((x) => x !== id) : read.concat([id]));
+      renderFeed();
+      closeDetail();
+      if (!wasRead) {
+        showUndo("已标为已读", () => {
+          saveJsonSet(K_READ, loadJsonSet(K_READ).filter((x) => x !== id));
+          renderFeed();
+        });
+      }
+    }
+    function archiveItem(it) {
+      const id = String(it.id);
+      const hidden = loadJsonSet(K_HIDDEN);
+      saveJsonSet(K_HIDDEN, hidden.concat([id]));
+      renderFeed();
+      closeDetail();
+      showUndo("已归档该卡片", () => {
+        saveJsonSet(K_HIDDEN, loadJsonSet(K_HIDDEN).filter((x) => x !== id));
+        renderFeed();
+      });
     }
 
     /* ---------- detail sheet ---------- */
@@ -727,21 +1000,64 @@
       addRow("更新时间", it.updated_at ? fmtTime(it.updated_at) : "");
       const url = String(it.source_url || "").trim();
       if (/^https?:\/\//i.test(url)) {
-        const a = el("a", "sheet-link", "打开原始链接 ↗");
+        const a = el("a", "sheet-link", "");
         a.href = url;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
+        a.appendChild(iconSvg("ic-external"));
+        a.appendChild(document.createTextNode(" 打开原始链接"));
         a.addEventListener("click", (ev) => { ev.preventDefault(); safeOpen(url); });
         body.appendChild(a);
       } else if (url) {
         addRow("原始链接（仅允许 http/https 打开）", url);
       }
+
+      const id = String(it.id);
+      if (id !== "undefined") {
+        const actions = el("div", "sheet-actions");
+        const isRead = loadJsonSet(K_READ).includes(id);
+        const readBtn = el("button", "sheet-action", "");
+        readBtn.type = "button";
+        readBtn.appendChild(iconSvg(isRead ? "ic-archive" : "ic-check"));
+        readBtn.appendChild(document.createTextNode(isRead ? "取消已读" : "标为已读"));
+        readBtn.addEventListener("click", () => toggleRead(it));
+        const archiveBtn = el("button", "sheet-action", "");
+        archiveBtn.type = "button";
+        archiveBtn.appendChild(iconSvg("ic-archive"));
+        archiveBtn.appendChild(document.createTextNode("归档"));
+        archiveBtn.addEventListener("click", () => archiveItem(it));
+        actions.appendChild(readBtn);
+        actions.appendChild(archiveBtn);
+        body.appendChild(actions);
+      }
+
       $("#sheet-backdrop").classList.add("open");
       $("#detail-sheet").classList.add("open");
     }
     function closeDetail() {
       $("#sheet-backdrop").classList.remove("open");
       $("#detail-sheet").classList.remove("open");
+    }
+
+    /* ---------- 5 秒毛玻璃 Undo 浮条 ---------- */
+    let undoTimer = null;
+    let undoRevert = null;
+    function showUndo(msg, revert) {
+      $("#undo-msg").textContent = msg;
+      undoRevert = revert || null;
+      const bar = $("#undo-bar");
+      bar.classList.add("open");
+      const prog = $("#undo-progress");
+      prog.style.animation = "none";
+      void prog.offsetWidth;
+      prog.style.animation = "";
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(hideUndo, 5000);
+    }
+    function hideUndo() {
+      clearTimeout(undoTimer);
+      undoRevert = null;
+      $("#undo-bar").classList.remove("open");
     }
 
     /* ---------- CAPTURE + offline queue ---------- */
@@ -795,9 +1111,24 @@
         const retry = el("button", "q-btn", "重发");
         retry.type = "button";
         retry.addEventListener("click", () => sendQueueItem(item, true));
-        const del = el("button", "q-btn del", "删除");
+        const del = el("button", "q-btn del", "");
         del.type = "button";
-        del.addEventListener("click", () => removeFromQueue(item.id));
+        del.setAttribute("aria-label", "删除该离线项");
+        del.appendChild(iconSvg("ic-trash"));
+        del.addEventListener("click", () => {
+          const before = loadQueue();
+          const idx = before.findIndex((i) => i.id === item.id);
+          const removed = before[idx];
+          saveQueue(before.filter((i) => i.id !== item.id));
+          renderQueue();
+          showUndo("已移除离线项", () => {
+            const cur = loadQueue();
+            const at = Math.max(0, Math.min(idx, cur.length));
+            cur.splice(at, 0, removed);
+            saveQueue(cur);
+            renderQueue();
+          });
+        });
         actions.appendChild(retry);
         actions.appendChild(del);
         row.appendChild(actions);
@@ -900,7 +1231,7 @@
       } catch (e) {
         const offline = !e.status || e.status >= 500;
         if (offline) {
-          const item = { id: "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7), text, url: "", imageDataUrl: null, imageName: null, createdAt: Date.now() };
+          const item = { id: "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7), text: text, url: "", imageDataUrl: null, imageName: null, createdAt: Date.now() };
           if (file) {
             try {
               item.imageDataUrl = await new Promise((resolve, reject) => {
@@ -922,6 +1253,25 @@
           setStatus(statusEl, "投递失败：" + e.message, "err");
         }
       }
+    }
+
+    /* ---------- 500ms 中文输入法 compositionend 防误触护栏 ---------- */
+    let isComposing = false;
+    let lastCompositionEnd = 0;
+    function composingRecent() {
+      return isComposing || (Date.now() - lastCompositionEnd) < 500;
+    }
+    function attachCompositionGuard(selector, onEnter) {
+      const input = $(selector);
+      if (!input) return;
+      input.addEventListener("compositionstart", () => { isComposing = true; });
+      input.addEventListener("compositionend", () => { isComposing = false; lastCompositionEnd = Date.now(); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          if (composingRecent()) { e.preventDefault(); return; }
+          if (onEnter) { e.preventDefault(); onEnter(); }
+        }
+      });
     }
 
     /* ---------- SCHEDULE + ICS ---------- */
@@ -997,8 +1347,18 @@
         card.appendChild(el("span", "tl-kind", it.kind === "prep_task" ? "前置准备" : "正式日程"));
         card.appendChild(el("div", "title", it.title || "（无标题）"));
         const time = it.start_at ? fmtTime(it.start_at) : "";
-        if (time) card.appendChild(el("div", "tl-time", "⏱ " + time));
-        if (it.location) card.appendChild(el("div", "oneliner", "📍 " + it.location));
+        if (time) {
+          const r = el("div", "tl-meta");
+          r.appendChild(iconSvg("ic-clock"));
+          r.appendChild(el("span", "", time));
+          card.appendChild(r);
+        }
+        if (it.location) {
+          const r = el("div", "tl-meta");
+          r.appendChild(iconSvg("ic-pin"));
+          r.appendChild(el("span", "", it.location));
+          card.appendChild(r);
+        }
         if (it.evidence_quote) card.appendChild(el("div", "oneliner", "依据：" + it.evidence_quote));
         wrap.appendChild(card);
         box.appendChild(wrap);
@@ -1009,19 +1369,21 @@
       const { url, token } = cfg();
       const box = $("#sched-list");
       if (!url || !token) {
+        clearSkeleton(box);
         box.textContent = "";
         box.appendChild(el("div", "empty", "请先在「设置」填入 Relay URL 与 API Token。"));
         return;
       }
-      box.textContent = "";
-      box.appendChild(el("div", "empty", "加载中…"));
+      showSkeleton(box);
       try {
         const res = await fetch(url + "/api/mobile/schedule", { headers: authHeaders(token) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.status);
         const items = data.items || data.results || [];
+        clearSkeleton(box);
         renderSchedule(items);
       } catch (e) {
+        clearSkeleton(box);
         box.textContent = "";
         box.appendChild(el("div", "empty", "加载失败：" + (e.message || "网络异常")));
       }
@@ -1090,9 +1452,11 @@
     });
     $("#btn-test-conn").addEventListener("click", testConnection);
     $("#btn-clear-drafts").addEventListener("click", () => {
-      saveQueue([]);
-      renderQueue();
-      setStatus($("#capture-status"), "已清空离线草稿队列", "ok");
+      if (window.confirm("确认清空全部离线草稿队列？此操作不可撤销。")) {
+        saveQueue([]);
+        renderQueue();
+        setStatus($("#capture-status"), "已清空离线草稿队列", "ok");
+      }
     });
     $("#btn-clear-images").addEventListener("click", () => {
       revokeObjectUrls();
@@ -1101,6 +1465,16 @@
 
     $("#sheet-close").addEventListener("click", closeDetail);
     $("#sheet-backdrop").addEventListener("click", closeDetail);
+    $("#undo-undo").addEventListener("click", () => {
+      const r = undoRevert;
+      hideUndo();
+      if (r) r();
+    });
+
+    /* ---------- 输入法护栏 & 回车投递 ---------- */
+    attachCompositionGuard("#cap-text", submitCapture);
+    attachCompositionGuard("#worker-url");
+    attachCompositionGuard("#api-token");
 
     /* ---------- init ---------- */
     $("#worker-url").value = localStorage.getItem(K_URL) || "";
