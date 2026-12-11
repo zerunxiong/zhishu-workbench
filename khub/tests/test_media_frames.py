@@ -77,9 +77,14 @@ class MediaFramesTests(unittest.TestCase):
         Image.new("RGB", (200, 100), "blue").save(original)
         raw_bytes = original.read_bytes()
 
-        with patch.object(media, "urlopen", side_effect=[io.BytesIO(raw_bytes), io.BytesIO(raw_bytes)]) as get, patch.object(
-            media.features, "check", return_value=False
-        ):
+        def _fake_dns(host, *args, **kwargs):
+            if host in ("mmbiz.qpic.cn", "sns-img-qc.xhscdn.com"):
+                return [(media.socket.AF_INET, media.socket.SOCK_STREAM, 6, "", ("183.3.226.35", 0))]
+            raise OSError(f"unexpected DNS lookup: {host}")
+
+        with patch.object(media.socket, "getaddrinfo", side_effect=_fake_dns), patch.object(
+            media, "urlopen", side_effect=[io.BytesIO(raw_bytes), io.BytesIO(raw_bytes)]
+        ) as get, patch.object(media.features, "check", return_value=False):
             items = media.persist_record_images(
                 [
                     str(original),
