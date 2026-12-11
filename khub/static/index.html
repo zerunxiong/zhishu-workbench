@@ -81,6 +81,15 @@
       <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
       <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+      <symbol id="b-douyin" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M14 2h3c.4 2.7 2 4.5 5 5v3.5a9 9 0 0 1-5-1.8v7.2a6.5 6.5 0 1 1-7-6.5v3.5a3 3 0 1 0 4 3z"/></symbol>
+      <symbol id="b-bilibili" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="4"/><path d="m7 3 4 4m6-4-4 4m-7 6 3-1m6 0 3 1m-8 3q2 2 4 0"/></symbol>
+      <symbol id="b-xiaohongshu" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 3v18m4-18v8l2-2 2 2V3"/></symbol>
+      <symbol id="b-wechat" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 15a9 9 0 0 1-6 0l-4 2 1-4C-1 7 6 1 12 4q4 1 5 5"/><path fill="var(--surface-2)" d="M21 18l1 3-4-1c-8 2-12-6-6-10 7-4 14 2 9 8Z"/><path d="M7 8h.3m4 0h.3m3 5h.3m4 0h.3"/></symbol>
+      <symbol id="b-zhihu" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 3-3 5m2-2h7M8 6v7q0 5-5 8m0-9h9m-4 2 4 5m2-13h7v12h-4l-3 3z"/></symbol>
+      <symbol id="b-youtube" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path fill="currentColor" stroke="none" d="m10 8 6 4-6 4z"/></symbol>
+      <symbol id="b-x" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h4l14 18h-4zM20 3l-7 8M4 21l7-8"/></symbol>
+      <symbol id="b-facebook" viewBox="0 0 24 24" aria-hidden="true"><path stroke="none" fill="currentColor" d="M14 22v-9h3l.6-3.7H14V7.5c0-1.6.7-2.1 2-2.1h2V2.2l-2.8-.2c-3.4 0-5.2 2.1-5.2 5.3v2H7V13h3v9z"/></symbol>
+      <symbol id="b-web" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
     </defs>
   </svg>
 
@@ -178,7 +187,7 @@
           <div class="view-head">
             <div>
               <h1>知识总览</h1>
-              <p class="view-sub">一眼掌握库存、未读、待分拣与云中转；拖拽或粘贴即可收录新内容。</p>
+              <p class="view-sub">浏览馆藏，收录新内容。</p>
             </div>
             <div class="view-head-actions">
               <button class="btn btn-ghost" id="btn-brief-sync" type="button"><svg class="ic ic-sm"><use href="#i-refresh"/></svg><span>同步收藏夹</span></button>
@@ -232,7 +241,7 @@
           <div class="view-head">
             <div>
               <h1>搬运分拣台</h1>
-              <p class="view-sub">两段式分拣：先在预览里勾选，再批量入库沉淀。收藏夹、私信、书签先放这里，不会直接污染知识库。</p>
+              <p class="view-sub">勾选收藏或私信中的内容，批量入库。</p>
             </div>
             <div class="view-head-actions" id="tri-head-actions"></div>
           </div>
@@ -244,7 +253,7 @@
           <div class="view-head">
             <div>
               <h1>落地工作台</h1>
-              <p class="view-sub">左边读懂、拆步骤、收成果；右边让 AI 核查、拆解并多轮追问，把一条内容变成可交付的行动。</p>
+              <p class="view-sub">阅读原文，核查观点，整理行动步骤。</p>
             </div>
             <div class="view-head-actions" id="wb-head-actions"></div>
           </div>
@@ -256,7 +265,7 @@
           <div class="view-head">
             <div>
               <h1>群秘书与日程</h1>
-              <p class="view-sub">粘贴群聊记录，自动区分「正式日程」与「准备清单」，识别改期，并一键导出日历文件。群聊仅做只读解析。</p>
+              <p class="view-sub">从群聊提取日程和准备事项。</p>
             </div>
           </div>
           <div id="sec-root"></div>
@@ -267,7 +276,7 @@
           <div class="view-head">
             <div>
               <h1>专题 · GTD · 渠道</h1>
-              <p class="view-sub">落地看板、专题聚合、Mindwtr GTD、闲鱼监控，以及渠道授权与后台队列运维。</p>
+              <p class="view-sub">管理专题、任务和同步渠道。</p>
             </div>
           </div>
           <div class="tabs tabs-underline" id="tools-tabs" role="tablist" aria-label="工具分区"></div>
@@ -279,7 +288,7 @@
           <div class="view-head">
             <div>
               <h1>设置中心</h1>
-              <p class="view-sub">由后端 Schema 驱动，改动先校验再保存；密钥只写不读，导出默认脱敏。</p>
+              <p class="view-sub">分区保存配置，导出时自动隐藏密钥。</p>
             </div>
             <div class="view-head-actions" id="set-head-actions"></div>
           </div>
@@ -347,7 +356,7 @@
   </dialog>
 
   <!-- ============ 分类树管理 ============ -->
-  <dialog class="dlg dlg-wide" id="dlg-taxonomy" aria-labelledby="tx-title">
+  <dialog class="dlg dlg-wide dlg-drawer" id="dlg-taxonomy" aria-labelledby="tx-title">
     <div class="dlg-card">
       <header class="dlg-head"><h3 id="tx-title">分类树管理</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
       <div class="dlg-body">
@@ -368,7 +377,7 @@
   </dialog>
 
   <!-- ============ 单条记录分类归属 ============ -->
-  <dialog class="dlg" id="dlg-catpick" aria-labelledby="cp-title">
+  <dialog class="dlg dlg-drawer" id="dlg-catpick" aria-labelledby="cp-title">
     <div class="dlg-card">
       <header class="dlg-head"><h3 id="cp-title">调整分类归属</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
       <div class="dlg-body" id="cp-body"></div>

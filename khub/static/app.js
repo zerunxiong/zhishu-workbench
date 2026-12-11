@@ -21,18 +21,18 @@ const UNCATEGORIZED = "未分类";
 const DEFAULT_ENT_KEYWORDS = ["asmr", "纯卡点", "生日碎片", "搞笑"];
 
 const PLATFORM_BRAND = {
-  douyin: { name: "抖音", bg: "#161823", fg: "#FFFFFF", ch: "抖" },
-  bilibili: { name: "B站", bg: "#00A1D6", fg: "#06202B", ch: "B" },
-  xiaohongshu: { name: "小红书", bg: "#FF2442", fg: "#FFFFFF", ch: "书" },
-  zhihu: { name: "知乎", bg: "#0066FF", fg: "#FFFFFF", ch: "知" },
-  wechat: { name: "公众号", bg: "#07C160", fg: "#04230F", ch: "微" },
-  youtube: { name: "YouTube", bg: "#FF0000", fg: "#FFFFFF", ch: "Y" },
-  x: { name: "X", bg: "#0F1419", fg: "#FFFFFF", ch: "X" },
-  facebook: { name: "Facebook", bg: "#1877F2", fg: "#FFFFFF", ch: "f" },
-  web: { name: "网页", bg: "#64748B", fg: "#FFFFFF", ch: "网" },
-  local: { name: "本地", bg: "#475569", fg: "#FFFFFF", ch: "本" },
-  notice: { name: "群通知", bg: "#7C3AED", fg: "#FFFFFF", ch: "告" },
-  xianyu: { name: "闲鱼", bg: "#FFD400", fg: "#2B2400", ch: "闲" },
+  douyin: { name: "抖音" },
+  bilibili: { name: "B站" },
+  xiaohongshu: { name: "小红书" },
+  zhihu: { name: "知乎" },
+  wechat: { name: "公众号" },
+  youtube: { name: "YouTube" },
+  x: { name: "X" },
+  facebook: { name: "Facebook" },
+  web: { name: "网页" },
+  local: { name: "本地" },
+  notice: { name: "群通知" },
+  xianyu: { name: "闲鱼" },
 };
 
 const SOURCE_LABELS = {
@@ -248,9 +248,18 @@ function trustedSvg(markup) {
   t.innerHTML = markup.trim();
   return t.content.firstElementChild;
 }
-function icon(name, cls = "ic ic-sm") {
-  return trustedSvg(`<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`);
+function symbolIcon(id, cls) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#" + id);
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.append(use);
+  return svg;
 }
+function icon(name, cls = "ic ic-sm") { return symbolIcon("i-" + name, cls); }
 
 const ILLU = {
   feed: `<svg class="illu" viewBox="0 0 168 124" aria-hidden="true"><rect class="il-card il-back" x="34" y="20" width="100" height="72" rx="11" transform="rotate(-7 84 56)"/><rect class="il-card" x="30" y="26" width="108" height="76" rx="11"/><rect class="il-brand" x="41" y="37" width="38" height="26" rx="6"/><path class="il-stroke" d="M88 41h38M88 51h26M41 74h86M41 85h58"/><path class="il-spark" d="M140 18l2.6 6 6 2.6-6 2.6-2.6 6-2.6-6-6-2.6 6-2.6z"/></svg>`,
@@ -291,8 +300,10 @@ function skeletonCards(n = 4) {
 function spinner(label) { return h("span", { class: "spin-wrap" }, h("span", { class: "spin", "aria-hidden": "true" }), label ? h("span", {}, label) : null); }
 
 function brandChip(platform, size = "") {
-  const b = PLATFORM_BRAND[platform] || { name: platform || "未知", bg: "#64748B", fg: "#FFFFFF", ch: (platform || "?").slice(0, 1).toUpperCase() };
-  return h("span", { class: "brand-chip" + (size ? ` ${size}` : ""), style: { background: b.bg, color: b.fg }, title: b.name, "aria-label": b.name }, b.ch);
+  const name = platformName(platform);
+  const key = Object.hasOwn(PLATFORM_BRAND, platform) && !["local", "notice", "xianyu"].includes(platform) ? platform : "web";
+  const glyph = symbolIcon("b-" + key, "ic");
+  return h("span", { class: `brand-chip ${size}`, role: "img", title: name, "aria-label": name }, glyph);
 }
 function platformName(p) { return (PLATFORM_BRAND[p] || {}).name || p || "未知来源"; }
 function badge(text, cls = "", title) { return h("span", { class: `badge ${cls}`.trim(), title }, text); }
@@ -518,6 +529,7 @@ function toastError(e, retry) {
 
 /* 统一执行器：禁用按钮 + 忙碌态 + 错误统一人话提示 + 可选重试 */
 async function run(btn, fn, { ok, retry = true, busyText } = {}) {
+  if (btn?.classList.contains("is-busy")) return;
   const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.classList.add("is-busy"); if (busyText) btn.dataset.label = label; }
   try {
@@ -1160,7 +1172,7 @@ function renderAlerts(alerts) {
   const list = alerts || [];
   if (!list.length) { clear(box); return; }
   mount(box, list.map((a) => h("div", { class: `notice notice-${a.level === "warn" ? "warn" : "info"}` },
-    icon(a.level === "warn" ? "alert" : "info", "ic ic-sm"),
+    h("span", { class: "notice-dot", "aria-hidden": "true" }),
     h("span", { class: "notice-msg" }, a.message || ""),
     a.action_label ? h("button", {
       class: "btn btn-sm btn-ghost",
@@ -1196,6 +1208,8 @@ function renderHero() {
     .filter((x) => x.count > 0)
     .sort((a, b) => b.count - a.count);
   if (counts[UNCATEGORIZED]) catRows.push({ name: UNCATEGORIZED, color: "#94A3B8", count: Number(counts[UNCATEGORIZED]) });
+  const tones = ["#687789", "#919DAB", "#B6C0CB", "#788798", "#A2AEBB"];
+  catRows.forEach((row, i) => { row.color = tones[i % tones.length]; });
   const catSum = catRows.reduce((acc, r) => acc + r.count, 0) || 1;
 
   // Row 1: 4 x tile-s KPI 卡片（12 列 = 3 + 3 + 3 + 3）
@@ -1215,7 +1229,7 @@ function renderHero() {
       h("span", { class: "tile-ic tile-ic-ai" }, icon("spark", "ic ic-sm"))),
     h("div", { class: "kpi-val num" }, fmtNum(unreadCount)),
     h("div", { class: "kpi-meta" },
-      h("span", { class: "muted num" }, `GTD 聚焦 ${fmtNum(gtdCounts.focus || 0)} · 收集箱 ${fmtNum(gtdCounts.inbox || 0)}`)));
+      h("span", { class: "muted num" }, `GTD 聚焦 ${fmtNum(gtdCounts.focus || 0)}，收集箱 ${fmtNum(gtdCounts.inbox || 0)}`)));
 
   const kpiTriage = h("article", { class: "tile tile-s tile-kpi", tabindex: "0", role: "button", onclick: () => go("triage") },
     h("div", { class: "tile-head" },
@@ -1223,7 +1237,7 @@ function renderHero() {
       h("span", { class: "tile-ic tile-ic-warn" }, icon("triage", "ic ic-sm"))),
     h("div", { class: "kpi-val num" }, fmtNum(triPending)),
     h("div", { class: "kpi-meta" },
-      h("span", { class: "muted num" }, `${fmtNum(triSummary.containers || 0)} 个来源容器 · 已选 ${fmtNum(triBy.selected || 0)}`)));
+      h("span", { class: "muted num" }, `${fmtNum(triSummary.containers || 0)} 个来源，已选 ${fmtNum(triBy.selected || 0)}`)));
 
   const kpiCloud = h("article", { class: "tile tile-s tile-kpi tile-cloud" },
     h("div", { class: "tile-head" },
@@ -1235,16 +1249,10 @@ function renderHero() {
       h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => { e.stopPropagation(); go("settings", "cloud_mobile"); } }, "配置")));
 
   // Row 2: tile-l (8 cols) 分类分布微可视化 + 今日精选速览；tile-m (4 cols) 落地进度与日程快捷入口
-  const stackedSvg = catRows.length ? (() => {
-    let x = 0;
-    const rects = catRows.map((r) => {
-      const w = Math.max(2, (r.count / catSum) * 100);
-      const rect = `<rect x="${x.toFixed(2)}" y="0" width="${Math.max(0, w - 0.6).toFixed(2)}" height="10" rx="3" fill="${r.color}"/>`;
-      x += w;
-      return rect;
-    }).join("");
-    return trustedSvg(`<svg class="cat-bar-svg" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">${rects}</svg>`);
-  })() : h("div", { class: "cat-bar-empty" });
+  const distribution = catRows.length
+    ? h("div", { class: "cat-bar", "aria-hidden": "true" }, catRows.map((row) =>
+      h("span", { style: { flexGrow: row.count, background: row.color } })))
+    : h("div", { class: "cat-bar-empty" });
 
   const tileDist = h("article", { class: "tile tile-l tile-dist" },
     h("div", { class: "tile-head" },
@@ -1253,7 +1261,7 @@ function renderHero() {
         h("h3", { class: "tile-title" }, catRows.length ? `覆盖 ${catRows.length} 个活跃领域` : "等待第一批知识入库")),
       h("div", { class: "btn-row" },
         h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: openTaxonomyManager }, icon("edit", "ic ic-xs"), "管理分类"))),
-    h("div", { class: "cat-viz" }, stackedSvg),
+    h("div", { class: "cat-viz" }, distribution),
     catRows.length
       ? h("div", { class: "cat-legend" }, catRows.slice(0, 8).map((r) => h("button", {
         class: "cat-pill" + (store.filters.category === r.name ? " on" : ""),
@@ -1647,6 +1655,26 @@ async function loadOverview({ quiet = false } = {}) {
   await loadFeed();
 }
 
+function bindSafeSubmitKey(inputEl, shouldSubmitFn, onSubmitFn) {
+  let composing = false;
+  let lastCompEnd = 0;
+  inputEl.addEventListener("compositionstart", () => { composing = true; });
+  inputEl.addEventListener("compositionend", () => { composing = false; lastCompEnd = Date.now(); });
+  inputEl.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    if (composing || e.isComposing || e.keyCode === 229 || Date.now() - lastCompEnd < 500) {
+      lastCompEnd = 0;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (shouldSubmitFn(e)) {
+      e.preventDefault();
+      if (!e.repeat) onSubmitFn();
+    }
+  });
+}
+
 function initQuickIngest() {
   const form = $("#qi-form");
   const input = $("#qi-input");
@@ -1659,8 +1687,8 @@ function initQuickIngest() {
     input.style.height = `${clamp(input.scrollHeight, 38, 160)}px`;
   };
   input.addEventListener("input", autoGrow);
-  input.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
+  bindSafeSubmitKey(input, (e) => e.ctrlKey || e.metaKey, () => {
+    if (!submitBtn.disabled) form.requestSubmit();
   });
 
   form.addEventListener("submit", async (e) => {
@@ -2154,8 +2182,8 @@ function renderWorkbench() {
       if (cl) cl.scrollTop = cl.scrollHeight;
     }
   };
-  chatInput.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); sendChat($("#wb-chat-send")); }
+  bindSafeSubmitKey(chatInput, (e) => e.ctrlKey || e.metaKey, () => {
+    if (!$("#wb-chat-send").disabled) sendChat($("#wb-chat-send"));
   });
 
   const rightPane = h("div", { class: "wb-pane wb-right" },
@@ -4012,15 +4040,17 @@ function initPalette() {
     palState.idx = 0;
     renderPaletteList();
   });
+  bindSafeSubmitKey(inp, () => true, () => executePaletteItem(palState.idx));
   inp.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") { e.preventDefault(); palState.idx = (palState.idx + 1) % Math.max(1, palState.items.length); renderPaletteList(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); palState.idx = (palState.idx - 1 + palState.items.length) % Math.max(1, palState.items.length); renderPaletteList(); }
-    else if (e.key === "Enter") { e.preventDefault(); executePaletteItem(palState.idx); }
   });
 }
 
 function initKeyboard() {
   window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       const dlg = $("#dlg-palette");
