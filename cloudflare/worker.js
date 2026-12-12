@@ -10,6 +10,7 @@
  */
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_D1_IMAGE_BYTES = 1572864;
 const MAX_ACK_IDS = 100;
 const MAX_SNAPSHOT_CARDS = 60;
 const MAX_SNAPSHOT_SCHEDULES = 100;
@@ -107,6 +108,73 @@ function decodeBase64Image(rawValue, fallbackMime = "") {
   return { bytes, mime: spec.mime, ext: spec.ext };
 }
 
+function bytesToBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(String(b64 || ""));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function hasR2(env) {
+  return Boolean(env && env.ASSETS_BUCKET && typeof env.ASSETS_BUCKET.put === "function");
+}
+
+async function putAsset(env, key, bytes, mime) {
+  if (hasR2(env)) {
+    await env.ASSETS_BUCKET.put(key, bytes, { httpMetadata: { contentType: mime } });
+    return;
+  }
+  if (bytes.byteLength > MAX_D1_IMAGE_BYTES) {
+    throw new Error("image_too_large_for_d1");
+  }
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO relay_assets (key, mime, data_b64, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)"
+  )
+    .bind(key, mime, bytesToBase64(bytes), bytes.byteLength, now)
+    .run();
+}
+
+async function getAsset(env, key) {
+  if (hasR2(env)) {
+    const obj = await env.ASSETS_BUCKET.get(key);
+    if (!obj) {
+      return null;
+    }
+    return {
+      body: obj.body,
+      contentType: (obj.httpMetadata && obj.httpMetadata.contentType) || "application/octet-stream",
+    };
+  }
+  const row = await env.DB.prepare("SELECT mime, data_b64 FROM relay_assets WHERE key = ?").bind(key).first();
+  if (!row || !row.data_b64) {
+    return null;
+  }
+  return {
+    body: base64ToBytes(row.data_b64),
+    contentType: row.mime || "application/octet-stream",
+  };
+}
+
+async function deleteAsset(env, key) {
+  if (hasR2(env)) {
+    await env.ASSETS_BUCKET.delete(key);
+    return;
+  }
+  await env.DB.prepare("DELETE FROM relay_assets WHERE key = ?").bind(key).run();
+}
+
 function inferPushKind(explicitKind, text, url, hasImage) {
   const k = String(explicitKind || "").trim();
   if (ALLOWED_KINDS.has(k)) {
@@ -189,9 +257,12 @@ async function handlePush(request, env) {
   let imageKey = null;
   if (imagePayload) {
     imageKey = `${id}.${imagePayload.ext}`;
-    await env.ASSETS_BUCKET.put(imageKey, imagePayload.bytes, {
-      httpMetadata: { contentType: imagePayload.mime },
-    });
+    try {
+      await putAsset(env, imageKey, imagePayload.bytes, imagePayload.mime);
+    } catch (err) {
+      const code = err && err.message === "image_too_large_for_d1" ? 413 : 500;
+      return jsonResponse(env, { error: (err && err.message) || "asset_store_failed" }, code);
+    }
   }
 
   const kind = inferPushKind(explicitKind, combinedText, url, Boolean(imageKey));
@@ -231,7 +302,7 @@ async function handleAck(request, env) {
       continue;
     }
     if (row.image_r2_key && ASSET_KEY_RE.test(row.image_r2_key)) {
-      await env.ASSETS_BUCKET.delete(row.image_r2_key);
+      await deleteAsset(env, row.image_r2_key);
     }
     await env.DB.prepare("UPDATE relay_inbox SET status = 'acked' WHERE id = ?").bind(id).run();
     acked += 1;
@@ -259,7 +330,7 @@ async function handleSyncSnapshot(request, env) {
         const img = decodeBase64Image(card.thumb_base64, card.thumb_mime || "image/jpeg");
         const safeId = String(card.record_id).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
         thumbKey = `thumb_${safeId}.${img.ext}`;
-        await env.ASSETS_BUCKET.put(thumbKey, img.bytes, { httpMetadata: { contentType: img.mime } });
+        await putAsset(env, thumbKey, img.bytes, img.mime);
       } catch {
         thumbKey = card.thumb_r2_key || "";
       }
@@ -321,15 +392,15 @@ async function handleAsset(keyParam, env) {
   if (!ASSET_KEY_RE.test(key) || key.includes("..")) {
     return jsonResponse(env, { error: "invalid_asset_key" }, 400);
   }
-  const obj = await env.ASSETS_BUCKET.get(key);
-  if (!obj) {
+  const asset = await getAsset(env, key);
+  if (!asset) {
     return new Response("Not found", { status: 404, headers: corsHeaders(env) });
   }
-  return new Response(obj.body, {
+  return new Response(asset.body, {
     status: 200,
     headers: {
       ...corsHeaders(env),
-      "Content-Type": (obj.httpMetadata && obj.httpMetadata.contentType) || "application/octet-stream",
+      "Content-Type": asset.contentType || "application/octet-stream",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, max-age=300",
     },
@@ -352,7 +423,12 @@ export default {
 
     try {
       if (path === "/api/health" && request.method === "GET") {
-        return jsonResponse(env, { ok: true, service: "khub-relay", ts: new Date().toISOString() });
+        return jsonResponse(env, {
+          ok: true,
+          service: "khub-relay",
+          storage_mode: hasR2(env) ? "r2" : "d1_fallback",
+          ts: new Date().toISOString(),
+        });
       }
       if (path === "/api/push" && request.method === "POST") {
         return await handlePush(request, env);

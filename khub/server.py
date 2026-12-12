@@ -18,6 +18,7 @@ from pathlib import Path
 from . import (
     __version__,
     channels,
+    clipboard_sync,
     cloud_sync,
     config,
     dehydrator,
@@ -774,6 +775,29 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "push_schedule": bool(cm.get("push_schedule", False)),
                 })
 
+            if path == "/api/clipboard/status":
+                s = config.load_settings()
+                cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+                clip_cfg = cm.get("clipboard_sync") if isinstance(cm.get("clipboard_sync"), dict) else {}
+                tz = clipboard_sync.TieZClipboardAdapter(clip_cfg.get("tiez_db_path") or None)
+                return self._send_json({
+                    "ok": True,
+                    "tiez": tz.get_stats(),
+                    "sogou": clipboard_sync.probe_sogou_clipboard(),
+                    "windows_clipboard_supported": sys.platform == "win32",
+                    "last_tiez_ts_ms": int(s.get("clipboard_last_tiez_ts_ms") or 0),
+                    "config": {
+                        "enabled": bool(clip_cfg.get("enabled", True)),
+                        "read_tiez": bool(clip_cfg.get("read_tiez", True)),
+                        "read_windows_clipboard": bool(clip_cfg.get("read_windows_clipboard", True)),
+                        "sogou_only": bool(clip_cfg.get("sogou_only", False)),
+                        "record_ephemeral_as_ignored": bool(clip_cfg.get("record_ephemeral_as_ignored", True)),
+                        "auto_ingest_links": bool(clip_cfg.get("auto_ingest_links", False)),
+                        "tiez_db_path": str(clip_cfg.get("tiez_db_path") or ""),
+                        "ignored_domains": list(clip_cfg.get("ignored_domains") or []),
+                    },
+                })
+
             self._send_json({"error": f"未知路径 {path}"}, 404)
         except Exception as e:
             traceback.print_exc()
@@ -1246,6 +1270,49 @@ class KHubHandler(BaseHTTPRequestHandler):
                     ]
                 schedules = body.get("schedules") or []
                 res = client.push_snapshot(cards, schedules)
+                return self._send_json({"ok": True, **res})
+
+            if path == "/api/clipboard/sync":
+                s = config.load_settings()
+                cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+                clip_cfg = cm.get("clipboard_sync") if isinstance(cm.get("clipboard_sync"), dict) else {}
+                dry_run = bool(body.get("dry_run", False))
+                limit = max(1, min(300, int(body.get("limit") or 80)))
+                sogou_only = body["sogou_only"] if "sogou_only" in body else None
+                lookback_hours = body.get("lookback_hours")
+                include_windows = body["include_windows"] if "include_windows" in body else None
+                on_link = None
+                if bool(clip_cfg.get("auto_ingest_links", False)) and not dry_run:
+                    on_link = lambda raw_text, src: pipeline.ingest_smart(
+                        raw_text,
+                        store=st,
+                        source="clipboard_sogou" if "sogou" in src else "clipboard_tiez",
+                        log=app_log,
+                    )
+                res = clipboard_sync.sync_clipboard_to_triage(
+                    get_triage_store(),
+                    s,
+                    limit=limit,
+                    dry_run=dry_run,
+                    sogou_only=sogou_only,
+                    lookback_hours=int(lookback_hours) if lookback_hours is not None else None,
+                    include_windows=include_windows,
+                    on_knowledge_link=on_link,
+                )
+                if not dry_run and res.get("latest_ts_ms", 0) > int(s.get("clipboard_last_tiez_ts_ms") or 0):
+                    config.save_settings({"clipboard_last_tiez_ts_ms": int(res["latest_ts_ms"])})
+                return self._send_json({"ok": True, **res})
+
+            if path == "/api/clipboard/classify":
+                s = config.load_settings()
+                cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+                clip_cfg = cm.get("clipboard_sync") if isinstance(cm.get("clipboard_sync"), dict) else {}
+                res = clipboard_sync.classify_clipboard_item(
+                    body.get("text") or "",
+                    content_type=body.get("content_type") or "text",
+                    source_app=body.get("source_app") or "",
+                    ignored_domains=clip_cfg.get("ignored_domains") or [],
+                )
                 return self._send_json({"ok": True, **res})
 
             if path == "/api/secretary/parse_chat":

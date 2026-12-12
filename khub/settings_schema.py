@@ -129,6 +129,16 @@ CUSTOM_SETTINGS_SCHEMA = dict(
         push_schedule=flag(False),
         bark=obj(enabled=flag(False), url=string()),
         feishu=obj(enabled=flag(False), webhook=string(), secret=string()),
+        clipboard_sync=obj(
+            enabled=flag(True),
+            read_tiez=flag(True),
+            read_windows_clipboard=flag(True),
+            sogou_only=flag(False),
+            record_ephemeral_as_ignored=flag(True),
+            auto_ingest_links=flag(False),
+            tiez_db_path=string(""),
+            ignored_domains=words,
+        ),
     ),
 )
 DEFAULT_CUSTOM_SETTINGS = {k: deepcopy(v["default"]) for k, v in CUSTOM_SETTINGS_SCHEMA.items()}

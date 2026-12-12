@@ -2878,6 +2878,7 @@ function renderTriage() {
     h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: openTriageLoginDialog }, icon("key", "ic ic-xs"), "平台登录态"),
     h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: openTriageContainerForm }, icon("folder", "ic ic-xs"), "新建容器"),
     h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: openTriageAddItemForm }, icon("plus", "ic ic-xs"), "录入条目"),
+    h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget) }, icon("bolt", "ic ic-xs"), "同步剪贴板（TieZ/搜狗）"),
     h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: openTriageRefreshDialog }, icon("refresh", "ic ic-xs"), "拉取平台预览"));
 
   if (ts.loading && !ts.containers.length && !ts.items.length) {
@@ -3958,6 +3959,14 @@ const FIELD_LABELS = {
   url: "推送地址",
   webhook: "Webhook 地址（只写不读）",
   secret: "签名密钥（只写不读）",
+  clipboard_sync: "跨设备免费白嫖剪贴板桥接（TieZ · 搜狗 · 系统剪贴板）",
+  read_tiez: "只读读取 TieZ 历史数据库（含跨端同步记录）",
+  read_windows_clipboard: "读取 Windows 系统原生剪贴板兜底",
+  sogou_only: "仅提取搜狗跨设备同步（SogouCloud.exe）",
+  record_ephemeral_as_ignored: "将日常临时复制记为「已忽略」方便复查",
+  auto_ingest_links: "命中知识链接后直接全自动脱水入库（默认先入分拣台确认）",
+  tiez_db_path: "自定义 TieZ clipboard.db 路径（留空自动探测）",
+  ignored_domains: "始终忽略不收集的域名黑名单",
 };
 
 const ENUM_LABELS = {
@@ -4094,6 +4103,48 @@ function buildRelaySettingsCard() {
 function refreshRelayCard() {
   const old = $("#relay-settings-card");
   if (old && old.parentNode) old.replaceWith(buildRelaySettingsCard());
+}
+
+async function syncClipboardNow(btn, { dryRun = false, lookbackHours = 72 } = {}) {
+  const res = await run(btn, () => api("/api/clipboard/sync", {
+    body: { dry_run: dryRun, lookback_hours: lookbackHours, limit: 100 },
+  }));
+  if (!res) return null;
+  const msg = `${dryRun ? "[试跑] " : ""}扫描 ${fmtNum(res.scanned || 0)} 条 · 搜狗同步 ${fmtNum(res.sogou_synced || 0)} 条 · 新增知识候选 ${fmtNum(res.inserted_pending || 0)} · 自动忽略日常复制 ${fmtNum(res.ephemeral_ignored || 0)} · 拦截敏感 ${fmtNum(res.blocked_sensitive || 0)}`;
+  toastOk(msg);
+  if (!dryRun) {
+    pollBadges();
+    if (store.view === "triage") await loadTriage({ quiet: true });
+    if (setState.activePanel === "cloud_mobile") loadClipboardStatus();
+  }
+  return res;
+}
+
+async function loadClipboardStatus() {
+  try {
+    const info = await api("/api/clipboard/status");
+    store.clipboard = info;
+    const old = $("#clipboard-bridge-card");
+    if (old && old.parentNode) old.replaceWith(buildClipboardBridgeCard());
+  } catch (_) { /* 静默 */ }
+}
+
+function buildClipboardBridgeCard() {
+  const info = store.clipboard;
+  const tz = (info && info.tiez) || {};
+  const sg = (info && info.sogou) || {};
+  const statusText = !info
+    ? "正在探测本机 TieZ / 搜狗云剪贴板 / Windows 系统剪贴板…"
+    : `TieZ：${tz.exists ? `已接入（${fmtNum(tz.total_count || 0)} 条 / 其中搜狗跨设备 ${fmtNum(tz.sogou_count || 0)} 条）` : "未检测到"} · 搜狗：${sg.present ? (sg.mode === "encrypted_via_tiez_or_system" ? "已检测到私有加密库（经 SogouCloud.exe 读取）" : "已就绪") : "未检测到"} · 原生剪贴板：${info.windows_clipboard_supported ? "可用" : "不可用"}`;
+  if (!info) setTimeout(loadClipboardStatus, 0);
+  return h("section", { class: "panel", id: "clipboard-bridge-card" },
+    h("div", { class: "panel-head" },
+      h("h3", {}, "跨设备剪贴板白嫖桥接 · TieZ & 搜狗输入法"),
+      h("div", { class: "btn-row" },
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget, { dryRun: true }) }, "试跑分类（不入库）"),
+        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget) }, icon("bolt", "ic ic-xs"), "立即同步到分拣台"))),
+    h("p", { class: "muted" }, statusText),
+    h("p", { class: "hint" }, "隐私盾默认开启：验证码、API Key、JWT、密码键值对、身份证/银行卡号仅本地静默拦截，绝不写入数据库或日志；日常短词、命令行与内网地址自动归为忽略，仅精选知识链接与日程进入待分拣。"));
 }
 
 function renderSchemaField(key, spec, fullPath) {
@@ -4390,7 +4441,10 @@ function renderSettings() {
   const props = active.properties || {};
   const formFields = Object.entries(props).map(([k, sp]) => renderSchemaField(k, sp, `${active.id}.${k}`));
   const bodyCards = [];
-  if (active.id === "cloud_mobile") bodyCards.push(buildRelaySettingsCard());
+  if (active.id === "cloud_mobile") {
+    bodyCards.push(buildRelaySettingsCard());
+    bodyCards.push(buildClipboardBridgeCard());
+  }
   if (active.id === "ai_routing") bodyCards.push(buildLegacyLlmCard());
   if (active.id === "platform_rules") bodyCards.push(buildLegacySyncCard());
   bodyCards.push(h("section", { class: "panel set-form-panel" },
@@ -4428,6 +4482,7 @@ function buildPaletteCommands(q) {
     { group: "快捷操作", title: "立即同步全部收藏夹", hint: "渠道", ic: "refresh", run: () => api("/api/channels/sync", { body: {} }).then(() => toastOk("已提交全渠道同步任务")).catch(toastError) },
     { group: "快捷操作", title: "云中转 · 立即从云端拉取", hint: "Relay", ic: "cloud", run: () => cloudPull() },
     { group: "快捷操作", title: "云中转 · 推送精选快照到云端", hint: "Relay", ic: "upload", run: () => cloudPush() },
+    { group: "快捷操作", title: "剪贴板白嫖桥接 · 同步 TieZ / 搜狗云剪贴板", hint: "分拣", ic: "bolt", run: () => syncClipboardNow(null) },
     { group: "快捷操作", title: "打开分类树管理器", hint: "分类", ic: "edit", run: openTaxonomyManager },
     { group: "快捷操作", title: "打开快捷键速查表", hint: "?", ic: "command", run: openShortcutHelp },
   );

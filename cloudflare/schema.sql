@@ -44,3 +44,11 @@ CREATE TABLE IF NOT EXISTS mobile_schedules (
 
 CREATE INDEX IF NOT EXISTS idx_mobile_schedules_start
   ON mobile_schedules(start_at);
+
+CREATE TABLE IF NOT EXISTS relay_assets (
+  key TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  data_b64 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
