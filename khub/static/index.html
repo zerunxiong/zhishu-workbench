@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>知枢工作台 · Knowledge Studio</title>
-  <link rel="icon" href="/favicon.ico" />
+  <link rel="icon" type="image/svg+xml" href="/static/brand-icon.svg?v=abstract2" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=abstract2" />
   <script>
     /* 主题同步判定：首帧前执行，避免明暗闪烁。auto = 跟随系统；light / dark = 手动并持久化 */
     (function () {
@@ -107,7 +108,19 @@
     <!-- ============ 左侧可收起导航栏 ============ -->
     <aside class="sidebar" id="sidebar" aria-label="主导航">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">枢</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 256 256" width="34" height="34" aria-hidden="true">
+            <defs>
+              <linearGradient id="bm-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3B82F6"/><stop offset="55%" stop-color="#2563EB"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient>
+              <linearGradient id="bm-w1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/><stop offset="100%" stop-color="#DBEAFE" stop-opacity="0.92"/></linearGradient>
+              <linearGradient id="bm-w2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/><stop offset="100%" stop-color="#93C5FD" stop-opacity="0.45"/></linearGradient>
+            </defs>
+            <rect x="0" y="0" width="256" height="256" rx="64" fill="url(#bm-bg)"/>
+            <path d="M 62 152 L 138 62 C 144 55 155 56 159 64 L 194 128 C 198 135 194 144 186 146 L 76 170 C 65 172 56 160 62 152 Z" fill="url(#bm-w2)"/>
+            <path d="M 66 96 L 178 78 C 188 76 196 86 191 95 L 136 192 C 131 200 119 200 114 192 L 60 110 C 55 103 59 97 66 96 Z" fill="url(#bm-w1)"/>
+            <circle cx="128" cy="132" r="14.5" fill="#2563EB"/>
+          </svg>
+        </div>
         <div class="brand-text">
           <div class="brand-title">知枢工作台</div>
           <div class="brand-sub">脱水 · 思辨 · 落地</div>

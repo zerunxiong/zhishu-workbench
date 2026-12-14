@@ -611,6 +611,8 @@ class KHubHandler(BaseHTTPRequestHandler):
             return self._send_file(STATIC_DIR / "styles.css", "text/css; charset=utf-8")
         if path == "/static/app.js":
             return self._send_file(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
+        if path == "/static/brand-icon.svg":
+            return self._send_file(STATIC_DIR / "brand-icon.svg", "image/svg+xml; charset=utf-8")
         if path == "/favicon.ico":
             return self._send_file(ICON_PATH, "image/x-icon")
 
