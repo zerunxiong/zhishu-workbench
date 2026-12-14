@@ -5,8 +5,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 自适应图标背景层：钴蓝 #2563EB → 智识紫 #7C3AED 对角渐变，
-         与 Bento 视觉基因一致。 -->
+    <!-- 自适应图标背景层：抽象 2 极简叠翼钴蓝渐变 (#3B82F6 -> #2563EB -> #1D4ED8) -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,8 +14,9 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:offset="0" android:color="#2563EB" />
-                <item android:offset="1" android:color="#7C3AED" />
+                <item android:offset="0" android:color="#3B82F6" />
+                <item android:offset="0.55" android:color="#2563EB" />
+                <item android:offset="1" android:color="#1D4ED8" />
             </gradient>
         </aapt:attr>
     </path>
