@@ -1,9 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -18,9 +21,13 @@ namespace KnowledgeStudio
         private const string RunRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunRegName = "KnowledgeStudio";
 
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
             bool trayOnly = false;
             foreach (string a in args)
             {
@@ -114,27 +121,25 @@ namespace KnowledgeStudio
                 try { appIcon = new Icon(icoPath); } catch { }
             }
 
-            ContextMenuStrip menu = new ContextMenuStrip();
-            var miOpen = new ToolStripMenuItem("🖥️ 打开知枢工作台", null, (s, e) => OpenAppWindow());
-            miOpen.Font = new Font(menu.Font, FontStyle.Bold);
+            ModernTrayMenu menu = new ModernTrayMenu();
+            var miOpen = CreateMenuItem("打开知枢工作台", "open", (s, e) => OpenAppWindow());
+            var miClip = CreateMenuItem("收录剪贴板链接/口令", "clipboard", (s, e) => IngestClipboard());
+            var miSync = CreateMenuItem("立即静默同步收藏夹", "sync", (s, e) => TriggerSyncAll());
+            var miVault = CreateMenuItem("打开本地笔记目录", "folder", (s, e) => OpenVaultFolder());
 
-            var miClip = new ToolStripMenuItem("📋 收录剪贴板链接/口令", null, (s, e) => IngestClipboard());
-            var miSync = new ToolStripMenuItem("🔄 立即静默同步收藏夹", null, (s, e) => TriggerSyncAll());
-            var miVault = new ToolStripMenuItem("📂 打开本地笔记目录", null, (s, e) => OpenVaultFolder());
-
-            _miAutoStart = new ToolStripMenuItem("🚀 开机自动驻留托盘", null, (s, e) => ToggleAutoStart());
+            _miAutoStart = CreateMenuItem("开机自动驻留托盘", "autostart", (s, e) => ToggleAutoStart());
             _miAutoStart.Checked = Program.IsAutoStartEnabled();
 
-            var miExit = new ToolStripMenuItem("❌ 彻底退出知枢", null, (s, e) => ShutdownAll());
+            var miExit = CreateMenuItem("彻底退出知枢", "exit", (s, e) => ShutdownAll());
 
             menu.Items.Add(miOpen);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(CreateSeparator());
             menu.Items.Add(miClip);
             menu.Items.Add(miSync);
             menu.Items.Add(miVault);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(CreateSeparator());
             menu.Items.Add(_miAutoStart);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(CreateSeparator());
             menu.Items.Add(miExit);
 
             _tray = new NotifyIcon
@@ -470,6 +475,26 @@ namespace KnowledgeStudio
             try { _tray.ShowBalloonTip(2800, title, text, icon); } catch { }
         }
 
+        private static ToolStripMenuItem CreateMenuItem(string text, string iconKey, EventHandler onClick)
+        {
+            var item = new ToolStripMenuItem(text, null, onClick);
+            item.Tag = iconKey;
+            item.AutoSize = false;
+            item.Size = new Size(214, 36);
+            item.Padding = new Padding(0);
+            item.Margin = new Padding(0, 1, 0, 1);
+            return item;
+        }
+
+        private static ToolStripSeparator CreateSeparator()
+        {
+            var sep = new ToolStripSeparator();
+            sep.AutoSize = false;
+            sep.Size = new Size(214, 11);
+            sep.Margin = new Padding(0);
+            return sep;
+        }
+
         private void ShutdownAll()
         {
             _exiting = true;
@@ -485,6 +510,274 @@ namespace KnowledgeStudio
             _tray.Visible = false;
             _tray.Dispose();
             Application.Exit();
+        }
+    }
+
+    sealed class ModernTrayMenu : ContextMenuStrip
+    {
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWCP_ROUND = 2;
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        public ModernTrayMenu()
+        {
+            ShowImageMargin = false;
+            ShowCheckMargin = false;
+            DropShadowEnabled = true;
+            AutoSize = true;
+            Padding = new Padding(6, 7, 6, 7);
+            BackColor = Color.FromArgb(252, 253, 255);
+            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            Renderer = new ModernTrayRenderer();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int pref = DWMWCP_ROUND;
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+            }
+            catch { }
+        }
+    }
+
+    sealed class ModernTrayRenderer : ToolStripRenderer
+    {
+        private static readonly Color BgSurface = Color.FromArgb(252, 253, 255);
+        private static readonly Color OuterBorder = Color.FromArgb(228, 232, 240);
+        private static readonly Color SepColor = Color.FromArgb(236, 240, 246);
+        private static readonly Color TextNormal = Color.FromArgb(68, 76, 92);
+        private static readonly Color TextHover = Color.FromArgb(30, 41, 59);
+        private static readonly Color IconNormal = Color.FromArgb(90, 100, 118);
+        private static readonly Color Accent = Color.FromArgb(37, 99, 235);
+        private static readonly Color HoverPill = Color.FromArgb(238, 242, 255);
+        private static readonly Color DangerHoverPill = Color.FromArgb(254, 242, 242);
+        private static readonly Color DangerAccent = Color.FromArgb(220, 38, 38);
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(BgSurface))
+            {
+                e.Graphics.FillRectangle(b, e.AffectedBounds);
+            }
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+        {
+            // 统一单色背景，绝不绘制左侧灰条
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
+            using (var pen = new Pen(OuterBorder, 1f))
+            {
+                g.DrawRectangle(pen, r);
+            }
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.ContentRectangle.Height / 2;
+            using (var pen = new Pen(SepColor, 1f))
+            {
+                e.Graphics.DrawLine(pen, 12, y, e.Item.Width - 12, y);
+            }
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle bounds = new Rectangle(0, 0, e.Item.Width, e.Item.Height);
+            using (var bg = new SolidBrush(BgSurface))
+            {
+                g.FillRectangle(bg, bounds);
+            }
+
+            if (!e.Item.Selected) return;
+
+            string key = e.Item.Tag as string ?? "";
+            bool isDanger = key == "exit";
+            Color pillColor = isDanger ? DangerHoverPill : HoverPill;
+            Color barColor = isDanger ? DangerAccent : Accent;
+
+            Rectangle pill = new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
+            using (var path = RoundedRect(pill, 7))
+            using (var brush = new SolidBrush(pillColor))
+            {
+                g.FillPath(brush, path);
+            }
+
+            // 左侧圆角细竖条（参照图2柔和聚焦风格）
+            Rectangle bar = new Rectangle(2, 7, 3, e.Item.Height - 14);
+            using (var barPath = RoundedRect(bar, 2))
+            using (var barBrush = new SolidBrush(barColor))
+            {
+                g.FillPath(barBrush, barPath);
+            }
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            var mi = e.Item as ToolStripMenuItem;
+            string key = e.Item.Tag as string ?? "";
+            bool selected = e.Item.Selected;
+            bool isDanger = key == "exit";
+            bool isChecked = mi != null && mi.Checked;
+
+            Color iconColor = selected ? (isDanger ? DangerAccent : Accent) : (isChecked ? Accent : IconNormal);
+            Color textColor = selected ? (isDanger ? DangerAccent : TextHover) : TextNormal;
+
+            int iconSize = 15;
+            int iconX = 16;
+            int iconY = (e.Item.Height - iconSize) / 2;
+            DrawGlyph(g, key, new RectangleF(iconX, iconY, iconSize, iconSize), iconColor, isChecked);
+
+            Rectangle textRect = new Rectangle(42, 0, e.Item.Width - 50, e.Item.Height);
+            TextRenderer.DrawText(
+                g,
+                e.Text,
+                e.TextFont,
+                textRect,
+                textColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix
+            );
+        }
+
+        private static void DrawGlyph(Graphics g, string key, RectangleF r, Color color, bool isChecked)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var pen = new Pen(color, 1.45f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+
+                float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+
+                if (key == "open")
+                {
+                    // 极简窗口 / 工作台图标
+                    using (var p = RoundedRectF(new RectangleF(x + 1f, y + 1.5f, w - 2f, h - 3f), 3f))
+                    {
+                        g.DrawPath(pen, p);
+                    }
+                    g.DrawLine(pen, x + 1.5f, y + 5.5f, x + w - 1.5f, y + 5.5f);
+                }
+                else if (key == "clipboard")
+                {
+                    // 极简剪贴板轮廓
+                    using (var p = RoundedRectF(new RectangleF(x + 2.2f, y + 2.8f, w - 4.4f, h - 3.6f), 2.5f))
+                    {
+                        g.DrawPath(pen, p);
+                    }
+                    using (var clip = RoundedRectF(new RectangleF(x + 4.8f, y + 1f, w - 9.6f, 3.2f), 1.2f))
+                    using (var bg = new SolidBrush(BgSurface))
+                    {
+                        g.FillPath(bg, clip);
+                        g.DrawPath(pen, clip);
+                    }
+                    g.DrawLine(pen, x + 5f, y + 8.5f, x + w - 5f, y + 8.5f);
+                    g.DrawLine(pen, x + 5f, y + 11.3f, x + w - 6.5f, y + 11.3f);
+                }
+                else if (key == "sync")
+                {
+                    // 极简双弧同步箭头
+                    RectangleF arc = new RectangleF(x + 1.8f, y + 1.8f, w - 3.6f, h - 3.6f);
+                    g.DrawArc(pen, arc, -35f, 145f);
+                    g.DrawArc(pen, arc, 145f, 145f);
+                    g.DrawLine(pen, x + w - 3.6f, y + 2.4f, x + w - 1.8f, y + 4.8f);
+                    g.DrawLine(pen, x + w - 4.8f, y + 4.8f, x + w - 1.8f, y + 4.8f);
+                    g.DrawLine(pen, x + 3.6f, y + h - 2.4f, x + 1.8f, y + h - 4.8f);
+                    g.DrawLine(pen, x + 4.8f, y + h - 4.8f, x + 1.8f, y + h - 4.8f);
+                }
+                else if (key == "folder")
+                {
+                    // 极简文件夹轮廓
+                    PointF[] pts = new PointF[]
+                    {
+                        new PointF(x + 1.5f, y + 3.5f),
+                        new PointF(x + 6.0f, y + 3.5f),
+                        new PointF(x + 7.5f, y + 5.2f),
+                        new PointF(x + w - 1.5f, y + 5.2f),
+                        new PointF(x + w - 1.5f, y + h - 2.0f),
+                        new PointF(x + 1.5f, y + h - 2.0f)
+                    };
+                    g.DrawPolygon(pen, pts);
+                }
+                else if (key == "autostart")
+                {
+                    // 极简圆角复选框（参照图2样式）
+                    using (var box = RoundedRectF(new RectangleF(x + 1.5f, y + 1.5f, w - 3f, h - 3f), 3f))
+                    {
+                        if (isChecked)
+                        {
+                            using (var fill = new SolidBrush(Color.FromArgb(24, color.R, color.G, color.B)))
+                            {
+                                g.FillPath(fill, box);
+                            }
+                        }
+                        g.DrawPath(pen, box);
+                    }
+                    if (isChecked)
+                    {
+                        g.DrawLines(pen, new PointF[]
+                        {
+                            new PointF(x + 4.3f, y + h * 0.52f),
+                            new PointF(x + w * 0.44f, y + h * 0.72f),
+                            new PointF(x + w - 4.0f, y + h * 0.32f)
+                        });
+                    }
+                }
+                else if (key == "exit")
+                {
+                    // 极简退出门+箭头图标（参照图2最底部退出样式）
+                    g.DrawLines(pen, new PointF[]
+                    {
+                        new PointF(x + 7.5f, y + 2.0f),
+                        new PointF(x + 2.5f, y + 2.0f),
+                        new PointF(x + 2.5f, y + h - 2.0f),
+                        new PointF(x + 7.5f, y + h - 2.0f)
+                    });
+                    float midY = y + h * 0.5f;
+                    g.DrawLine(pen, x + 6.2f, midY, x + w - 1.8f, midY);
+                    g.DrawLines(pen, new PointF[]
+                    {
+                        new PointF(x + w - 4.6f, midY - 3.0f),
+                        new PointF(x + w - 1.8f, midY),
+                        new PointF(x + w - 4.6f, midY + 3.0f)
+                    });
+                }
+            }
+        }
+
+        private static GraphicsPath RoundedRect(Rectangle r, int radius)
+        {
+            return RoundedRectF(new RectangleF(r.X, r.Y, r.Width, r.Height), radius);
+        }
+
+        private static GraphicsPath RoundedRectF(RectangleF r, float radius)
+        {
+            float d = radius * 2f;
+            var path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
     }
 }
