@@ -103,6 +103,7 @@ namespace KnowledgeStudio
         private EventWaitHandle _wakeEvent;
         private Thread _wakeThread;
         private System.Windows.Forms.Timer _statusTimer;
+        private readonly object _backendLock = new object();
         private volatile bool _exiting = false;
         private ToolStripMenuItem _miAutoStart;
 
@@ -290,40 +291,51 @@ namespace KnowledgeStudio
 
         private bool EnsureBackendStarted()
         {
-            if (PingBackend()) return true;
+            lock (_backendLock)
+            {
+                if (PingBackend()) return true;
 
-            string py = FindPythonExe();
-            string entry = Path.Combine(_rootDir, "khub_main.py");
-            ProcessStartInfo psi = new ProcessStartInfo
-            {
-                FileName = py,
-                Arguments = "-X utf8 \"" + entry + "\" serve --port " + _port,
-                WorkingDirectory = _rootDir,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+                string py = FindPythonExe();
+                string entry = Path.Combine(_rootDir, "khub_main.py");
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = py,
+                    Arguments = "-X utf8 \"" + entry + "\" serve --port " + _port,
+                    WorkingDirectory = _rootDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
 
-            try
-            {
-                _serverProc = Process.Start(psi);
-            }
-            catch (Exception)
-            {
+                try
+                {
+                    _serverProc = Process.Start(psi);
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < 35; i++)
+                {
+                    Thread.Sleep(500);
+                    if (PingBackend()) return true;
+                }
                 return false;
             }
-
-            for (int i = 0; i < 35; i++)
-            {
-                Thread.Sleep(500);
-                if (PingBackend()) return true;
-            }
-            return false;
         }
 
         private void OpenAppWindow()
         {
+            if (!PingBackend())
+            {
+                if (!EnsureBackendStarted())
+                {
+                    ShowBalloon("知枢后台引擎启动失败", "请检查 data/server.log 或重启知枢工作台。", ToolTipIcon.Warning);
+                    return;
+                }
+            }
             string url = _baseUrl + "/";
             string profileDir = Path.Combine(_rootDir, "data", "app_window");
             Directory.CreateDirectory(profileDir);
