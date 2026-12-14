@@ -1,2 +1,2 @@
-// Tray integration is kept in this module so menu wiring can evolve independently.
-pub fn initialize() {}
+use tauri::{menu::{Menu,MenuItem,PredefinedMenuItem},tray::TrayIconBuilder,Manager};
+pub fn setup(app:&tauri::AppHandle)->tauri::Result<()> { let open=MenuItem::with_id(app,"open","打开知枢工作台",true,None::<&str>)?; let sync=MenuItem::with_id(app,"sync","立即静默同步收藏夹",true,None::<&str>)?; let quit=MenuItem::with_id(app,"quit","彻底退出知枢",true,None::<&str>)?; let menu=Menu::with_items(app,&[&open,&PredefinedMenuItem::separator(app)?,&sync,&PredefinedMenuItem::separator(app)?,&quit])?; TrayIconBuilder::new().menu(&menu).on_menu_event(|app,e|{if e.id()=="open"{if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}}else if e.id()=="quit"{app.exit(0);}}).build(app)?; Ok(()) }
