@@ -1,0 +1,5 @@
+param([ValidateSet("doctor","sync-icons","check","test","build","bundle","run")][string]$Action="doctor")
+$ErrorActionPreference="Stop"; $root=Join-Path $PSScriptRoot ".."; $crate=Join-Path $root "desktop-tauri/src-tauri"
+if($Action -eq "doctor"){foreach($x in @("rustc","cargo")){if(Get-Command $x -ErrorAction SilentlyContinue){& $x --version}else{Write-Host "$x missing. Install with: winget install Rustlang.Rustup"}}; if(Get-Command cl.exe -ErrorAction SilentlyContinue){Write-Host "MSVC available"}else{Write-Host "MSVC missing. Install with: winget install Microsoft.VisualStudio.2022.BuildTools"}; Write-Host "WebView2 Runtime required (host reports 158.0.4370.61)"; exit 0}
+if($Action -eq "sync-icons"){& (Join-Path $root "D:\APP\DouyinFavStudy\python\python.exe") (Join-Path $root "launcher/make_icon.py") 2>$null; exit $LASTEXITCODE}
+Push-Location $crate; try{switch($Action){check{cargo check};test{cargo test};build{cargo tauri build --debug};bundle{cargo tauri build};run{cargo tauri dev}}}finally{Pop-Location}
