@@ -213,7 +213,7 @@ function Invoke-DeployPwa {
     Write-Step ('部署 iPhone / 平板静态 WebApp 到 Cloudflare Pages: ' + $ProjectName)
     Push-Location $CfDir
     try {
-        & npx --yes wrangler pages deploy mobile-pwa --project-name $ProjectName
+        & npx --yes wrangler pages deploy mobile-pwa --project-name $ProjectName --branch main
         if ($LASTEXITCODE -ne 0) {
             throw ('Pages 部署失败，退出码: ' + $LASTEXITCODE)
         }

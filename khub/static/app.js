@@ -4144,7 +4144,7 @@ function buildClipboardBridgeCard() {
         h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget, { dryRun: true }) }, "试跑分类（不入库）"),
         h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget) }, icon("bolt", "ic ic-xs"), "立即同步到分拣台"))),
     h("p", { class: "muted" }, statusText),
-    h("p", { class: "hint" }, "隐私盾默认开启：验证码、API Key、JWT、密码键值对、身份证/银行卡号仅本地静默拦截，绝不写入数据库或日志；日常短词、命令行与内网地址自动归为忽略，仅精选知识链接与日程进入待分拣。"));
+    h("p", { class: "hint" }, "桌面端运行期间，后台每 15 秒自动静默轮询 TieZ 与 Windows / 搜狗云剪贴板（无需手动点击）；隐私盾默认开启：验证码、API Key、JWT、密码键值对、身份证/银行卡号仅本地静默拦截，绝不写入数据库或日志；日常短词、命令行与内网地址自动归为忽略，仅精选知识链接与日程进入待分拣。"));
 }
 
 function renderSchemaField(key, spec, fullPath) {

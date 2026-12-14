@@ -233,6 +233,149 @@ class ClipboardSyncTests(unittest.TestCase):
                 for k, v in saved.items():
                     setattr(config, k, v)
 
+    def test_background_auto_tick_and_tiez_watermark_isolation(self):
+        class _FakeWinAdapter:
+            def __init__(self, payload: dict | None):
+                self._payload = payload
+
+            def read_current(self) -> dict | None:
+                return self._payload
+
+        with TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            tiez_db = td / "tiez_auto.db"
+            now = 1_797_300_000.0
+            tiez_fresh_ms = int((now - 60) * 1000)
+            tiez_otp_ms = int((now - 30) * 1000)
+            _make_tiez_db(
+                tiez_db,
+                [
+                    (1, "url", "https://www.bilibili.com/video/BV1OldClip00", "SogouCloud.exe", int((now - 7200) * 1000), ""),
+                    (2, "url", "https://www.bilibili.com/video/BV1FreshClip1", "SogouCloud.exe", tiez_fresh_ms, ""),
+                    (3, "text", "您的验证码 654321 请勿泄露", "SogouCloud.exe", tiez_otp_ms, ""),
+                ],
+            )
+
+            # 1) Windows adapter synthetic timestamp must NEVER pollute TieZ latest_ts_ms watermark
+            ts_isolated = TriageStore(td / "triage_isolated.sqlite3")
+            try:
+                adapter_ro = clipboard_sync.TieZClipboardAdapter(tiez_db)
+                fake_win = _FakeWinAdapter(
+                    {
+                        "adapter": "windows_clipboard",
+                        "seq": 999,
+                        "content_type": "text",
+                        "content": "日常拷贝短语",
+                        "source_app": "notepad.exe",
+                        "timestamp_ms": int((now + 5000) * 1000),
+                    }
+                )
+                iso_res = clipboard_sync.sync_clipboard_to_triage(
+                    ts_isolated,
+                    {},
+                    lookback_hours=1,
+                    include_windows=True,
+                    tiez_adapter=adapter_ro,
+                    win_adapter=fake_win,
+                )
+                self.assertEqual(iso_res["latest_ts_ms"], tiez_otp_ms)
+                self.assertEqual(iso_res["windows_seq"], 999)
+            finally:
+                ts_isolated.close()
+
+            # 2) Auto-tick first pass respects 30-min initial window, ignores 2h-old entry & OTP,
+            #    then second pass stages new Douyin link and enqueues ingest job when auto_ingest_links=True
+            saved = {k: getattr(config, k) for k in dir(config) if k.isupper()}
+            config.DATA_DIR = td
+            config.DB_PATH = td / "khub.db"
+            config.SETTINGS_PATH = td / "settings.json"
+            config.MEDIA_DIR = td / "media"
+            config.INBOX_DIR = td / "inbox"
+            config.INBOX_DONE_DIR = td / "inbox" / "done"
+            config.INBOX_FAILED_DIR = td / "inbox" / "failed"
+            config.VAULT_DIR = td / "vault"
+            config.VAULT_ASSETS_DIR = td / "vault" / "assets"
+            config.DOCS_DIR = td / "vault" / "docs"
+            config.TOPICS_DIR = td / "vault" / "topics"
+            config.DELIVERABLES_DIR = td / "vault" / "deliverables"
+            config.BACKUPS_DIR = td / "backups"
+            config.LOG_PATH = td / "server.log"
+            config.LEGACY_MKB_DB = td / "missing_legacy.db"
+            config.LEGACY_MKB_SETTINGS = td / "missing_mkb.json"
+            config.LEGACY_DY_SETTINGS = td / "missing_dy.json"
+            config.ensure_dirs()
+            server.close_all_stores()
+            try:
+                config.save_settings(
+                    {
+                        "cloud_mobile": {
+                            "clipboard_sync": {
+                                "enabled": True,
+                                "tiez_db_path": str(tiez_db),
+                                "read_windows_clipboard": True,
+                                "auto_ingest_links": False,
+                            }
+                        }
+                    }
+                )
+                adapter = clipboard_sync.TieZClipboardAdapter(tiez_db)
+                host_seq = clipboard_sync.WindowsSystemClipboardAdapter().current_sequence()
+                fake_win_seq = host_seq if host_seq > 0 else 77
+                fake_win2 = _FakeWinAdapter(
+                    {
+                        "adapter": "windows_clipboard",
+                        "seq": fake_win_seq,
+                        "content_type": "text",
+                        "content": "日常短语",
+                        "source_app": "notepad.exe",
+                        "timestamp_ms": int((now + 900) * 1000),
+                    }
+                )
+
+                res1, seq1 = server.run_clipboard_auto_tick(
+                    now_ts=now, tiez_adapter=adapter, win_adapter=fake_win2
+                )
+                self.assertIsNotNone(res1)
+                self.assertEqual(seq1, fake_win_seq)
+                self.assertEqual(res1["inserted_pending"], 1)
+                self.assertEqual(res1["blocked_sensitive"], 1)
+                pending_items = server.get_triage_store().list_items(status="pending", limit=20)
+                self.assertEqual(len(pending_items), 1)
+                self.assertIn("BV1FreshClip1", pending_items[0]["source_url"])
+                self.assertGreaterEqual(int(config.load_settings().get("clipboard_last_tiez_ts_ms") or 0), int(now * 1000))
+
+                # Append a brand-new Sogou-synced Douyin link after saved watermark and enable auto_ingest_links
+                con = sqlite3.connect(tiez_db)
+                con.execute(
+                    "INSERT INTO clipboard_history(id, content_type, content, source_app, timestamp, preview) VALUES(?,?,?,?,?,?)",
+                    (4, "text", "7.42 复制打开抖音，看看【商业架构】https://v.douyin.com/AutoClip99", "SogouCloud.exe", int((now + 15) * 1000), ""),
+                )
+                con.commit()
+                con.close()
+
+                config.save_settings({"cloud_mobile": {"clipboard_sync": {"read_windows_clipboard": False, "auto_ingest_links": True}}})
+                res2, _seq2 = server.run_clipboard_auto_tick(
+                    last_win_seq=seq1, now_ts=now + 20, tiez_adapter=adapter, win_adapter=None
+                )
+                self.assertIsNotNone(res2)
+                self.assertEqual(res2["inserted_pending"], 1)
+                pending_after = server.get_triage_store().list_items(status="pending", limit=20)
+                self.assertEqual(len(pending_after), 2)
+
+                jobs = [
+                    dict(r)
+                    for r in server.get_store().con.execute(
+                        "SELECT kind, payload_json, status FROM jobs WHERE kind='ingest' ORDER BY id ASC"
+                    )
+                ]
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0]["status"], "pending")
+                self.assertIn("AutoClip99", jobs[0]["payload_json"])
+            finally:
+                server.close_all_stores()
+                for k, v in saved.items():
+                    setattr(config, k, v)
+
 
 if __name__ == "__main__":
     unittest.main()

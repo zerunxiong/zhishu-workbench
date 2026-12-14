@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """知枢工作台 HTTP 核心服务端 + 后台异步队列 Worker + 文件夹/收藏夹定时守候。"""
 import base64
+import hashlib
 import json
 import os
 import socket
@@ -368,12 +369,88 @@ def _execute_job(st: Store, job: dict):
             _worker_state["current_task"] = ""
 
 
+def run_clipboard_auto_tick(
+    st: Store | None = None,
+    *,
+    last_win_seq: int | None = None,
+    now_ts: float | None = None,
+    tiez_adapter=None,
+    win_adapter=None,
+) -> tuple[dict | None, int | None]:
+    """后台静默轮询一次 TieZ / Windows(搜狗) 剪贴板，过滤隐私后入分拣台。"""
+    s = config.load_settings()
+    cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+    clip_cfg = cm.get("clipboard_sync") if isinstance(cm.get("clipboard_sync"), dict) else {}
+    if not bool(clip_cfg.get("enabled", True)):
+        return None, last_win_seq
+
+    next_win_seq = last_win_seq
+    cfg_read_win = bool(clip_cfg.get("read_windows_clipboard", True))
+    if win_adapter is not None:
+        include_windows = cfg_read_win
+    elif cfg_read_win:
+        cur_seq = clipboard_sync.WindowsSystemClipboardAdapter().current_sequence()
+        if cur_seq > 0 and last_win_seq is not None and cur_seq == last_win_seq:
+            include_windows = False
+        else:
+            include_windows = True
+            if cur_seq > 0:
+                next_win_seq = cur_seq
+    else:
+        include_windows = False
+
+    now = float(now_ts if now_ts is not None else time.time())
+    saved_wm = int(s.get("clipboard_last_tiez_ts_ms") or 0)
+    since_override = int((now - 1800) * 1000) if saved_wm <= 0 else None
+
+    on_link = None
+    if bool(clip_cfg.get("auto_ingest_links", False)):
+        target_store = st or get_store()
+
+        def on_link(raw_text: str, src: str):
+            src_label = "clipboard_sogou" if "sogou" in src else "clipboard_tiez"
+            idem = "clip:" + hashlib.sha1(raw_text.encode("utf-8")).hexdigest()[:16]
+            target_store.enqueue("ingest", {"input": raw_text, "source": src_label}, idem=idem)
+            _wake.set()
+
+    res = clipboard_sync.sync_clipboard_to_triage(
+        get_triage_store(),
+        s,
+        limit=40,
+        dry_run=False,
+        include_windows=include_windows,
+        since_ms_override=since_override,
+        tiez_adapter=tiez_adapter,
+        win_adapter=win_adapter,
+        on_knowledge_link=on_link,
+    )
+    if res.get("windows_seq"):
+        next_win_seq = int(res["windows_seq"])
+
+    latest_tiez = int(res.get("latest_ts_ms") or 0)
+    if saved_wm <= 0:
+        target_wm = max(latest_tiez, int(now * 1000))
+        config.save_settings({"clipboard_last_tiez_ts_ms": target_wm})
+    elif latest_tiez > saved_wm:
+        config.save_settings({"clipboard_last_tiez_ts_ms": latest_tiez})
+
+    if res.get("inserted_pending", 0) > 0:
+        app_log(
+            f"后台剪贴板自动捕获：{res['inserted_pending']} 条待分拣"
+            f"（搜狗跨端 {res.get('sogou_synced', 0)} 条，拦截敏感 {res.get('blocked_sensitive', 0)} 条）"
+        )
+    return res, next_win_seq
+
+
 def _worker_loop():
     st = get_store()
     recovered = st.recover_stale_jobs()
     if recovered:
         app_log(f"启动恢复了 {recovered} 个上次未完成的队列任务")
     last_auto_sync = time.time() - 60  # 启动后先给界面留1分钟安静期，不抢资源
+    last_clip_poll = 0.0
+    last_win_clip_seq = None
+    last_cloud_pull = 0.0
     while not _stop_event.is_set():
         job = None
         try:
@@ -402,6 +479,26 @@ def _worker_loop():
                     enqueue_job("sync_lane", {"lane": "folder_watch"}, idem="inbox-folder")
             except Exception:
                 pass
+
+        now_ts = time.time()
+        if now_ts - last_clip_poll >= 15.0:
+            last_clip_poll = now_ts
+            try:
+                _, last_win_clip_seq = run_clipboard_auto_tick(
+                    st, last_win_seq=last_win_clip_seq, now_ts=now_ts
+                )
+            except Exception:
+                pass
+
+        cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+        if (
+            cm.get("sync_enabled")
+            and (cm.get("worker_url") or "").strip()
+            and (cm.get("bearer_token") or "").strip()
+            and (now_ts - last_cloud_pull >= 60.0)
+        ):
+            last_cloud_pull = now_ts
+            enqueue_job("cloud_pull", {}, idem="auto-cloud-pull")
 
         _wake.wait(timeout=2.0)
         _wake.clear()
@@ -786,6 +883,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "sogou": clipboard_sync.probe_sogou_clipboard(),
                     "windows_clipboard_supported": sys.platform == "win32",
                     "last_tiez_ts_ms": int(s.get("clipboard_last_tiez_ts_ms") or 0),
+                    "auto_poll_interval_sec": 15,
                     "config": {
                         "enabled": bool(clip_cfg.get("enabled", True)),
                         "read_tiez": bool(clip_cfg.get("read_tiez", True)),

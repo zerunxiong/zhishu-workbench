@@ -432,6 +432,17 @@ def probe_sogou_clipboard() -> dict:
 class WindowsSystemClipboardAdapter:
     """Optional zero-dependency Win32 CF_UNICODETEXT + clipboard owner process detector."""
 
+    def current_sequence(self) -> int:
+        if sys.platform != "win32":
+            return 0
+        try:
+            import ctypes
+
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            return int(user32.GetClipboardSequenceNumber() or 0)
+        except Exception:
+            return 0
+
     def read_current(self) -> dict | None:
         if sys.platform != "win32":
             return None
@@ -525,6 +536,7 @@ def sync_clipboard_to_triage(
     sogou_only: bool | None = None,
     lookback_hours: int | None = None,
     include_windows: bool | None = None,
+    since_ms_override: int | None = None,
     tiez_adapter: TieZClipboardAdapter | None = None,
     win_adapter: WindowsSystemClipboardAdapter | None = None,
     on_knowledge_link: Callable[[str, str], None] | None = None,
@@ -540,12 +552,15 @@ def sync_clipboard_to_triage(
     record_ignored = bool(clip_cfg.get("record_ephemeral_as_ignored", True))
     ignored_domains = list(clip_cfg.get("ignored_domains") or [])
 
-    if lookback_hours is not None and int(lookback_hours) > 0:
+    if since_ms_override is not None:
+        since_ms = int(since_ms_override)
+    elif lookback_hours is not None and int(lookback_hours) > 0:
         since_ms = int((time.time() - int(lookback_hours) * 3600) * 1000)
     else:
         since_ms = int(cfg.get("clipboard_last_tiez_ts_ms") or 0)
 
     raw_items: list[dict] = []
+    windows_seq: int | None = None
     if read_tiez:
         tz = tiez_adapter or TieZClipboardAdapter(clip_cfg.get("tiez_db_path") or None)
         raw_items.extend(tz.read_recent(since_ms=since_ms, limit=limit, sogou_only=only_sogou))
@@ -554,6 +569,11 @@ def sync_clipboard_to_triage(
         wa = win_adapter or WindowsSystemClipboardAdapter()
         cur = wa.read_current()
         if cur:
+            if cur.get("seq") is not None:
+                try:
+                    windows_seq = int(cur["seq"])
+                except (TypeError, ValueError):
+                    windows_seq = None
             is_sg = cur.get("source_app", "").lower() == "sogoucloud.exe"
             if not only_sogou or is_sg:
                 raw_items.append(cur)
@@ -570,6 +590,7 @@ def sync_clipboard_to_triage(
         "inserted_ignored": 0,
         "skipped_duplicate": 0,
         "latest_ts_ms": since_ms,
+        "windows_seq": windows_seq,
         "dry_run": bool(dry_run),
     }
 
@@ -580,7 +601,7 @@ def sync_clipboard_to_triage(
     for raw in raw_items:
         stats["scanned"] += 1
         ts_ms = int(raw.get("timestamp_ms") or 0)
-        if ts_ms > stats["latest_ts_ms"]:
+        if raw.get("adapter") == "tiez" and ts_ms > stats["latest_ts_ms"]:
             stats["latest_ts_ms"] = ts_ms
 
         cls = classify_clipboard_item(
