@@ -53,7 +53,12 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            tray::setup(app)?;
+            tray::setup(app.handle())?;
+            if std::env::args().any(|a| a.eq_ignore_ascii_case("--tray-only")) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             let apph = app.handle().clone();
             let state = b.clone();
             std::thread::spawn(move || {

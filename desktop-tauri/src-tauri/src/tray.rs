@@ -5,12 +5,54 @@ use std::{
         Arc, Mutex,
     },
     thread,
+    time::Duration,
 };
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
+
+#[cfg(windows)]
+fn is_autostart_enabled() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run") else {
+        return false;
+    };
+    key.get_value::<String, _>("KnowledgeStudio")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn is_autostart_enabled() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn set_autostart(enable: bool) -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run") else {
+        return is_autostart_enabled();
+    };
+    if enable {
+        if let Ok(exe) = std::env::current_exe() {
+            let cmd = format!("\"{}\" --tray-only", exe.display());
+            let _ = key.set_value("KnowledgeStudio", &cmd);
+        }
+    } else {
+        let _ = key.delete_value("KnowledgeStudio");
+    }
+    is_autostart_enabled()
+}
+
+#[cfg(not(windows))]
+fn set_autostart(_enable: bool) -> bool {
+    false
+}
+
 pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "打开知枢工作台", true, None::<&str>)?;
     let clip = MenuItem::with_id(app, "clipboard", "收录剪贴板链接/口令", true, None::<&str>)?;
@@ -20,8 +62,8 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
         app,
         "autostart",
         "开机自动驻留托盘",
-        false,
         true,
+        is_autostart_enabled(),
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(app, "quit", "彻底退出知枢", true, None::<&str>)?;
@@ -39,50 +81,72 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
             &quit,
         ],
     )?;
+
     let mut builder = TrayIconBuilder::with_id("zhishu-tray")
         .menu(&menu)
-        .tooltip("知枢工作台 · 正在启动引擎");
+        .tooltip("知枢工作台 · 正在启动引擎…");
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
+
     let exiting = app.state::<Arc<AtomicBool>>().inner().clone();
     let state = app.state::<Arc<Mutex<Backend>>>().inner().clone();
-    let handle = app.clone();
-    builder
+    let handle_menu = app.clone();
+    let state_menu = state.clone();
+    let auto_menu = auto.clone();
+    let exiting_menu = exiting.clone();
+
+    let handle_click = app.clone();
+    let state_click = state.clone();
+
+    let tray = builder
         .on_menu_event(move |app, e| match e.id().as_ref() {
-            "open" => restore(&handle, state.clone()),
+            "open" => restore(&handle_menu, state_menu.clone()),
             "clipboard" => {
-                if let Ok(mut c) = arboard::Clipboard::new() {
-                    if let Ok(t) = c.get_text() {
-                        let _ = state.lock().map(|b| {
-                            b.post_json(
-                                "/api/ingest",
-                                &serde_json::json!({"input":t.trim(),"source":"tray_clipboard"})
-                                    .to_string(),
-                            )
-                        });
+                let s = state_menu.clone();
+                thread::spawn(move || {
+                    if let Ok(mut c) = arboard::Clipboard::new() {
+                        if let Ok(t) = c.get_text() {
+                            let trimmed = t.trim();
+                            if !trimmed.is_empty() {
+                                if let Ok(b) = s.lock() {
+                                    let _ = b.post_json(
+                                        "/api/ingest",
+                                        &serde_json::json!({"input": trimmed, "source": "tray_clipboard"})
+                                            .to_string(),
+                                    );
+                                }
+                            }
+                        }
                     }
-                }
+                });
             }
             "sync" => {
-                let s = state.clone();
+                let s = state_menu.clone();
                 thread::spawn(move || {
                     if let Ok(b) = s.lock() {
                         let _ = b.post_json("/api/channels/sync", "{}");
                     }
-                })
+                });
             }
             "vault" => {
-                if let Ok(b) = state.lock() {
-                    let p = b.root.join("data/vault");
+                if let Ok(b) = state_menu.lock() {
+                    let p = b.root.join("data").join("vault");
                     let _ = std::fs::create_dir_all(&p);
                     let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
                 }
             }
+            "autostart" => {
+                let next = !is_autostart_enabled();
+                let now_on = set_autostart(next);
+                let _ = auto_menu.set_checked(now_on);
+            }
             "quit" => {
-                exiting.store(true, Ordering::SeqCst);
-                let _ = state.lock().map(|mut b| b.shutdown());
-                app.exit(0)
+                exiting_menu.store(true, Ordering::SeqCst);
+                if let Ok(mut b) = state_menu.lock() {
+                    b.shutdown();
+                }
+                app.exit(0);
             }
             _ => {}
         })
@@ -92,18 +156,53 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
                 ..
             } = e
             {
-                restore(&handle, state.clone());
+                restore(&handle_click, state_click.clone());
             }
         })
         .build(app)?;
+
+    // Background tooltip updater every 12s
+    let state_tip = state.clone();
+    let exiting_tip = exiting.clone();
+    thread::spawn(move || {
+        while !exiting_tip.load(Ordering::SeqCst) {
+            let tip = if let Ok(b) = state_tip.lock() {
+                if let Some((total, wb)) = b.get_summary() {
+                    format!("知枢工作台 · 馆藏 {} 条 · 工作台 {} 项", total, wb)
+                } else {
+                    "知枢工作台 · 守候中".to_string()
+                }
+            } else {
+                "知枢工作台 · 守候中".to_string()
+            };
+            let _ = tray.set_tooltip(Some(tip));
+            for _ in 0..24 {
+                if exiting_tip.load(Ordering::SeqCst) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+    });
+
     Ok(())
 }
+
 fn restore(app: &tauri::AppHandle, state: Arc<Mutex<Backend>>) {
     let a = app.clone();
     thread::spawn(move || {
         if let Ok(mut b) = state.lock() {
-            if b.ensure_running() {
+            if let Some(url) = b.url() {
                 if let Some(w) = a.get_webview_window("main") {
+                    let needs_nav = w
+                        .url()
+                        .map(|u| !u.as_str().starts_with("http://127.0.0.1:"))
+                        .unwrap_or(true);
+                    if needs_nav {
+                        if let Ok(parsed) = url.parse() {
+                            let _ = w.navigate(parsed);
+                        }
+                    }
                     let _ = w.show();
                     let _ = w.unminimize();
                     let _ = w.set_focus();
