@@ -60,8 +60,8 @@ _worker_state = {
 _actual_port = 0
 _actual_lan_access = False
 _httpd = None
-_ipc_token = os.environ.get("ZHISHU_IPC_TOKEN", "")
-_handshake_file = os.environ.get("ZHISHU_HANDSHAKE_FILE", "")
+_ipc_token = ""
+_handshake_file = ""
 
 
 def get_store() -> Store:
@@ -608,9 +608,11 @@ class KHubHandler(BaseHTTPRequestHandler):
         if not _ipc_token:
             return True
         supplied = self.headers.get("X-Zhishu-Token", "")
-        if _actual_lan_access and self.path.startswith("/api/") and self.path.split("?", 1)[0] not in ("/api/ping", "/api/summary"):
-            host = self.client_address[0]
-            return hmac.compare_digest(supplied, _ipc_token) and host in ("127.0.0.1", "::1")
+        if _actual_lan_access:
+            path = self.path.split("?", 1)[0]
+            if path == "/api/shutdown":
+                return hmac.compare_digest(supplied, _ipc_token) and self.client_address[0] in ("127.0.0.1", "::1")
+            return True
         return hmac.compare_digest(supplied, _ipc_token)
 
     # ---------------------------------------------------------- GET
@@ -1491,8 +1493,10 @@ class KHubHandler(BaseHTTPRequestHandler):
 
 
 def run_server(port: int | None = None, open_window: bool = False):
-    global _actual_port, _actual_lan_access, _httpd
+    global _actual_port, _actual_lan_access, _httpd, _ipc_token, _handshake_file
     config.ensure_dirs()
+    _ipc_token = os.environ.get("ZHISHU_IPC_TOKEN", "")
+    _handshake_file = os.environ.get("ZHISHU_HANDSHAKE_FILE", "")
     s = config.load_settings()
     listen_port = int(port or s.get("port") or 8795)
     _actual_lan_access = bool(s.get("lan_access", False))
@@ -1503,17 +1507,17 @@ def run_server(port: int | None = None, open_window: bool = False):
     stats = st.dashboard_stats()
     # 自动避让 Windows Hyper-V / WSL 保留端口区间（WinError 10013）
     httpd = None
-    candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790] if _actual_lan_access else [0]
+    candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790] if _actual_lan_access else ([0] if _handshake_file or not port or port <= 0 else [listen_port])
     for cand in dict.fromkeys(candidates):
         try:
             httpd = FastThreadingHTTPServer((bind_host, cand), KHubHandler)
-            listen_port = cand
+            listen_port = httpd.server_address[1]
             break
         except OSError:
             if bind_host == "0.0.0.0":
                 try:
                     httpd = FastThreadingHTTPServer(("127.0.0.1", cand), KHubHandler)
-                    listen_port = cand
+                    listen_port = httpd.server_address[1]
                     break
                 except OSError:
                     continue
