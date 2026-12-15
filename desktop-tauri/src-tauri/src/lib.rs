@@ -1,5 +1,7 @@
 mod backend;
 mod tray;
+#[allow(dead_code)]
+mod win_os;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
