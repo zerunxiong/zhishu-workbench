@@ -1,4 +1,5 @@
 mod backend;
+mod http_proxy;
 mod tray;
 #[allow(dead_code)]
 mod win_os;
