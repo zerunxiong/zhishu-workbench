@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from . import config
 _events = deque(maxlen=50)
 _URL = re.compile(r'https?://[^\s"\']+')
-_HOME = re.compile(r'(?i)(?:[A-Z]:\\Users\\[^\\\s]+|/home/[^/\s]+|/Users/[^/\s]+)')
+_HOME = re.compile(r'(?i)(?:[A-Z]:\\+Users\\+[^\\\s"]+|/home/[^/\s]+|/Users/[^/\s]+)')
 _SECRET = re.compile(r'(?i)(?:bearer\s+|(?:api[_-]?key|token|password|secret)\s*[=:]\s*)[^\s,;]+|(?:sk-|ghp_)[A-Za-z0-9_-]+')
 _EMAIL = re.compile(r'\b[\w.+-]+@[\w.-]+\.\w+\b'); _PHONE = re.compile(r'(?<!\d)\+?\d[\d\s-]{7,}\d(?!\d)')
 def sanitize_event(event):
