@@ -1,4 +1,4 @@
-﻿# Windows 签名、白名单与发布材料
+# Windows 签名、白名单与发布材料
 
 项目仓库为 `zerunxiong/zhishu-workbench`。开源项目可向 [SignPath Foundation](https://signpath.org/) 申请免费签名，准备仓库链接、MIT License、可复现构建说明、维护者身份和发布流程，获批后在 SignPath 建立项目与证书策略。
 

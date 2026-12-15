@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][string]$CertificatePath,[Parameter(Mandatory=$true)][string]$Password,[string]$TimestampUrl='http://timestamp.digicert.com')
 $ErrorActionPreference='Stop'
 if (!(Test-Path -LiteralPath $Path)) { throw "文件不存在: $Path" }; if (!(Test-Path -LiteralPath $CertificatePath)) { throw "证书不存在: $CertificatePath" }

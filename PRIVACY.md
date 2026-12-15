@@ -1,4 +1,4 @@
-﻿# 隐私政策
+# 隐私政策
 
 知枢工作台（仓库 [zerunxiong/zhishu-workbench](https://github.com/zerunxiong/zhishu-workbench)）坚持本地优先。笔记、历史记录、模型缓存和密钥默认保存在本机，软件不会强制上传云端，也不出售个人信息。
 

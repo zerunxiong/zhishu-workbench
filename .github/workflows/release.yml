@@ -1,4 +1,4 @@
-﻿name: Release
+name: Release
 on:
   push:
     tags: ['v*']
@@ -12,6 +12,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with: {node-version: 20}
       - name: Prepare portable Python resources
@@ -26,6 +27,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          projectPath: desktop-tauri
+          createUpdaterArtifacts: true
           tagName: ${{ github.ref_name }}
           releaseName: Zhishu Workbench ${{ github.ref_name }}
           releaseBody: Automated Windows NSIS/MSI release.
@@ -40,6 +43,4 @@ jobs:
           project-slug: zhishu-workbench
           artifact-configuration-slug: release
           github-artifact-id: release-assets
-      - name: Generate minisign latest.json
-        shell: pwsh
-        run: Write-Output 'Sign and publish latest.json with minisign key stored in repository environment.'
+      # tauri-action generates and uploads latest.json when createUpdaterArtifacts and TAURI_SIGNING_PRIVATE_KEY are configured.

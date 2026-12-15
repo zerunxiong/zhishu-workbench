@@ -1,4 +1,4 @@
-﻿# 开源与使用条款
+# 开源与使用条款
 
 知枢工作台在 MIT License 下发布，版权归 Copyright (c) 2026 zerunxiong / Knowledge Studio。使用、复制、修改、合并、发布和再许可均须保留版权与许可声明，具体以根目录 `LICENSE` 为准。
 
