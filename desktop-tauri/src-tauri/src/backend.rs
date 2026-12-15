@@ -10,6 +10,7 @@ pub struct Backend {
     pub root: PathBuf,
     pub port: u16,
     pub child: Option<Child>,
+    pub token: String,
 }
 impl Backend {
     pub fn new() -> Self {
@@ -19,11 +20,12 @@ impl Backend {
             root,
             port,
             child: None,
+            token: token(),
         }
     }
     pub fn url(&mut self) -> Option<String> {
         self.ensure_running()
-            .then(|| format!("http://127.0.0.1:{}/", self.port))
+            .then(|| "http://zhishu.localhost/".to_string())
     }
     pub fn ping(&self) -> bool {
         self.request("GET", "/api/ping", "")
@@ -52,15 +54,9 @@ impl Backend {
         Some(o)
     }
     pub fn ensure_running(&mut self) -> bool {
-        let preferred = self.port;
-        for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
-            self.port = p;
-            if self.ping() {
-                return true;
-            }
-        }
+        if self.ping() { return true; }
         // Restore preferred port (or first bindable candidate) before spawning Python
-        self.port = pick_bindable_port(preferred);
+        self.port = 0;
         if let Some(child) = self.child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 self.child = None;
@@ -145,15 +141,8 @@ pub fn is_http_200(resp: &str) -> bool {
         .and_then(|line| line.split_whitespace().nth(1))
         .is_some_and(|code| code == "200")
 }
-fn pick_bindable_port(preferred: u16) -> u16 {
-    for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
-        let addr = SocketAddr::from(([127, 0, 0, 1], p));
-        if std::net::TcpListener::bind(addr).is_ok() {
-            return p;
-        }
-    }
-    preferred
-}
+fn token() -> String { format!("{:016x}{:016x}", rand(), rand()) }
+fn rand() -> u64 { use std::time::{SystemTime,UNIX_EPOCH}; SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 ^ std::process::id() as u64 }
 #[cfg(test)]
 mod tests {
     use super::*;
