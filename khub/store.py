@@ -270,7 +270,12 @@ def heuristic_classify(title: str, transcript: str, status: str, source: str = "
 
 
 class Store:
-    def __init__(self, db_path: Path | str | None = None, auto_migrate_legacy: bool = True):
+    def __init__(
+        self,
+        db_path: Path | str | None = None,
+        auto_migrate_legacy: bool = True,
+        seed_demo: bool | None = None,
+    ):
         config.ensure_dirs()
         self.db_path = Path(db_path or config.DB_PATH)
         self.con = sqlite3.connect(str(self.db_path), timeout=30, check_same_thread=False)
@@ -285,6 +290,111 @@ class Store:
             if auto_migrate_legacy and self.db_path == config.DB_PATH:
                 self.import_legacy_mkb_if_needed()
                 self._bridge_workbench_to_gtd_once()
+            should_seed_demo = auto_migrate_legacy if seed_demo is None else bool(seed_demo)
+            if should_seed_demo:
+                self._seed_demo_records_if_needed()
+
+    def _insert_demo_record(self, rec: Record):
+        created_ts = rec.created_at or now_iso()
+        self.upsert(rec, write_md=False)
+        self.con.execute(
+            "UPDATE records SET created_at=?, updated_at=? WHERE record_id=?",
+            (created_ts, created_ts, rec.record_id),
+        )
+
+    def _seed_demo_companion_data(self, record_id: str):
+        from .demo_seed import DEMO_DELIVERABLES, DEMO_DISCUSSIONS, DEMO_STEPS
+
+        for idx, step in enumerate(DEMO_STEPS.get(record_id) or []):
+            self.add_action_step(
+                record_id,
+                title=step["title"],
+                detail=step.get("detail", ""),
+                sort_order=idx,
+            )
+        deliv = DEMO_DELIVERABLES.get(record_id)
+        if deliv and not self.con.execute(
+            "SELECT 1 FROM deliverables WHERE record_id=? LIMIT 1", (record_id,)
+        ).fetchone():
+            self.con.execute(
+                "INSERT INTO deliverables(record_id,action_kind,title,markdown,sources_json,md_path,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    record_id,
+                    deliv["action_kind"],
+                    deliv["title"],
+                    deliv["markdown"],
+                    json.dumps(deliv.get("sources") or [], ensure_ascii=False),
+                    "",
+                    now_iso(),
+                ),
+            )
+        turns = DEMO_DISCUSSIONS.get(record_id) or []
+        if turns and not self.con.execute(
+            "SELECT 1 FROM discussions WHERE record_id=? LIMIT 1", (record_id,)
+        ).fetchone():
+            for role, content in turns:
+                self.con.execute(
+                    "INSERT INTO discussions(record_id,role,content,created_at) VALUES(?,?,?,?)",
+                    (record_id, role, content, now_iso()),
+                )
+
+    def _seed_demo_records_if_needed(self):
+        """仅当数据库首次完全为空且未显式清空过示范卡时，自动注入 3 条高质量中文示范卡。"""
+        from .demo_seed import DEMO_META_KEY, demo_records
+
+        with _lock:
+            if self.con.execute("SELECT COUNT(*) FROM records").fetchone()[0] != 0:
+                return
+            if self.con.execute("SELECT 1 FROM meta WHERE k=?", (DEMO_META_KEY,)).fetchone():
+                return
+            for rec in demo_records():
+                self._insert_demo_record(rec)
+                self._seed_demo_companion_data(rec.record_id)
+            self.con.commit()
+
+    def demo_count(self) -> int:
+        return int(
+            self.con.execute(
+                "SELECT COUNT(*) FROM records WHERE json_extract(extra_json, '$.is_demo') = 1"
+            ).fetchone()[0]
+        )
+
+    def clear_demo_records(self) -> int:
+        from .demo_seed import DEMO_META_KEY
+
+        with _lock:
+            ids = [
+                r[0]
+                for r in self.con.execute(
+                    "SELECT record_id FROM records WHERE json_extract(extra_json, '$.is_demo') = 1"
+                )
+            ]
+            for rid in ids:
+                self.delete_record(rid)
+            self.con.execute(
+                "INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", (DEMO_META_KEY, now_iso())
+            )
+            self.con.commit()
+            return len(ids)
+
+    def restore_demo_records(self) -> int:
+        from .demo_seed import DEMO_META_KEY, demo_records
+
+        with _lock:
+            self.con.execute("DELETE FROM meta WHERE k=?", (DEMO_META_KEY,))
+            existing = {
+                r[0]
+                for r in self.con.execute(
+                    "SELECT record_id FROM records WHERE json_extract(extra_json, '$.is_demo') = 1"
+                )
+            }
+            for rec in demo_records():
+                if rec.record_id not in existing:
+                    self._insert_demo_record(rec)
+                self._seed_demo_companion_data(rec.record_id)
+            self.con.commit()
+            return self.demo_count()
 
     def _migrate_columns(self):
         """幂等列迁移：增量补充 is_read 与 Mindwtr energy_level。"""

@@ -656,6 +656,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "vault_dir": str(config.VAULT_DIR),
                     "has_llm_key": bool((s.get("llm_api_key") or "").strip()),
                     "onboarding_done": bool(s.get("onboarding_done", False)),
+                    "demo_count": st.demo_count(),
                 })
 
             if path == "/api/briefing":
@@ -688,6 +689,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "folded_low": folded_low,
                     "xianyu_matched": st.list_xianyu_watches(status="matched"),
                     "alerts": _build_health_alerts(st, s, ws),
+                    "demo_count": st.demo_count(),
                 })
 
             if path == "/api/kanban":
@@ -1180,6 +1182,12 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/onboarding/complete":
                 config.save_settings({"onboarding_done": True})
                 return self._send_json({"ok": True, "onboarding_done": True})
+
+            if path == "/api/demo/clear":
+                return self._send_json({"ok": True, "cleared": st.clear_demo_records(), "demo_count": st.demo_count()})
+
+            if path == "/api/demo/restore":
+                return self._send_json({"ok": True, "restored": st.restore_demo_records(), "demo_count": st.demo_count()})
 
             if path == "/api/channels/login":
                 plat = body.get("platform") or ""
