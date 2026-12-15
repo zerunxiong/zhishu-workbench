@@ -42,7 +42,7 @@ impl Backend {
     }
     fn request(&self, m: &str, p: &str, b: &str) -> Option<String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(150)).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
         s.set_write_timeout(Some(Duration::from_secs(3))).ok()?;
         let q=format!("{m} {p} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}",b.len());
@@ -53,14 +53,26 @@ impl Backend {
     }
     pub fn ensure_running(&mut self) -> bool {
         let preferred = self.port;
-        for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
+        // Fast path (<0.1ms): only ping ports that are actually occupied; never waste 500ms connect timeouts on closed ports.
+        let candidates = [preferred, 18790, 18791, 18792, 8790, 28790, 38790];
+        let mut first_free: Option<u16> = None;
+        for p in candidates {
+            if is_port_free(p) {
+                if first_free.is_none() {
+                    first_free = Some(p);
+                }
+                if p == preferred {
+                    // Preferred port is free -> skip probing other ports and spawn immediately!
+                    break;
+                }
+                continue;
+            }
             self.port = p;
             if self.ping() {
                 return true;
             }
         }
-        // Restore preferred port (or first bindable candidate) before spawning Python
-        self.port = pick_bindable_port(preferred);
+        self.port = first_free.unwrap_or(preferred);
         if let Some(child) = self.child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 self.child = None;
@@ -94,10 +106,10 @@ impl Backend {
         }
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(18) {
-            if self.ping() {
+            if !is_port_free(self.port) && self.ping() {
                 return true;
             }
-            std::thread::sleep(Duration::from_millis(350));
+            std::thread::sleep(Duration::from_millis(60));
         }
         false
     }
@@ -145,14 +157,9 @@ pub fn is_http_200(resp: &str) -> bool {
         .and_then(|line| line.split_whitespace().nth(1))
         .is_some_and(|code| code == "200")
 }
-fn pick_bindable_port(preferred: u16) -> u16 {
-    for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
-        let addr = SocketAddr::from(([127, 0, 0, 1], p));
-        if std::net::TcpListener::bind(addr).is_ok() {
-            return p;
-        }
-    }
-    preferred
+fn is_port_free(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpListener::bind(addr).is_ok()
 }
 #[cfg(test)]
 mod tests {
