@@ -12,14 +12,14 @@
 
 | 组件 | 状态 | 位置 / 版本 |
 |---|---|---|
-| OpenJDK | ✅ 已装 | `D:\APP\tools\jdk-21` |
+| OpenJDK | ✅ 已装 | `$env:JAVA_HOME\..\jdk-21` |
 | 版本 | ✅ | `21.0.6`（JetBrains Runtime `JBR-21.0.6+9-631.42-jcef`） |
-| `JAVA_HOME` | ✅ 已配 | `D:\APP\tools\jdk-21` |
+| `JAVA_HOME` | ✅ 已配 | `$env:JAVA_HOME\..\jdk-21` |
 | Node.js | ✅ 已装（备用） | `v26.13.0` |
-| Python | ✅ 已装（备用） | `D:\APP\DouyinFavStudy\python\python.exe`（3.12.10） |
+| Python | ✅ 已装（备用） | `$env:ZHISHU_PYTHON`（3.12.10） |
 | Android Studio / SDK / adb | ❌ 尚未装 | 按下方第一、二节装 |
 
-> **重要**：Android Studio 自带的 JDK 就是 JetBrains Runtime，和你本机这套同源，二者不冲突。你不需要把 Studio 的 `jbr` 换掉，也不需要再下 Oracle JDK。保持 `JAVA_HOME` 指向 `D:\APP\tools\jdk-21` 即可。
+> **重要**：Android Studio 自带的 JDK 就是 JetBrains Runtime，和你本机这套同源，二者不冲突。你不需要把 Studio 的 `jbr` 换掉，也不需要再下 Oracle JDK。保持 `JAVA_HOME` 指向 `$env:JAVA_HOME\..\jdk-21` 即可。
 
 ---
 
@@ -54,14 +54,14 @@
 ### 系统盘紧张：把 SDK 挪到别的盘
 
 1. SDK 位置显示在 SDK Manager 顶部（默认 `C:\Users\你\AppData\Local\Android\Sdk`）。
-2. 想挪：关闭 Studio → 手动把整个 `Sdk` 文件夹剪切到比如 `D:\APP\AndroidSdk` → 回 Studio 在 SDK Manager 顶部「Android SDK Location」改成 `D:\APP\AndroidSdk` → Apply。
+2. 想挪：关闭 Studio → 手动把整个 `Sdk` 文件夹剪切到比如 `$env:ANDROID_HOME` → 回 Studio 在 SDK Manager 顶部「Android SDK Location」改成 `$env:ANDROID_HOME` → Apply。
 3. 配环境变量（PowerShell 管理员执行一次即可）：
    ```powershell
-   [Environment]::SetEnvironmentVariable("ANDROID_HOME", "D:\APP\AndroidSdk", "User")
+   [Environment]::SetEnvironmentVariable("ANDROID_HOME", "$env:ANDROID_HOME", "User")
    # 把 platform-tools 追加进 PATH（避免覆盖已有 PATH）
    $p = [Environment]::GetEnvironmentVariable("Path", "User")
    if ($p -notlike "*AndroidSdk\platform-tools*") {
-     [Environment]::SetEnvironmentVariable("Path", "$p;D:\APP\AndroidSdk\platform-tools", "User")
+     [Environment]::SetEnvironmentVariable("Path", "$p;$env:ANDROID_HOME\platform-tools", "User")
    }
    ```
    > 装完**重开终端**让变量生效。`ANDROID_HOME` 与 `ANDROID_SDK_ROOT` 二选一即可，这里统一用 `ANDROID_HOME`。
@@ -157,7 +157,7 @@ List of devices attached
 | `offline` | 连接建立但**设备离线** | 换数据线 / 换 USB 口 / 通知栏切 MTP；`adb kill-server` 再 `adb devices`。 |
 | 列表为空（无设备） | 电脑没识别到手机 | 检查 USB 调试是否开、是否数据线、是否装了 Google USB Driver；国产 ROM 对照第三节品牌表。 |
 | `adb` 不是内部或外部命令 | PATH 没生效 | 检查 `ANDROID_HOME`，并把 `%ANDROID_HOME%\platform-tools` 加入 PATH，**重开终端**。 |
-| `java` 不是内部或外部命令 | `JAVA_HOME` 丢了 | 重设 `JAVA_HOME=D:\APP\tools\jdk-21` 并把 `%JAVA_HOME%\bin` 加入 PATH。 |
+| `java` 不是内部或外部命令 | `JAVA_HOME` 丢了 | 重设 `JAVA_HOME=$env:JAVA_HOME\..\jdk-21` 并把 `%JAVA_HOME%\bin` 加入 PATH。 |
 
 ### 4.3 快速修复组合拳
 

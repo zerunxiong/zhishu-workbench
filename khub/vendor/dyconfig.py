@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(os.environ.get("MKB_DOUYIN_APP") or r"D:\APP\DouyinFavStudy")  # mkb vendor: 数据目录仍指向 DouyinFavStudy（模型/登录态/LLM key）
+ROOT = Path(os.environ.get("ZHISHU_LEGACY_APP") or os.environ.get("MKB_DOUYIN_APP") or (Path.cwd() / "legacy_app"))
 DATA = ROOT / "data"
 DB_PATH = DATA / "library.db"
 SETTINGS_PATH = DATA / "settings.json"
