@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import traceback
+import hmac
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,11 @@ _worker_state = {
     "last_error": "",
     "recent_logs": [],
 }
+_actual_port = 0
+_actual_lan_access = False
+_httpd = None
+_ipc_token = os.environ.get("ZHISHU_IPC_TOKEN", "")
+_handshake_file = os.environ.get("ZHISHU_HANDSHAKE_FILE", "")
 
 
 def get_store() -> Store:
@@ -598,8 +604,19 @@ class KHubHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(min(length, 60 * 1024 * 1024))
         return json.loads(raw.decode("utf-8"))
 
+    def _authorized(self):
+        if not _ipc_token:
+            return True
+        supplied = self.headers.get("X-Zhishu-Token", "")
+        if _actual_lan_access and self.path.startswith("/api/") and self.path.split("?", 1)[0] not in ("/api/ping", "/api/summary"):
+            host = self.client_address[0]
+            return hmac.compare_digest(supplied, _ipc_token) and host in ("127.0.0.1", "::1")
+        return hmac.compare_digest(supplied, _ipc_token)
+
     # ---------------------------------------------------------- GET
     def do_GET(self):
+        if not self._authorized():
+            return self._send_json({"error": "forbidden"}, 403)
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -640,7 +657,7 @@ class KHubHandler(BaseHTTPRequestHandler):
         st = get_store()
         try:
             if path == "/api/ping":
-                return self._send_json({"ok": True, "version": __version__, "pid": os.getpid()})
+                return self._send_json({"ok": True, "app": "zhishu", "version": __version__, "protocol": 1, "pid": os.getpid(), "port": _actual_port, "lan_access": _actual_lan_access})
 
             if path == "/api/summary":
                 s = config.load_settings()
@@ -652,7 +669,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "stats": stats,
                     "worker": ws,
                     "alerts": alerts,
-                    "lan_url": f"http://{_lan_ip()}:{s.get('port', 18790)}/",
+                    "lan_url": f"http://{_lan_ip()}:{_actual_port}/" if _actual_lan_access else "",
                     "vault_dir": str(config.VAULT_DIR),
                     "has_llm_key": bool((s.get("llm_api_key") or "").strip()),
                     "onboarding_done": bool(s.get("onboarding_done", False)),
@@ -905,6 +922,8 @@ class KHubHandler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------- POST
     def do_POST(self):
+        if not self._authorized():
+            return self._send_json({"error": "forbidden"}, 403)
         path = urllib.parse.urlparse(self.path).path
         st = get_store()
         try:
@@ -1458,7 +1477,11 @@ class KHubHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "shutting_down": True})
                 _stop_event.set()
                 _wake.set()
-                threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
+                def stop_http():
+                    time.sleep(0.05)
+                    if _httpd is not None:
+                        _httpd.shutdown()
+                threading.Thread(target=stop_http, daemon=True).start()
                 return
 
             self._send_json({"error": f"未知接口 {path}"}, 404)
@@ -1468,17 +1491,19 @@ class KHubHandler(BaseHTTPRequestHandler):
 
 
 def run_server(port: int | None = None, open_window: bool = False):
+    global _actual_port, _actual_lan_access, _httpd
     config.ensure_dirs()
     s = config.load_settings()
     listen_port = int(port or s.get("port") or 8795)
-    bind_host = "0.0.0.0" if s.get("lan_access", True) else "127.0.0.1"
+    _actual_lan_access = bool(s.get("lan_access", False))
+    bind_host = "0.0.0.0" if _actual_lan_access else "127.0.0.1"
 
     # 启动时触发一次 Store 初始化（含首次无损导入 397 条记录）
     st = Store()
     stats = st.dashboard_stats()
     # 自动避让 Windows Hyper-V / WSL 保留端口区间（WinError 10013）
     httpd = None
-    candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790]
+    candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790] if _actual_lan_access else [0]
     for cand in dict.fromkeys(candidates):
         try:
             httpd = FastThreadingHTTPServer((bind_host, cand), KHubHandler)
@@ -1496,7 +1521,15 @@ def run_server(port: int | None = None, open_window: bool = False):
         httpd = FastThreadingHTTPServer(("127.0.0.1", 0), KHubHandler)
         listen_port = httpd.server_address[1]
 
+    _actual_port = listen_port
+    _httpd = httpd
     (config.DATA_DIR / "runtime_port.txt").write_text(str(listen_port), encoding="utf-8")
+    if _handshake_file:
+        payload = {"app": "zhishu", "version": __version__, "protocol": 1, "pid": os.getpid(), "port": listen_port, "bind_host": bind_host, "lan_access": _actual_lan_access}
+        hp = Path(_handshake_file)
+        tmp = hp.with_suffix(hp.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, hp)
     app_log(f"知枢工作台已就绪：http://127.0.0.1:{listen_port}/ （馆藏 {stats['total_records']} 条）")
 
     t = threading.Thread(target=_worker_loop, daemon=True, name="khub-worker")
@@ -1512,6 +1545,7 @@ def run_server(port: int | None = None, open_window: bool = False):
     finally:
         _stop_event.set()
         httpd.server_close()
+        close_all_stores()
 
 
 def _launch_app_window(url: str):

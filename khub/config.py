@@ -44,7 +44,7 @@ if not RUNTIME_PYTHON.is_file():
 DEFAULT_SETTINGS = {
     "port": 18790,
     "onboarding_done": False,            # 首次启动显示新人扫码登录引导页
-    "lan_access": True,                  # 允许同一局域网手机投递与浏览
+    "lan_access": False,                 # 商业桌面默认仅回环监听
     "poll_minutes": 30,                  # 后台自动拉取收藏夹间隔（0=仅手动）
     "whisper_model": "medium",           # faster-whisper 本地模型尺寸
     "max_minutes": 35,                   # 单条音视频最大转写分钟数
