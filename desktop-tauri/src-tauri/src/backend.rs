@@ -27,7 +27,7 @@ impl Backend {
     }
     pub fn ping(&self) -> bool {
         self.request("GET", "/api/ping", "")
-            .is_some_and(|x| x.starts_with("HTTP/1.1 200"))
+            .is_some_and(|x| is_http_200(&x))
     }
     pub fn get_summary(&self) -> Option<(String, String)> {
         let b = self.request("GET", "/api/summary", "")?;
@@ -38,7 +38,7 @@ impl Backend {
     }
     pub fn post_json(&self, path: &str, body: &str) -> bool {
         self.request("POST", path, body)
-            .is_some_and(|x| x.starts_with("HTTP/1.1 200"))
+            .is_some_and(|x| is_http_200(&x))
     }
     fn request(&self, m: &str, p: &str, b: &str) -> Option<String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
@@ -52,10 +52,18 @@ impl Backend {
         Some(o)
     }
     pub fn ensure_running(&mut self) -> bool {
-        for p in [self.port, 18790, 18791, 18792, 8790, 28790, 38790] {
+        let preferred = self.port;
+        for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
             self.port = p;
             if self.ping() {
                 return true;
+            }
+        }
+        // Restore preferred port (or first bindable candidate) before spawning Python
+        self.port = pick_bindable_port(preferred);
+        if let Some(child) = self.child.as_mut() {
+            if let Ok(Some(_)) = child.try_wait() {
+                self.child = None;
             }
         }
         if self.child.is_none() {
@@ -131,6 +139,21 @@ pub fn json_value(s: &str, key: &str) -> Option<String> {
     let e = t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len());
     Some(t[..e].to_string())
 }
+pub fn is_http_200(resp: &str) -> bool {
+    resp.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .is_some_and(|code| code == "200")
+}
+fn pick_bindable_port(preferred: u16) -> u16 {
+    for p in [preferred, 18790, 18791, 18792, 8790, 28790, 38790] {
+        let addr = SocketAddr::from(([127, 0, 0, 1], p));
+        if std::net::TcpListener::bind(addr).is_ok() {
+            return p;
+        }
+    }
+    preferred
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +173,8 @@ mod tests {
     }
     #[test]
     fn status() {
-        assert!("HTTP/1.1 200 OK".starts_with("HTTP/1.1 200"));
+        assert!(is_http_200("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"));
+        assert!(is_http_200("HTTP/1.1 200 OK\r\n"));
+        assert!(!is_http_200("HTTP/1.0 500 Internal Server Error\r\n"));
     }
 }
