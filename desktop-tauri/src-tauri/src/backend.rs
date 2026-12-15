@@ -11,16 +11,17 @@ pub struct Backend {
     pub port: u16,
     pub child: Option<Child>,
     pub token: String,
+    pub job: Option<crate::win_os::ProcessJob>,
 }
 impl Backend {
     pub fn new() -> Self {
         let root = root_dir();
-        let port = read_port(&root).unwrap_or(18790);
         Self {
             root,
-            port,
+            port: 0,
             child: None,
-            token: token(),
+            token: crate::win_os::generate_token_hex(),
+            job: None,
         }
     }
     pub fn url(&mut self) -> Option<String> {
@@ -105,6 +106,8 @@ impl Backend {
         }
     }
 }
+pub fn validate_handshake(raw:&str, pid:u32)->Option<u16>{let v:serde_json::Value=serde_json::from_str(raw).ok()?;let p=v["port"].as_u64()? as u16;(v["app"]=="zhishu"&&v["protocol"]==1&&v["pid"].as_u64()==Some(pid as u64)&&p>0).then_some(p)}
+pub fn validate_ping(body:&[u8],pid:u32,port:u16)->bool{let Ok(v)=serde_json::from_slice::<serde_json::Value>(body) else{return false};v["ok"]==true&&v["app"]=="zhishu"&&v["protocol"]==1&&v["pid"].as_u64()==Some(pid as u64)&&v["port"].as_u64()==Some(port as u64)}
 pub fn root_dir() -> PathBuf {
     if let Some(v) = std::env::var_os("KHUB_ROOT_DIR") {
         return v.into();
