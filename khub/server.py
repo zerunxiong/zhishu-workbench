@@ -1494,6 +1494,7 @@ class KHubHandler(BaseHTTPRequestHandler):
 
 def run_server(port: int | None = None, open_window: bool = False):
     global _actual_port, _actual_lan_access, _httpd, _ipc_token, _handshake_file
+    _stop_event.clear()
     config.ensure_dirs()
     _ipc_token = os.environ.get("ZHISHU_IPC_TOKEN", "")
     _handshake_file = os.environ.get("ZHISHU_HANDSHAKE_FILE", "")
@@ -1505,6 +1506,7 @@ def run_server(port: int | None = None, open_window: bool = False):
     # 启动时触发一次 Store 初始化（含首次无损导入 397 条记录）
     st = Store()
     stats = st.dashboard_stats()
+    st.con.close()
     # 自动避让 Windows Hyper-V / WSL 保留端口区间（WinError 10013）
     httpd = None
     candidates = [listen_port, 18790, 18791, 18792, 8790, 28790, 38790] if _actual_lan_access else ([0] if _handshake_file or not port or port <= 0 else [listen_port])
@@ -1548,7 +1550,9 @@ def run_server(port: int | None = None, open_window: bool = False):
         pass
     finally:
         _stop_event.set()
+        _wake.set()
         httpd.server_close()
+        t.join(timeout=2.0)
         close_all_stores()
 
 

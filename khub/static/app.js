@@ -3817,7 +3817,7 @@ async function renderChannels(root) {
       h("article", { class: "tile tile-m" },
         h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地空间与局域网"), h("span", { class: "muted num" }, `Vault ${stats.vault_mb || 0} MB · 缓存 ${stats.media_mb || 0} MB`)),
         h("div", { class: "ch-stat-live", id: "ch-live-status" }, (store.summary && store.summary.worker && store.summary.worker.busy) ? store.summary.worker.current_task : "后台队列空闲待命"),
-        lanUrl ? h("div", { class: "muted num" }, `局域网手机访问：${lanUrl}`) : null,
+        lanUrl ? h("div", { class: "muted num" }, `局域网手机访问：${lanUrl}`) : h("div", { class: "muted" }, "未开启局域网访问，当前仅本机可用"),
         h("div", { class: "muted" }, chRes.wewe_rss_alive ? "公众号 wewe-rss (:4000) 运行中" : "公众号 wewe-rss (:4000) 未检测到（单篇链接仍可正常粘贴收录）")),
       h("article", { class: "tile tile-l" },
         h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地维护与服务控制")),
@@ -4318,7 +4318,7 @@ function buildLegacySyncCard() {
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: leg.auto_dehydrate !== false, onchange: (e) => { leg.auto_dehydrate = e.target.checked; } }), h("span", {}, "入库即执行 AI 脱水")),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: leg.auto_workbench !== false, onchange: (e) => { leg.auto_workbench = e.target.checked; } }), h("span", {}, "高密内容自动入工作台")),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: leg.breadth_mode !== false, onchange: (e) => { leg.breadth_mode = e.target.checked; } }), h("span", {}, "保留高密跨界视野")),
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: leg.lan_access !== false, onchange: (e) => { leg.lan_access = e.target.checked; } }), h("span", {}, "允许局域网手机访问"))));
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!leg.lan_access, onchange: (e) => { leg.lan_access = e.target.checked; } }), h("span", {}, "允许局域网手机访问（开启后防火墙可能提示放行，重启生效）"))));
 }
 
 async function saveCurrentSettings(btn) {
