@@ -656,10 +656,11 @@ class KHubHandler(BaseHTTPRequestHandler):
             }.get(ext, "application/octet-stream")
             return self._send_file(asset_path, mime)
 
+        if path == "/api/ping":
+            return self._send_json({"ok": True, "app": "zhishu", "version": __version__, "protocol": 1, "pid": os.getpid(), "port": _actual_port, "lan_access": _actual_lan_access})
+
         st = get_store()
         try:
-            if path == "/api/ping":
-                return self._send_json({"ok": True, "app": "zhishu", "version": __version__, "protocol": 1, "pid": os.getpid(), "port": _actual_port, "lan_access": _actual_lan_access})
 
             if path == "/api/adapters/hotfix/status":
                 from . import adapter_updater

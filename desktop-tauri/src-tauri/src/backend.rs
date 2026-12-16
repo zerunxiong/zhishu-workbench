@@ -142,11 +142,11 @@ impl Backend {
                 let _ = fs::remove_file(&hs);
                 if let Some(port) = validate_handshake(&raw, pid) {
                     self.port = port;
-                    for _ in 0..6 {
+                    for _ in 0..40 {
                         if self.ping() {
                             return true;
                         }
-                        std::thread::sleep(Duration::from_millis(50));
+                        std::thread::sleep(Duration::from_millis(100));
                     }
                 }
                 self.shutdown();
