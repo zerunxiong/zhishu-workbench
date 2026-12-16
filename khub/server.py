@@ -24,7 +24,9 @@ from . import (
     cloud_sync,
     config,
     dehydrator,
+    licensing,
     media_frames,
+    pairing,
     pipeline,
     secretary,
     settings_schema,
@@ -903,6 +905,21 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "push_schedule": bool(cm.get("push_schedule", False)),
                 })
 
+            if path == "/api/cloud/pairing_qr":
+                s = config.load_settings()
+                cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
+                wurl = str(cm.get("worker_url") or "").strip()
+                tok = str(cm.get("bearer_token") or "").strip()
+                if not wurl or not tok:
+                    return self._send_json({"ok": False, "error": "请先保存 Cloudflare 中继地址与 Bearer Token"}, 400)
+                uri = pairing.build_pairing_uri(wurl, tok, mode="cloudflare")
+                svg = pairing.render_qr_svg(uri, size=200)
+                return self._send_json({"ok": True, "uri": uri, "svg": svg})
+
+            if path == "/api/license/status":
+                s = config.load_settings()
+                return self._send_json({"ok": True, **licensing.get_license_status(s)})
+
             if path == "/api/clipboard/status":
                 s = config.load_settings()
                 cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
@@ -1398,6 +1415,18 @@ class KHubHandler(BaseHTTPRequestHandler):
                     download_dir=config.INBOX_DONE_DIR,
                 )
                 return self._send_json({"ok": True, **res})
+
+            if path == "/api/license/activate":
+                raw_key = str(body.get("license_key") or "").strip()
+                ver = licensing.verify_license_key(raw_key)
+                if not ver["valid"]:
+                    return self._send_json({"ok": False, "error": ver["reason"], **ver}, 400)
+                config.save_settings({"license_key": raw_key})
+                return self._send_json({"ok": True, **licensing.get_license_status(config.load_settings())})
+
+            if path == "/api/license/deactivate":
+                config.save_settings({"license_key": ""})
+                return self._send_json({"ok": True, **licensing.get_license_status(config.load_settings())})
 
             if path == "/api/cloud/push_snapshot":
                 client = _build_cloud_client(overrides=body)

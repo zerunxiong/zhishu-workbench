@@ -4623,6 +4623,88 @@ function triggerImportSettings() {
   inp.click();
 }
 
+function buildPairingCard() {
+  const qrBox = h("div", { id: "pairing-qr-box", class: "muted", style: "margin-top:8px" }, "点击右侧按钮生成三端一键配对二维码与配对码（iPhone PWA 与安卓端可一键导入，免手输 48 位 Token）。");
+  async function genPairing(btn) {
+    const res = await run(btn, () => api("/api/cloud/pairing_qr"));
+    if (!res || !res.ok) return;
+    qrBox.textContent = "";
+    const wrap = h("div", { style: "display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px" });
+    try {
+      const doc = new DOMParser().parseFromString(res.svg, "image/svg+xml");
+      const svgEl = doc.documentElement;
+      if (svgEl && svgEl.tagName.toLowerCase() === "svg") {
+        svgEl.style.borderRadius = "10px";
+        svgEl.style.border = "1px solid var(--border)";
+        wrap.appendChild(document.importNode(svgEl, true));
+      }
+    } catch (_) {}
+    wrap.appendChild(h("div", { style: "flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px" },
+      h("div", { class: "hint" }, "复制下方配对码粘贴到 iPhone PWA 或安卓平板「设置 → 一键配对码」，即可自动填入地址与 Token："),
+      h("input", { class: "input", readonly: true, value: res.uri, onclick: (e) => e.currentTarget.select() }),
+      h("div", { class: "btn-row" },
+        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => { copyText(res.uri); toastOk("已复制三端一键配对码"); } }, "复制配对码"))));
+    qrBox.appendChild(wrap);
+  }
+  return h("section", { class: "panel", id: "pairing-qr-card" },
+    h("div", { class: "panel-head" },
+      h("h3", {}, "三端一键配对 · 扫码 / 配对码导入"),
+      h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => genPairing(e.currentTarget) }, icon("cloud", "ic ic-xs"), "生成配对二维码")),
+    qrBox);
+}
+
+function buildLicenseCard() {
+  const info = store.license;
+  if (!info) {
+    setTimeout(async () => {
+      try {
+        store.license = await api("/api/license/status");
+        const old = $("#license-status-card");
+        if (old && old.parentNode) old.replaceWith(buildLicenseCard());
+      } catch (_) {}
+    }, 0);
+  }
+  const keyInput = h("input", { class: "input", type: "text", placeholder: "输入商业授权码（ZHISHU-PRO-...）", autocomplete: "off" });
+  const tierLabel = info ? `${info.tier_label} · ${info.expires || "永久"}` : "正在读取授权状态…";
+  const holderLine = info && info.holder ? `持有人：${info.holder} · 最多 ${info.max_devices} 台设备 · 设备指纹 ${info.machine_id}` : (info ? `本地免费版全部本地能力不受限制 · 设备指纹 ${info.machine_id}` : "");
+  return h("section", { class: "panel", id: "license-status-card" },
+    h("div", { class: "panel-head" },
+      h("h3", {}, "版本授权与商业许可"),
+      h("span", { class: "pill" }, info ? info.badge : "读取中")),
+    h("p", { class: "muted" }, tierLabel),
+    holderLine ? h("p", { class: "hint" }, holderLine) : null,
+    h("div", { class: "btn-row", style: "margin-top:8px" },
+      keyInput,
+      h("button", {
+        class: "btn btn-xs btn-primary",
+        type: "button",
+        onclick: async (e) => {
+          const val = (keyInput.value || "").trim();
+          if (!val) { toastInfo("请先输入授权码"); return; }
+          const res = await run(e.currentTarget, () => api("/api/license/activate", { body: { license_key: val } }));
+          if (res && res.ok) {
+            store.license = res;
+            toastOk(`授权激活成功：${res.tier_label}`);
+            const old = $("#license-status-card");
+            if (old && old.parentNode) old.replaceWith(buildLicenseCard());
+          }
+        },
+      }, "激活授权"),
+      info && info.activated ? h("button", {
+        class: "btn btn-xs btn-ghost",
+        type: "button",
+        onclick: async (e) => {
+          const res = await run(e.currentTarget, () => api("/api/license/deactivate", { body: {} }));
+          if (res && res.ok) {
+            store.license = res;
+            toastInfo("已退回个人本地免费版（BYOK）");
+            const old = $("#license-status-card");
+            if (old && old.parentNode) old.replaceWith(buildLicenseCard());
+          }
+        },
+      }, "退出授权") : null));
+}
+
 function renderSettings() {
   const root = $("#set-root");
   const headAct = $("#set-head-actions");
@@ -4659,7 +4741,9 @@ function renderSettings() {
   const bodyCards = [];
   if (active.id === "cloud_mobile") {
     bodyCards.push(buildRelaySettingsCard());
+    bodyCards.push(buildPairingCard());
     bodyCards.push(buildClipboardBridgeCard());
+    bodyCards.push(buildLicenseCard());
   }
   if (active.id === "ai_routing") bodyCards.push(buildLegacyLlmCard());
   if (active.id === "platform_rules") bodyCards.push(buildLegacySyncCard());

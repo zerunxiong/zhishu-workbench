@@ -1,6 +1,10 @@
-import hashlib, hmac, json, os, tempfile, unittest
+import hashlib, hmac, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
+
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from khub import adapter_updater, telemetry
 
