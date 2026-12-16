@@ -66,6 +66,9 @@ DEFAULT_SETTINGS = {
     "xiaohongshu_cookie": "",
     "zhihu_cookie": "",
     "youtube_cookiefile": "",
+    "telemetry_enabled": False,
+    "telemetry_endpoint": "",
+    "adapter_update_url": "https://github.com/zerunxiong/zhishu-workbench/releases/download/adapters-latest/adapters-manifest.json",
     "channels": {
         "douyin_collection": True,
         "douyin_like": False,

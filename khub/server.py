@@ -661,6 +661,13 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/ping":
                 return self._send_json({"ok": True, "app": "zhishu", "version": __version__, "protocol": 1, "pid": os.getpid(), "port": _actual_port, "lan_access": _actual_lan_access})
 
+            if path == "/api/adapters/hotfix/status":
+                from . import adapter_updater
+                return self._send_json(adapter_updater.status())
+            if path == "/api/telemetry/status":
+                from . import telemetry
+                return self._send_json(telemetry.status())
+
             if path == "/api/summary":
                 s = config.load_settings()
                 stats = st.dashboard_stats()
@@ -961,6 +968,17 @@ class KHubHandler(BaseHTTPRequestHandler):
                 }, idem=idem)
                 app_log(f"收到投递已入队 #{jid}：{raw_in[:60]}")
                 return self._send_json({"queued": True, "job_id": jid, "reused": reused})
+
+            if path == "/api/adapters/hotfix/check":
+                from . import adapter_updater
+                try: return self._send_json({"ok": True, "status": adapter_updater.check(body.get("url"))})
+                except Exception as e: return self._send_json({"ok": False, "error": str(e)}, 400)
+            if path == "/api/adapters/hotfix/rollback":
+                from . import adapter_updater
+                return self._send_json({"ok": True, "status": adapter_updater.rollback()})
+            if path == "/api/telemetry/report":
+                from . import telemetry
+                return self._send_json(telemetry.report())
 
             if path == "/api/upload":
                 fname = os.path.basename(body.get("filename") or "upload.bin")
