@@ -867,8 +867,10 @@ class Store:
             )
             if not duplicate:
                 events.append(event)
-                latest = event
-            intent = {"latest": latest, "events": events}
+                latest = event["text"]
+            elif isinstance(latest, dict):
+                latest = latest.get("text", "")
+            intent = {"latest": latest or "", "events": events}
             extra["user_intent"] = intent
             self.con.execute(
                 "UPDATE records SET extra_json=?, updated_at=? WHERE record_id=?",

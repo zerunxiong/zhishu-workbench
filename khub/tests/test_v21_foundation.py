@@ -153,7 +153,7 @@ class V21FoundationTests(unittest.TestCase):
         )
         self.assertEqual(len(first["events"]), 1)
         self.assertEqual(len(second["events"]), 2)
-        self.assertEqual(second["latest"]["text"], "只提炼方法论")
+        self.assertEqual(second["latest"], "只提炼方法论")
         self.assertTrue(second["events"][0]["ambiguous"])
         rec = self.store.get("intent-1")
         self.assertEqual(rec.extra["keep"], "original")

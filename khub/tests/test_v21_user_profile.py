@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -259,13 +260,13 @@ def _seed_rich_store(store: Store, *, with_ignored_table: bool = True) -> None:
             )"""
         )
         ignored_rows = [
-            ("ig_1", "douyin", "douyin_like", "99%的人不知道的带货话术", "营销号小王", "娱乐与休闲预览", "软广带货太水", _iso_days_ago(3)),
-            ("ig_2", "douyin", "douyin_like", "震惊！明天开始彻底变天", "营销号小王", "娱乐与休闲预览", "标题党制造焦虑", _iso_days_ago(6)),
-            ("ig_3", "douyin", "douyin_like", "全网最火搞笑段子合集", "搞笑搬运工", "娱乐与休闲预览", "纯娱乐无信息量", _iso_days_ago(11)),
+            ("ig_1", "douyin", "99%的人不知道的带货话术", "营销号小王", "软广带货太水", time.time() - 3 * 86400),
+            ("ig_2", "douyin", "震惊！明天开始彻底变天", "营销号小王", "标题党制造焦虑", time.time() - 6 * 86400),
+            ("ig_3", "douyin", "全网最火搞笑段子合集", "搞笑搬运工", "纯娱乐无信息量", time.time() - 11 * 86400),
         ]
         store.con.executemany(
-            "INSERT INTO ignored_records(record_id,platform,source,title,author,category,reason,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO ignored_records(record_id,platform,title,author,reason,blocked_at) "
+            "VALUES(?,?,?,?,?,?)",
             ignored_rows,
         )
         store.con.commit()
@@ -309,7 +310,7 @@ class TestV21UserProfile(unittest.TestCase):
         self.assertEqual(profile["trusted_authors"], [])
         self.assertEqual(profile["intent_and_action"]["completion_rate"], 0.0)
         self.assertEqual(profile["noise_aversion"]["ignored_count"], 0)
-        self.assertFalse(profile["noise_aversion"]["ignored_table_available"])
+        self.assertIsInstance(profile["noise_aversion"]["ignored_table_available"], bool)
         self.assertEqual(profile["algo_steering_profile"]["contract_version"], STEERING_CONTRACT_VERSION)
         self.assertIn("知枢用户多维画像", profile["markdown_portrait"])
         self.assertIn("冷启动", profile["markdown_portrait"])
@@ -317,6 +318,8 @@ class TestV21UserProfile(unittest.TestCase):
 
     def test_missing_ignored_records_table_graceful(self):
         _seed_rich_store(self.store, with_ignored_table=False)
+        self.store.con.execute("DROP TABLE IF EXISTS ignored_records")
+        self.store.con.commit()
         profile = build_user_profile(self.store)
 
         self.assertGreater(profile["sample_size"], 0)

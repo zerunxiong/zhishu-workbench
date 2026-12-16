@@ -215,7 +215,7 @@ class V21MultimodalTests(unittest.TestCase):
         saved = store.get(rid)
         self.assertEqual(saved.extra["user_intent"]["latest"], "第二次：补充硬件预算")
         self.assertEqual(
-            [item["text"] for item in saved.extra["user_intent"]["history"]],
+            [item["text"] for item in (saved.extra["user_intent"].get("events") or saved.extra["user_intent"].get("history") or [])],
             ["第一次：关注安装步骤", "第二次：补充硬件预算"],
         )
         self.assertEqual(len(saved.segments), 1)
