@@ -84,6 +84,31 @@ DEFAULT_SETTINGS = {
         "youtube_watchlater": False,
         "folder_watch": True,
     },
+    # V2.1 用户自主决定权：采集范围、隐私能力与每日预算均由用户控制。
+    "collection_policy": {
+        "mode": "latest_n",
+        "recent_days": 30,
+        "daily_index_limit": 100,
+        "daily_deep_limit": 20,
+    },
+    "multimodal": {
+        "vision_upload_enabled": False,
+        "vision_model": "",
+        "storyboard_max_frames": 6,
+    },
+    "comments_policy": {
+        "enabled": True,
+        "max_threads": 5,
+        "max_replies_per_thread": 3,
+        "min_quality_score": 40,
+    },
+    "cruise_policy": {
+        "enabled": False,
+        "daily_minutes": 15,
+        "daily_max_items": 10,
+        "whitelist_sources": ["douyin_following", "bilibili_following"],
+        "read_only": True,
+    },
 }
 
 _cfg_lock = threading.Lock()
@@ -167,6 +192,9 @@ def save_settings(patch: dict) -> dict:
     s = load_settings()
     with _cfg_lock:
         s = _merge(s, patch or {})
+        if not isinstance(s.get("cruise_policy"), dict):
+            s["cruise_policy"] = json.loads(json.dumps(DEFAULT_SETTINGS["cruise_policy"]))
+        s["cruise_policy"]["read_only"] = True
         SETTINGS_PATH.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
     return s
 

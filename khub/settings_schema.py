@@ -141,7 +141,38 @@ CUSTOM_SETTINGS_SCHEMA = dict(
         ),
     ),
 )
-DEFAULT_CUSTOM_SETTINGS = {k: deepcopy(v["default"]) for k, v in CUSTOM_SETTINGS_SCHEMA.items()}
+
+# V2.1 foundation policies are validated here but deliberately kept out of the
+# original six-section UI schema. Existing settings frontends therefore remain
+# compatible while newer clients can use these keys through the settings API.
+FOUNDATION_SETTINGS_SCHEMA = dict(
+    collection_policy=obj(
+        mode=choice("latest_n", "recent_days", "full_history"),
+        recent_days=integer(30, 1, 3650),
+        daily_index_limit=integer(100, 0, 1000000),
+        daily_deep_limit=integer(20, 0, 100000),
+    ),
+    multimodal=obj(
+        vision_upload_enabled=flag(False),
+        vision_model=string(),
+        storyboard_max_frames=integer(6, 1, 60),
+    ),
+    comments_policy=obj(
+        enabled=flag(True),
+        max_threads=integer(5, 0, 1000),
+        max_replies_per_thread=integer(3, 0, 1000),
+        min_quality_score=integer(40, 0, 100),
+    ),
+    cruise_policy=obj(
+        enabled=flag(False),
+        daily_minutes=integer(15, 0, 1440),
+        daily_max_items=integer(10, 0, 100000),
+        whitelist_sources=array(field("string", "", minLength=1), ["douyin_following", "bilibili_following"]),
+        read_only=flag(True),
+    ),
+)
+SETTINGS_PATCH_SCHEMA = {**CUSTOM_SETTINGS_SCHEMA, **FOUNDATION_SETTINGS_SCHEMA}
+DEFAULT_CUSTOM_SETTINGS = {k: deepcopy(v["default"]) for k, v in SETTINGS_PATCH_SCHEMA.items()}
 
 
 def _merge(base: dict, patch: dict) -> dict:
@@ -155,7 +186,12 @@ def _merge(base: dict, patch: dict) -> dict:
 
 
 def merge_with_legacy_settings(raw_settings: dict | None) -> dict:
-    return _merge({**DEFAULT_SETTINGS, **DEFAULT_CUSTOM_SETTINGS}, raw_settings or {})
+    merged = _merge({**DEFAULT_SETTINGS, **DEFAULT_CUSTOM_SETTINGS}, raw_settings or {})
+    # Cruising is an observation-only feature; no imported bundle may enable writes.
+    if not isinstance(merged.get("cruise_policy"), dict):
+        merged["cruise_policy"] = deepcopy(DEFAULT_SETTINGS["cruise_policy"])
+    merged["cruise_policy"]["read_only"] = True
+    return merged
 
 
 def get_settings_schema_meta() -> list[dict]:
@@ -211,7 +247,7 @@ def validate_settings_patch(patch: dict) -> tuple[dict, list[str]]:
             return invalid
         return value
 
-    result = clean(patch, {"type": "object", "properties": CUSTOM_SETTINGS_SCHEMA}, "settings")
+    result = clean(patch, {"type": "object", "properties": SETTINGS_PATCH_SCHEMA}, "settings")
     if result is invalid:
         return {}, errors
 
@@ -223,6 +259,10 @@ def validate_settings_patch(patch: dict) -> tuple[dict, list[str]]:
             errors.append("settings.ai_routing: low_max must be less than high_min")
             ai.pop("low_max", None)
             ai.pop("high_min", None)
+    cruise = result.get("cruise_policy")
+    if isinstance(cruise, dict) and cruise.get("read_only") is False:
+        errors.append("settings.cruise_policy.read_only: read-only mode is mandatory")
+        cruise["read_only"] = True
     return result, errors
 
 
@@ -252,7 +292,7 @@ def import_settings_bundle(bundle: dict, current_settings: dict) -> dict:
         if any(part in key.lower() for part in ("token", "cookie", "secret", "api_key", "password")):
             if not str(raw.get(key) or "").strip():
                 raw.pop(key, None)
-    custom, errors = validate_settings_patch({k: v for k, v in raw.items() if k in CUSTOM_SETTINGS_SCHEMA})
+    custom, errors = validate_settings_patch({k: v for k, v in raw.items() if k in SETTINGS_PATCH_SCHEMA})
     if errors:
         raise ValueError(", ".join(errors))
     result = _merge(merge_with_legacy_settings(current_settings), {**raw, **custom})
