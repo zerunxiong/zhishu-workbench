@@ -6,7 +6,11 @@ import time
 from pathlib import Path
 
 # Use the current application by default; legacy data roots are explicitly configurable.
-ROOT = Path(os.environ.get("MKB_DOUYIN_APP") or Path(__file__).resolve().parents[2])
+ROOT = Path(
+    os.environ.get("ZHISHU_LEGACY_APP")
+    or os.environ.get("MKB_DOUYIN_APP")
+    or Path(__file__).resolve().parents[2]
+)
 DATA = ROOT / "data"
 DB_PATH = DATA / "library.db"
 SETTINGS_PATH = DATA / "settings.json"
