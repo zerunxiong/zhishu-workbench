@@ -5,10 +5,14 @@
 - 后台定时同步强制 interactive=False（headless），未登录时秒级返回状态而不乱弹窗阻塞！
 - 仅在用户主动点击「扫码重连」或手动投递且允许交互时打开登录窗口。
 """
+import json
 import re
 import threading
+from datetime import datetime
+from urllib.error import HTTPError
 
 from .. import asr, config
+from ..comment_filter import select_comment_threads
 from ..vendor import douyin as dy
 from .base import Adapter, FetchResult
 
@@ -17,6 +21,35 @@ _ID_RE = re.compile(r"^\d{15,20}$")
 
 _browser = None
 _browser_lock = threading.Lock()
+
+
+# 旧 vendor.parse_aweme 会丢掉原始发布时间。只在适配器进程内包一层元数据 shim，
+# 不修改 vendor 文件，也不改变其既有字段或返回值结构以外的行为。
+if not getattr(dy.parse_aweme, "_khub_preserves_source_time", False):
+    _vendor_parse_aweme = dy.parse_aweme
+
+    def _parse_aweme_with_source_time(a: dict) -> dict:
+        parsed = _vendor_parse_aweme(a)
+        parsed["create_time"] = a.get("create_time") or a.get("createTime")
+        return parsed
+
+    _parse_aweme_with_source_time._khub_preserves_source_time = True
+    dy.parse_aweme = _parse_aweme_with_source_time
+
+
+def _iso_timestamp(value) -> str:
+    """保留已有精确时间字符串；Unix 秒/毫秒统一转成本机 ISO 时间。"""
+    if value in (None, ""):
+        return ""
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        try:
+            stamp = float(value)
+            if stamp > 10_000_000_000:
+                stamp /= 1000
+            return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
+        except (ValueError, OverflowError, OSError):
+            return str(value)
+    return str(value)
 
 
 def get_browser(log=print, headless: bool = True):
@@ -114,6 +147,7 @@ class DouyinAdapter(Adapter):
     def from_detail(self, d: dict, *, log=print, headless: bool = True) -> FetchResult:
         s = config.load_settings()
         aweme_id = str(d.get("aweme_id") or "")
+        source_channel = str(d.get("source_channel") or "douyin")
         fr = FetchResult(
             platform="douyin",
             platform_id=aweme_id,
@@ -122,8 +156,17 @@ class DouyinAdapter(Adapter):
             author=d.get("author") or "",
             duration_sec=d.get("duration"),
             media_type="note" if d.get("is_note") else "video",
-            extra={"cover": d.get("cover"), "is_ad": bool(d.get("is_ad"))},
+            extra={
+                "cover": d.get("cover"), "is_ad": bool(d.get("is_ad")),
+                "source_channel": source_channel,
+                "dm_sender": str(d.get("dm_sender") or ""),
+                "dm_note": str(d.get("dm_note") or ""),
+                "collected_at": _iso_timestamp(d.get("collected_at")) or datetime.now().astimezone().isoformat(timespec="seconds"),
+                "published_at": _iso_timestamp(d.get("published_at") or d.get("create_time")),
+            },
         )
+        if d.get("comments") or d.get("comment_list"):
+            fr.extra["comment_threads"] = parse_comment_payload(d.get("comments") or d.get("comment_list"))
 
         if d.get("is_note"):
             imgs = d.get("images") or []
@@ -194,7 +237,67 @@ def extract_dm_ids(pb: bytes) -> list[str]:
     return uniq
 
 
-def fetch_dm_shares(limit: int = 20, log=print, title_hint: str = "", interactive: bool = False) -> list[str]:
+def _json_string(value: str) -> str:
+    try:
+        return json.loads(f'"{value}"')
+    except Exception:
+        return value
+
+
+def extract_dm_share_items(pb: bytes, *, default_sender: str = "", collected_at: str = "") -> list[dict]:
+    """从已捕获的私信数据流提取视频 ID、会话发送者与紧邻文字附言。
+
+    不额外请求接口；群聊发送者安全校验仍由浏览器采集入口负责。
+    """
+    text = pb.decode("utf-8", "ignore") if isinstance(pb, (bytes, bytearray)) else str(pb or "")
+    matches = []
+    for m in re.finditer(r'"itemId"\s*:\s*"(\d{15,20})"', text):
+        matches.append((m.start(), m.group(1)))
+    for m in re.finditer(r'"share_item_id"', text):
+        mm = re.search(r"(\d{15,20})", text[m.end():m.end() + 40])
+        if mm:
+            matches.append((m.start(), mm.group(1)))
+    matches.sort()
+    seen = set()
+    items = []
+    for pos, aweme_id in matches:
+        if aweme_id in seen:
+            continue
+        seen.add(aweme_id)
+        nearby = text[max(0, pos - 1400):pos + 1400]
+
+        def nearest(keys: tuple[str, ...]) -> str:
+            candidates = []
+            for key in keys:
+                pat = rf'"{key}"\s*:\s*"((?:\\.|[^"\\])*)"'
+                for m in re.finditer(pat, nearby):
+                    value = _json_string(m.group(1)).strip()
+                    if value:
+                        candidates.append((abs((max(0, pos - 1400) + m.start()) - pos), value))
+            return min(candidates, default=(0, ""), key=lambda x: x[0])[1]
+
+        note = nearest(("dm_note", "note", "text")) or nearest(("content",))
+        sender = default_sender or nearest(("conversation_title", "nickname", "display_name", "sender_name"))
+        create_time = nearest(("published_at",)) if '"published_at"' in nearby else ""
+        if not create_time:
+            raw_time = re.search(r'"(?:create_time|createTime)"\s*:\s*"?(\d{10,13})"?', nearby)
+            create_time = raw_time.group(1) if raw_time else ""
+        items.append({
+            "aweme_id": aweme_id,
+            "source_channel": "douyin_dm",
+            "dm_sender": sender,
+            "dm_note": note,
+            "published_at": _iso_timestamp(create_time),
+            "collected_at": _iso_timestamp(collected_at) or datetime.now().astimezone().isoformat(timespec="seconds"),
+        })
+    return items
+
+
+# 语义化别名，供不经过浏览器的离线解析与测试复用。
+extract_dm_metadata = extract_dm_share_items
+
+
+def _fetch_dm_payload(log=print, title_hint: str = "", interactive: bool = False) -> tuple[bytes, str]:
     def _do(b):
         b.ensure_login(interactive=interactive)
         page = b.page
@@ -235,15 +338,97 @@ def fetch_dm_shares(limit: int = 20, log=print, title_hint: str = "", interactiv
         prefixes = {m.decode() for m in re.findall(rb'"share_id":"(\d+)_', pb)}
         if len(prefixes) > 1:
             raise RuntimeError("检测到多个发送者，疑似群聊/好友会话而非自聊，已安全中止")
-        return extract_dm_ids(pb)[:limit]
+        return pb, str(target.get("title") or title_hint or "")
 
     return _resilient(_do, headless=not interactive, log=log)
 
 
-def sync_favorites(kind: str = "collection", limit: int = 20, log=print, interactive: bool = False) -> list[dict]:
+def fetch_dm_share_items(limit: int = 20, log=print, title_hint: str = "", interactive: bool = False) -> list[dict]:
+    pb, sender = _fetch_dm_payload(log=log, title_hint=title_hint, interactive=interactive)
+    return extract_dm_share_items(pb, default_sender=sender)[:max(0, int(limit))]
+
+
+def fetch_dm_shares(limit: int = 20, log=print, title_hint: str = "", interactive: bool = False) -> list[str]:
+    """兼容旧调用：仍只返回视频 ID；需要来源元数据时使用 fetch_dm_share_items。"""
+    ids = [str(i["aweme_id"]) for i in fetch_dm_share_items(limit, log, title_hint, interactive)]
+    ids.sort(key=int, reverse=True)
+    return ids
+
+
+def sync_favorites(kind: str = "collection", limit: int = 20, log=print, interactive: bool = False,
+                   should_stop=lambda: False, item_filter=None) -> list[dict]:
     def _do(b):
         items = []
-        b.sync_list(kind=kind, limit=limit, on_item=items.append, interactive=interactive)
+        collected_at = datetime.now().astimezone().isoformat(timespec="seconds")
+
+        def on_item(d):
+            d["source_channel"] = f"douyin_{kind}"
+            d["collected_at"] = d.get("collected_at") or collected_at
+            d["published_at"] = _iso_timestamp(d.get("published_at") or d.get("create_time"))
+            if item_filter is not None and not item_filter(d):
+                return
+            items.append(d)
+
+        b.sync_list(kind=kind, limit=limit, on_item=on_item, interactive=interactive, should_stop=should_stop)
         return items
 
     return _resilient(_do, headless=not interactive, log=log)
+
+
+def parse_comment_payload(payload, *, max_threads: int = 5, max_replies: int = 3, min_score: int = 40) -> list[dict]:
+    """解析页面已加载或单次评论请求返回的数据，绝不主动翻页。"""
+    if isinstance(payload, list):
+        raw = payload
+    elif isinstance(payload, dict):
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        raw = data.get("comments") or data.get("comment_list") or data.get("replies") or []
+    else:
+        raw = []
+    return select_comment_threads(raw, max_threads=max_threads, max_replies=max_replies, min_score=min_score)
+
+
+def _risk_event(exc=None, payload=None) -> dict | None:
+    status = getattr(exc, "status", None) or getattr(exc, "code", None)
+    text = str(exc or "")
+    if isinstance(payload, dict):
+        code = payload.get("status_code", payload.get("code"))
+        if code in (403, 429, -412, -352, 100053, 100026):
+            status = code
+        text += " " + str(payload.get("status_msg") or payload.get("message") or "")
+    if status in (403, 429) or isinstance(exc, HTTPError) and exc.code in (403, 429):
+        return {"platform": "douyin", "kind": "http_risk", "status": int(status), "message": text[:240]}
+    if re.search(r"验证码|人机验证|安全验证|captcha|verify|403|429", text, re.I):
+        return {"platform": "douyin", "kind": "captcha_or_risk", "status": status, "message": text[:240]}
+    return None
+
+
+def collect_comment_threads(*, aweme_id: str = "", preloaded=None, request_once=None,
+                            on_risk=None, log=print, max_threads: int = 5,
+                            max_replies: int = 3, min_score: int = 40) -> list[dict]:
+    """顺带抓取精华评论：页面数据优先，否则只调用一次 request_once。
+
+    403/429/验证码立即返回空列表并上报，不重试、不翻页、不尝试绕过验证。
+    """
+    payload = preloaded
+    if payload is None and request_once is not None:
+        try:
+            payload = request_once(aweme_id)
+        except Exception as exc:
+            event = _risk_event(exc)
+            if event:
+                if on_risk:
+                    on_risk(event)
+                log(f"[khub] 抖音评论触发风控，已停止：{event['message']}")
+            else:
+                log(f"[khub] 抖音顺带评论读取跳过：{exc}")
+            return []
+    event = _risk_event(payload=payload)
+    if event:
+        if on_risk:
+            on_risk(event)
+        log("[khub] 抖音评论响应含风控标记，已停止")
+        return []
+    return parse_comment_payload(payload, max_threads=max_threads, max_replies=max_replies, min_score=min_score)
+
+
+fetch_comment_threads_once = collect_comment_threads

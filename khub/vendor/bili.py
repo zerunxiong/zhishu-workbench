@@ -11,10 +11,15 @@
 """
 from __future__ import annotations
 
+import json
+import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
+from ..comment_filter import select_comment_threads
 from ..config import BILI_BROWSER_DIR
 
 
@@ -221,3 +226,99 @@ def _quiet_cookie(log=print) -> str:
         return ""
     finally:
         tmp.close()
+
+
+# ---- 顺带热评（只用已加载数据或单次正常请求，绝不翻页刷榜）
+def parse_comment_payload(payload, *, author_mid=None, max_threads: int = 5,
+                          max_replies: int = 3, min_score: int = 40) -> list[dict]:
+    """把 B 站 reply/main 响应规范化后交给两级评论过滤器。"""
+    if isinstance(payload, list):
+        raw = payload
+    elif isinstance(payload, dict):
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        raw = data.get("replies") or data.get("comments") or []
+        upper_top = ((data.get("upper") or {}).get("top")) if isinstance(data.get("upper"), dict) else None
+        if upper_top:
+            raw = [upper_top] + [c for c in raw if c is not upper_top]
+        elif data.get("top_replies"):
+            raw = list(data["top_replies"]) + list(raw)
+    else:
+        raw = []
+
+    def normalize(comment: dict) -> dict:
+        c = dict(comment)
+        member = c.get("member") or {}
+        up_action = c.get("up_action") or {}
+        control = c.get("reply_control") or {}
+        mid = member.get("mid") or c.get("mid")
+        c["is_author"] = bool(
+            c.get("is_author") or up_action.get("reply") or control.get("is_up")
+            or (author_mid is not None and str(mid) == str(author_mid))
+        )
+        c["is_author_pinned"] = bool(
+            c.get("is_author_pinned") or control.get("is_up_top") or c.get("is_up_top")
+            or c.get("is_top") or c.get("top")
+        )
+        c["replies"] = [normalize(r) for r in (c.get("replies") or []) if isinstance(r, dict)]
+        return c
+
+    return select_comment_threads(
+        [normalize(c) for c in raw if isinstance(c, dict)],
+        max_threads=max_threads, max_replies=max_replies, min_score=min_score,
+    )
+
+
+def _comment_risk_event(exc=None, payload=None) -> dict | None:
+    status = getattr(exc, "status", None) or getattr(exc, "code", None)
+    text = str(exc or "")
+    if isinstance(payload, dict):
+        code = payload.get("code")
+        if code in (403, 429, -412, -352, -401, 12002):
+            status = code
+        text += " " + str(payload.get("message") or payload.get("msg") or "")
+    if status in (403, 429) or isinstance(exc, urllib.error.HTTPError) and exc.code in (403, 429):
+        return {"platform": "bilibili", "kind": "http_risk", "status": int(status), "message": text[:240]}
+    if status in (-412, -352, -401, 12002) or re.search(r"验证码|人机验证|风控|captcha|verify|403|429", text, re.I):
+        return {"platform": "bilibili", "kind": "captcha_or_risk", "status": status, "message": text[:240]}
+    return None
+
+
+def fetch_comment_threads_once(oid, *, cookie: str = "", request_json=None, on_risk=None,
+                               log=print, author_mid=None, max_threads: int = 5,
+                               max_replies: int = 3, min_score: int = 40) -> list[dict]:
+    """只发一次正常评论请求；遇 403/429/验证码立即熔断并返回空列表。"""
+    url = f"https://api.bilibili.com/x/v2/reply/main?type=1&oid={oid}&mode=3&next=0"
+
+    def default_request(request_url: str):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(request_url, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+            "Referer": "https://www.bilibili.com/", "Cookie": cookie,
+        })
+        with opener.open(req, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        payload = (request_json or default_request)(url)
+    except Exception as exc:
+        event = _comment_risk_event(exc)
+        if event:
+            if on_risk:
+                on_risk(event)
+            log(f"[bili] 评论触发风控，已停止：{event['message']}")
+        else:
+            log(f"[bili] 顺带评论读取跳过：{exc}")
+        return []
+    event = _comment_risk_event(payload=payload)
+    if event:
+        if on_risk:
+            on_risk(event)
+        log("[bili] 评论响应含风控标记，已停止")
+        return []
+    return parse_comment_payload(
+        payload, author_mid=author_mid, max_threads=max_threads,
+        max_replies=max_replies, min_score=min_score,
+    )
+
+
+select_bilibili_comment_threads = parse_comment_payload
