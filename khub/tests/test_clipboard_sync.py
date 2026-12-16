@@ -244,7 +244,7 @@ class ClipboardSyncTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             td = Path(tmp)
             tiez_db = td / "tiez_auto.db"
-            now = 1_797_300_000.0
+            now = time.time()
             tiez_fresh_ms = int((now - 60) * 1000)
             tiez_otp_ms = int((now - 30) * 1000)
             _make_tiez_db(

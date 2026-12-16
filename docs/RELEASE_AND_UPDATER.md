@@ -49,7 +49,7 @@ git tag v2.0.0
 git push origin v2.0.0
 ```
 
-标签触发 `.github/workflows/tauri-release.yml`：GitHub Actions 在 Windows 上装配便携 Python、编译 NSIS 安装包、使用 Secret 签名更新包，并发布 Release 与 `latest.json`。Release 不能保持 Draft；等待工作流成功后，确认其中包含安装包、NSIS 更新压缩包、对应 `.sig` 和 `latest.json`。
+标签触发 `.github/workflows/release.yml`：GitHub Actions 在 Windows 上装配便携 Python、编译 NSIS 安装包、使用 Secret 签名更新包，并发布 Release 与 `latest.json`。Release 不能保持 Draft；等待工作流成功后，确认其中包含安装包、NSIS 更新压缩包、对应 `.sig` 和 `latest.json`。
 
 客户端固定读取：
 

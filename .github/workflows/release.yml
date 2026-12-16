@@ -15,12 +15,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with: {node-version: 20}
-      - name: Prepare portable Python resources
+      - name: Assemble portable Python and desktop core
         shell: pwsh
-        run: |
-          # 将审核过的便携 Python 资源打包到 desktop-tauri/src-tauri/resources/python/
-          New-Item -ItemType Directory -Force desktop-tauri/src-tauri/resources/python | Out-Null
-      - name: Build and release Tauri bundles
+        run: ./scripts/bundle-portable-python.ps1 -PythonVersion "3.12.10"
+      - name: Build, sign and release Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -28,12 +26,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: desktop-tauri
-          createUpdaterArtifacts: true
           tagName: ${{ github.ref_name }}
-          releaseName: Zhishu Workbench ${{ github.ref_name }}
-          releaseBody: Automated Windows NSIS/MSI release.
+          releaseName: "知枢工作台 ${{ github.ref_name }}"
+          releaseBody: "内置便携 Python 的知枢工作台 Windows 独立安装版（支持静默自动更新）。"
           releaseDraft: false
           prerelease: false
+          args: --bundles nsis
       - name: Submit Windows artifact to SignPath (optional)
         if: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
         uses: signpath/github-action-submit-signing-request@v1
