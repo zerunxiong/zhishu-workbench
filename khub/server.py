@@ -1230,17 +1230,22 @@ class KHubHandler(BaseHTTPRequestHandler):
 
             if path == "/api/channels/login":
                 plat = body.get("platform") or ""
+                if plat not in ("douyin", "bilibili", "x", "facebook", "xiaohongshu", "zhihu"):
+                    return self._send_json({"error": f"不支持扫码的平台：{plat}"}, 400)
+                import importlib.util
+                if importlib.util.find_spec("playwright") is None:
+                    return self._send_json({
+                        "error": "当前精简运行环境未安装 Playwright 浏览器组件，无法弹出扫码窗口；请配置完整 Python 环境（ZHISHU_PYTHON）或直接粘贴链接收录。"
+                    }, 503)
                 if plat == "douyin":
                     jid, _ = enqueue_job("login_douyin", {}, idem="login-douyin")
                     return self._send_json({"ok": True, "job_id": jid, "message": "正在打开抖音登录窗口（如后台正忙则稍候几秒弹出），请用手机抖音扫码"})
                 if plat == "bilibili":
                     jid, _ = enqueue_job("login_bilibili", {}, idem="login-bilibili")
                     return self._send_json({"ok": True, "job_id": jid, "message": "正在打开 B 站登录窗口，请用手机 B 站扫码登录"})
-                if plat in ("x", "facebook", "xiaohongshu", "zhihu"):
-                    job_map = {"x": "login_x", "facebook": "login_fb", "xiaohongshu": "login_xhs", "zhihu": "login_zhihu"}
-                    jid, _ = enqueue_job(job_map[plat], {}, idem=f"login-{plat}")
-                    return self._send_json({"ok": True, "job_id": jid, "message": f"正在打开 {plat} 登录窗口"})
-                return self._send_json({"error": f"不支持扫码的平台：{plat}"}, 400)
+                job_map = {"x": "login_x", "facebook": "login_fb", "xiaohongshu": "login_xhs", "zhihu": "login_zhihu"}
+                jid, _ = enqueue_job(job_map[plat], {}, idem=f"login-{plat}")
+                return self._send_json({"ok": True, "job_id": jid, "message": f"正在打开 {plat} 登录窗口"})
 
             if path == "/api/maintenance/backfill":
                 limit = int(body.get("limit") or 15)

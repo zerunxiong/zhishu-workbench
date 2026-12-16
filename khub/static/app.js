@@ -1214,10 +1214,10 @@ function renderTaxTree() {
   }
   const f = store.filters;
   const counts = tx.counts || {};
-  const row = ({ label, count, active, onClick, color, depth = 0, expandable, expanded, onToggle, badgeText, title }) => h("div", { class: `tax-row depth-${depth}` + (active ? " active" : ""), role: "treeitem", "aria-selected": String(!!active), "aria-expanded": expandable ? String(!!expanded) : undefined },
+  const row = ({ label, iconGlyph, count, active, onClick, color, depth = 0, expandable, expanded, onToggle, badgeText, title }) => h("div", { class: `tax-row depth-${depth}` + (active ? " active" : ""), role: "treeitem", "aria-selected": String(!!active), "aria-expanded": expandable ? String(!!expanded) : undefined },
     expandable ? h("button", { class: "tax-caret" + (expanded ? " open" : ""), type: "button", "aria-label": expanded ? "收起子分类" : "展开子分类", onclick: (e) => { e.stopPropagation(); onToggle(); } }, icon("chevron-right", "ic ic-xs")) : h("span", { class: "tax-caret-spacer" }),
     h("button", { class: "tax-btn", type: "button", title: title || label, onclick: onClick },
-      color ? h("span", { class: "tax-dot", style: { background: color } }) : null,
+      iconGlyph ? h("span", { class: "tax-emoji", "aria-hidden": "true" }, iconGlyph) : (color ? h("span", { class: "tax-dot", style: { background: color } }) : null),
       h("span", { class: "tax-label" }, label),
       badgeText ? h("span", { class: "iso-badge", title: "该分类已与主知识流隔离，避免噪音干扰" }, badgeText) : null,
       count !== undefined ? h("span", { class: "tax-count num" }, fmtNum(count)) : null));
@@ -1227,7 +1227,7 @@ function renderTaxTree() {
     const subs = c.subcategories || [];
     const open = store.taxOpen.has(c.id) || (f.category === c.name && f.sub);
     kids.push(row({
-      label: c.name, count: counts[c.name] || 0, color: c.color || "var(--text-3)",
+      label: c.name, iconGlyph: c.icon || "", count: counts[c.name] || 0, color: c.color || "var(--text-3)",
       active: f.category === c.name && !f.sub, expandable: subs.length > 0, expanded: open,
       onToggle: () => { if (store.taxOpen.has(c.id)) store.taxOpen.delete(c.id); else store.taxOpen.add(c.id); renderTaxTree(); },
       onClick: () => setCategoryFilter(c.name, ""),
@@ -4901,6 +4901,10 @@ async function openOnboarding() {
     const cards = [
       { key: "douyin", name: "抖音", desc: "同步收藏夹、分享给自己的视频与图文", st: ps.douyin || {} },
       { key: "bilibili", name: "B站", desc: "同步收藏夹与稍后再看，优先秒提 CC 字幕", st: ps.bilibili || {} },
+      { key: "xiaohongshu", name: "小红书", desc: "同步收藏笔记与图文干货，支持分拣台预览", st: ps.xiaohongshu || {} },
+      { key: "zhihu", name: "知乎", desc: "同步知乎收藏夹与长文回答", st: ps.zhihu || {} },
+      { key: "x", name: "X", desc: "同步 X (Twitter) 书签与推文串", st: ps.x || {} },
+      { key: "facebook", name: "Facebook", desc: "同步 Facebook 收藏贴文与视频", st: ps.facebook || {} },
     ];
     mount(grid, cards.map((c) => h("div", { class: "ob-card" },
       h("div", { class: "ob-card-head" }, brandChip(c.key, "sm"), h("strong", {}, c.name), badge(c.st.label || "待连接", c.st.logged_in ? "ok" : "brand")),
