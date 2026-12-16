@@ -23,6 +23,8 @@
     })();
   </script>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/tour.css" />
+  <link rel="stylesheet" href="/static/v21_views.css" />
 </head>
 <body>
   <!-- 统一线性 SVG 图标库（本地内联，零外部依赖） -->
@@ -136,6 +138,12 @@
         <button class="nav-item" data-view="workbench" type="button" title="落地工作台">
           <svg class="ic"><use href="#i-workbench"/></svg><span class="nav-label">落地工作台</span><span class="nav-badge" id="badge-workbench" hidden>0</span>
         </button>
+        <button class="nav-item" data-view="distill" type="button" title="板块 × 博主实践蒸馏">
+          <svg class="ic"><use href="#i-layers"/></svg><span class="nav-label">实践蒸馏</span>
+        </button>
+        <button class="nav-item" data-view="portrait" type="button" title="多维用户画像">
+          <svg class="ic"><use href="#i-user"/></svg><span class="nav-label">用户画像</span>
+        </button>
         <button class="nav-item" data-view="secretary" type="button" title="群秘书与日程">
           <svg class="ic"><use href="#i-secretary"/></svg><span class="nav-label">群秘书与日程</span>
         </button>
@@ -221,6 +229,7 @@
           </form>
 
           <div id="ov-alerts" class="alerts"></div>
+          <div id="ov-headline" class="ov-headline-slot"></div>
           <div id="ov-hero" class="bento" aria-label="Bento 总览"></div>
 
           <div class="feed-head">
@@ -235,6 +244,7 @@
                 </div>
               </div>
             </div>
+            <div id="ov-partition" class="ov-partition-slot"></div>
             <div class="feed-toolbar">
               <div class="tabs tabs-pill" id="feed-modes" role="tablist" aria-label="知识流分档"></div>
               <div class="feed-filters">
@@ -270,6 +280,30 @@
             <div class="view-head-actions" id="wb-head-actions"></div>
           </div>
           <div id="wb-root"></div>
+        </section>
+
+        <!-- ============ 视图 3.5：板块 × 博主实践蒸馏 ============ -->
+        <section class="view" id="view-distill" data-view="distill" hidden>
+          <div class="view-head">
+            <div>
+              <h1>实践蒸馏</h1>
+              <p class="view-sub">按板块与博主勾选多条高密内容，一键伏羲蒸馏出可执行实践方案与 SKILL.md。</p>
+            </div>
+            <div class="view-head-actions" id="distill-head-actions"></div>
+          </div>
+          <div id="distill-root"></div>
+        </section>
+
+        <!-- ============ 视图 3.6：多维用户画像 ============ -->
+        <section class="view" id="view-portrait" data-view="portrait" hidden>
+          <div class="view-head">
+            <div>
+              <h1>用户画像</h1>
+              <p class="view-sub">六维认知镜像、近 30 天光谱迁徙、信息洁癖雷达与 V2.2 算法反向飞轮信号包。</p>
+            </div>
+            <div class="view-head-actions" id="portrait-head-actions"></div>
+          </div>
+          <div id="portrait-root"></div>
         </section>
 
         <!-- ============ 视图 4：群秘书与日程 ============ -->
@@ -432,7 +466,17 @@
       </div>
     </div>
   </dialog>
+  <!-- ============ 永久剔除回收站 ============ -->
+  <dialog class="dlg dlg-wide" id="dlg-recycle" aria-label="永久剔除与回收站">
+    <div class="dlg-card dlg-recycle-card">
+      <div id="recycle-root"></div>
+    </div>
+  </dialog>
+
   <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <script src="/static/brand_icons.js"></script>
+  <script src="/static/tour.js"></script>
+  <script src="/static/v21_views.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

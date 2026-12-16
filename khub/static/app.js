@@ -76,6 +76,8 @@ const VIEWS = {
   overview: { title: "知识总览", section: "view-overview" },
   triage: { title: "搬运分拣台", section: "view-triage" },
   workbench: { title: "落地工作台", section: "view-workbench" },
+  distill: { title: "实践蒸馏", section: "view-distill" },
+  portrait: { title: "用户画像", section: "view-portrait" },
   secretary: { title: "群秘书与日程", section: "view-secretary" },
   tools: { title: "专题 · GTD · 渠道", section: "view-workspace-tools" },
   settings: { title: "设置中心", section: "view-settings" },
@@ -328,10 +330,26 @@ function scheduleSkeleton(target, count = 4, { delay = 250, onShow } = {}) {
 function spinner(label) { return h("span", { class: "spin-wrap" }, h("span", { class: "spin", "aria-hidden": "true" }), label ? h("span", {}, label) : null); }
 
 function brandChip(platform, size = "") {
-  const name = platformName(platform);
+  const icons = typeof window !== "undefined" ? window.ZhishuIcons : null;
+  const name = (icons && typeof icons.platformLabel === "function") ? icons.platformLabel(platform) : platformName(platform);
+  const px = size === "xs" ? 16 : size === "sm" ? 18 : 20;
+  if (icons && typeof icons.platformLogoSvg === "function") {
+    const svgEl = trustedSvg(icons.platformLogoSvg(platform, px));
+    if (svgEl) {
+      return h("span", { class: `brand-chip brand-chip-v21 ${size}`.trim(), role: "img", title: name, "aria-label": name }, svgEl);
+    }
+  }
   const key = Object.hasOwn(PLATFORM_BRAND, platform) && !["local", "notice", "xianyu"].includes(platform) ? platform : "web";
   const glyph = symbolIcon("b-" + key, "ic");
   return h("span", { class: `brand-chip ${size}`, role: "img", title: name, "aria-label": name }, glyph);
+}
+function categoryGlyph(categoryIdOrName, size = 15) {
+  const icons = typeof window !== "undefined" ? window.ZhishuIcons : null;
+  if (icons && typeof icons.categoryIconSvg === "function") {
+    const svgEl = trustedSvg(icons.categoryIconSvg(categoryIdOrName, size));
+    if (svgEl) return h("span", { class: "tax-cat-ic", "aria-hidden": "true" }, svgEl);
+  }
+  return null;
 }
 function platformName(p) { return (PLATFORM_BRAND[p] || {}).name || p || "未知来源"; }
 function badge(text, cls = "", title) { return h("span", { class: `badge ${cls}`.trim(), title }, text); }
@@ -522,6 +540,20 @@ const store = {
   tools: { tab: "kanban", gtdTab: "inbox", gtdData: null, gtdCtx: "all", gtdEnergy: "all", gtdArea: "", clarify: null },
   onboardingChecked: false,
   gtdBadge: 0,
+  v21: {
+    partitionRecords: [],
+    activePlatform: "all",
+    activeSubChannel: "all",
+    activeContact: "all",
+    sortOrder: "desc",
+    blocked: [],
+    blockedLoaded: false,
+    authors: [],
+    blueprints: [],
+    profileRaw: null,
+    riskStatus: null,
+    checkpoints: [],
+  },
 };
 function safeJson(s) { try { return JSON.parse(s); } catch (_) { return null; } }
 const recordIndex = new Map(); // record_id -> 最近一次见到的记录，供指令面板与跨视图复用
@@ -743,6 +775,7 @@ function initContextMenus() {
           { label: isRead ? "标为未读" : "标为已读", ic: isRead ? "eye-off" : "eye", run: () => toggleRecordRead(rec, !isRead) },
           { label: "调整分类归属", ic: "tag", run: () => assignRecordCategory(rec, () => { renderFeed(); renderHero(); }) },
           { label: rec.workbench_state === "archived" ? "移出归档（待深挖）" : "归档沉淀", ic: "archive", run: () => updateRecordWorkbenchState(rec, rec.workbench_state === "archived" ? "inbox" : "archived", { onUpdate: () => { renderFeed(); renderHero(); } }) },
+          { label: "剔除且不再收录", ic: "trash", run: () => blockRecordPermanent(rec) },
         );
         if (origUrl) {
           items.push({ sep: true }, { label: "复制原文链接", ic: "copy", run: async () => { if (await copyText(origUrl)) toastOk("已复制原文链接"); } });
@@ -1214,33 +1247,36 @@ function renderTaxTree() {
   }
   const f = store.filters;
   const counts = tx.counts || {};
-  const row = ({ label, iconGlyph, count, active, onClick, color, depth = 0, expandable, expanded, onToggle, badgeText, title }) => h("div", { class: `tax-row depth-${depth}` + (active ? " active" : ""), role: "treeitem", "aria-selected": String(!!active), "aria-expanded": expandable ? String(!!expanded) : undefined },
-    expandable ? h("button", { class: "tax-caret" + (expanded ? " open" : ""), type: "button", "aria-label": expanded ? "收起子分类" : "展开子分类", onclick: (e) => { e.stopPropagation(); onToggle(); } }, icon("chevron-right", "ic ic-xs")) : h("span", { class: "tax-caret-spacer" }),
-    h("button", { class: "tax-btn", type: "button", title: title || label, onclick: onClick },
-      iconGlyph ? h("span", { class: "tax-emoji", "aria-hidden": "true" }, iconGlyph) : (color ? h("span", { class: "tax-dot", style: { background: color } }) : null),
-      h("span", { class: "tax-label" }, label),
-      badgeText ? h("span", { class: "iso-badge", title: "该分类已与主知识流隔离，避免噪音干扰" }, badgeText) : null,
-      count !== undefined ? h("span", { class: "tax-count num" }, fmtNum(count)) : null));
+  const row = ({ label, catKey, count, active, onClick, color, depth = 0, expandable, expanded, onToggle, badgeText, title }) => {
+    const catIc = depth === 0 && catKey ? categoryGlyph(catKey, 15) : null;
+    return h("div", { class: `tax-row depth-${depth}` + (active ? " active" : ""), role: "treeitem", "aria-selected": String(!!active), "aria-expanded": expandable ? String(!!expanded) : undefined },
+      expandable ? h("button", { class: "tax-caret" + (expanded ? " open" : ""), type: "button", "aria-label": expanded ? "收起子分类" : "展开子分类", onclick: (e) => { e.stopPropagation(); onToggle(); } }, icon("chevron-right", "ic ic-xs")) : h("span", { class: "tax-caret-spacer" }),
+      h("button", { class: "tax-btn", type: "button", title: title || label, onclick: onClick },
+        catIc || (color ? h("span", { class: "tax-dot", style: { background: color } }) : null),
+        h("span", { class: "tax-label" }, label),
+        badgeText ? h("span", { class: "iso-badge", title: "该分类已与主知识流隔离，避免噪音干扰" }, badgeText) : null,
+        count !== undefined ? h("span", { class: "tax-count num" }, fmtNum(count)) : null));
+  };
   const kids = [];
-  kids.push(row({ label: "全部知识", count: taxTotal(), active: !f.category && f.mode !== "vocab", onClick: () => { store.filters.mode = store.filters.mode === "vocab" ? "curated" : store.filters.mode; setCategoryFilter("", ""); }, color: "var(--brand)" }));
+  kids.push(row({ label: "全部知识", catKey: "horizon", count: taxTotal(), active: !f.category && f.mode !== "vocab", onClick: () => { store.filters.mode = store.filters.mode === "vocab" ? "curated" : store.filters.mode; setCategoryFilter("", ""); }, color: "var(--brand)" }));
   (tx.categories || []).forEach((c) => {
     const subs = c.subcategories || [];
     const open = store.taxOpen.has(c.id) || (f.category === c.name && f.sub);
     kids.push(row({
-      label: c.name, iconGlyph: c.icon || "", count: counts[c.name] || 0, color: c.color || "var(--text-3)",
+      label: c.name, catKey: c.id || c.name, count: counts[c.name] || 0, color: c.color || "var(--text-3)",
       active: f.category === c.name && !f.sub, expandable: subs.length > 0, expanded: open,
       onToggle: () => { if (store.taxOpen.has(c.id)) store.taxOpen.delete(c.id); else store.taxOpen.add(c.id); renderTaxTree(); },
       onClick: () => setCategoryFilter(c.name, ""),
     }));
     if (open) subs.forEach((s) => kids.push(row({ label: s.name, depth: 1, active: f.category === c.name && f.sub === s.name, onClick: () => setCategoryFilter(c.name, s.name), title: `${c.name} / ${s.name}` })));
   });
-  if (counts[UNCATEGORIZED]) kids.push(row({ label: UNCATEGORIZED, count: counts[UNCATEGORIZED], color: "var(--text-3)", active: f.category === UNCATEGORIZED, onClick: () => setCategoryFilter(UNCATEGORIZED, "") }));
+  if (counts[UNCATEGORIZED]) kids.push(row({ label: UNCATEGORIZED, catKey: "custom", count: counts[UNCATEGORIZED], color: "var(--text-3)", active: f.category === UNCATEGORIZED, onClick: () => setCategoryFilter(UNCATEGORIZED, "") }));
   kids.push(h("div", { class: "tax-sep", role: "separator" }));
   const ent = entName();
   kids.push(h("div", { class: "tax-row tax-ent" + (f.category === ent ? " active" : ""), role: "treeitem", "aria-selected": String(f.category === ent) },
     h("span", { class: "tax-caret-spacer" }),
     h("button", { class: "tax-btn", type: "button", title: "娱乐类内容已被降噪隔离，默认不进入主知识流", onclick: () => { store.showEnt = true; lsSet("khub_show_ent", "1"); setCategoryFilter(ent, ""); } },
-      h("span", { class: "tax-dot tax-dot-ent" }), h("span", { class: "tax-label" }, ent),
+      categoryGlyph("entertainment", 15) || h("span", { class: "tax-dot tax-dot-ent" }), h("span", { class: "tax-label" }, ent),
       h("span", { class: "iso-badge" }, "娱乐降噪已隔离"),
       h("span", { class: "tax-count num" }, fmtNum(counts[ent] || 0))),
   ));
@@ -1251,7 +1287,7 @@ function renderTaxTree() {
   kids.push(h("div", { class: "tax-row tax-vocab" + (f.mode === "vocab" ? " active" : ""), role: "treeitem", "aria-selected": String(f.mode === "vocab") },
     h("span", { class: "tax-caret-spacer" }),
     h("button", { class: "tax-btn", type: "button", title: "英语词汇等专项词库与主知识流隔离", onclick: () => { store.filters.category = ""; store.filters.sub = ""; store.filters.mode = "vocab"; renderTaxTree(); if (store.view !== "overview") go("overview"); else { renderFeedContext(); renderFeedModes(); loadFeed(); } } },
-      h("span", { class: "tax-dot tax-dot-vocab" }), h("span", { class: "tax-label" }, vocab), h("span", { class: "iso-badge" }, "已隔离"),
+      categoryGlyph("vocab", 15) || h("span", { class: "tax-dot tax-dot-vocab" }), h("span", { class: "tax-label" }, vocab), h("span", { class: "iso-badge" }, "已隔离"),
       h("span", { class: "tax-count num" }, fmtNum(((store.summary || {}).stats || {}).vocab_records || 0)))));
   mount(box, kids);
 }
@@ -1815,6 +1851,11 @@ function buildFeedCard(rec, idx) {
   const title = cleanDisplayTitle(rec.title, rec.record_id);
   const conclusion = rec.one_liner || rec.summary || "";
   const points = (rec.key_points || []).slice(0, 2);
+  const intentText = extractIntentString(rec);
+  const dyBadge = douyinSubBadgeText(rec);
+  const exactDateLabel = rec.platform === "douyin"
+    ? fmtExactDateShort(rec.published_at || extra.published_at || extra.collected_at || rec.created_at || rec.updated_at)
+    : fmtTime(rec.updated_at || rec.created_at);
 
   const card = h("article", {
     class: [
@@ -1839,13 +1880,18 @@ function buildFeedCard(rec, idx) {
         brandChip(rec.platform, "sm"),
         flds.source_breadcrumb !== false
           ? h("span", { class: "card-crumb", title: breadcrumbText(rec) }, breadcrumbText(rec))
-          : h("span", { class: "card-crumb" }, platformName(rec.platform))),
+          : h("span", { class: "card-crumb" }, platformName(rec.platform)),
+        dyBadge ? h("span", { class: "card-dy-badge" }, dyBadge) : null),
       h("div", { class: "card-prov-right" },
         flds.density_score !== false && rec.density_score != null
           ? h("span", { class: `pill pill-${tier === "high" ? "high" : tier === "medium" ? "med" : tier === "low" ? "low" : "unrated"} num`, title: TIER_LABEL[tier] || tier }, `${rec.density_score}`)
           : null,
         isRead ? h("span", { class: "read-tag" }, "已读") : h("span", { class: "unread-dot", title: "未读" }),
-        h("span", { class: "card-time num" }, fmtTime(rec.updated_at || rec.created_at)))),
+        h("span", { class: "card-time num" }, exactDateLabel))),
+
+    intentText ? h("div", { class: "card-intent-bar" },
+      h("span", { class: "card-intent-tag" }, "分享目的"),
+      h("span", { class: "card-intent-txt" }, intentText)) : null,
 
     // 2. 分类胶囊与隔离标识
     flds.category !== false ? h("div", { class: "card-cats" },
@@ -1929,6 +1975,12 @@ function buildFeedCard(rec, idx) {
           },
         }, icon("arrow-up", "ic ic-sm")) : null,
         h("button", {
+          class: "btn btn-xs btn-ghost btn-block-perm",
+          type: "button",
+          title: "永久拉黑该条内容，后续同步不再重复收录（可在回收站恢复）",
+          onclick: () => blockRecordPermanent(rec),
+        }, "剔除且不再收录"),
+        h("button", {
           class: "icon-btn icon-btn-sm danger",
           type: "button",
           title: "删除记录",
@@ -1961,6 +2013,20 @@ function applyFeedClientFilters() {
   }
   if (!store.showEnt && f.category !== entName()) {
     items = items.filter((r) => !isEntRecord(r));
+  }
+  const v21 = store.v21;
+  if (v21.activePlatform === "douyin") {
+    if (v21.activeSubChannel && v21.activeSubChannel !== "all") {
+      items = items.filter((r) => detectDouyinSubChannel(r) === v21.activeSubChannel);
+    }
+    if (v21.activeSubChannel === "douyin_dm" && v21.activeContact && v21.activeContact !== "all") {
+      items = items.filter((r) => (extractDmContact(r) || "未注明联系人") === v21.activeContact);
+    }
+    items.sort((a, b) => {
+      const ta = parseRecordDateMs(a);
+      const tb = parseRecordDateMs(b);
+      return v21.sortOrder === "asc" ? ta - tb : tb - ta;
+    });
   }
   store.feed.items = items;
   if (store.feed.active >= items.length) store.feed.active = items.length ? 0 : -1;
@@ -2006,6 +2072,9 @@ function renderFeed() {
 
 function resetFeedFilters() {
   store.filters = { category: "", sub: "", mode: "curated", platform: "all", ctype: "all", q: "" };
+  store.v21.activePlatform = "all";
+  store.v21.activeSubChannel = "all";
+  store.v21.activeContact = "all";
   const p = $("#feed-platform"), c = $("#feed-ctype"), q = $("#feed-q");
   if (p) p.value = "all";
   if (c) c.value = "all";
@@ -2013,6 +2082,7 @@ function resetFeedFilters() {
   renderTaxTree();
   renderFeedModes();
   renderFeedContext();
+  renderOverviewV21();
   loadFeed();
 }
 
@@ -2087,6 +2157,7 @@ async function loadFeed({ append = false, btn = null } = {}) {
     store.feed.loading = false;
     applyFeedClientFilters();
     renderDemoTourBar();
+    if (store.view === "overview") renderOverviewV21();
   }
 }
 
@@ -2109,9 +2180,12 @@ async function loadOverview({ quiet = false } = {}) {
       renderAlerts(b.alerts);
       renderNoiseDrawer();
       renderHero();
+      renderOverviewV21();
     })
     .catch(() => {});
-  await Promise.allSettled([feedTask, summaryTask, briefTask]);
+  const partTask = loadPartitionPool();
+  const blockedTask = refreshBlockedList({ silent: true });
+  await Promise.allSettled([feedTask, summaryTask, briefTask, partTask, blockedTask]);
   // 第二梯队：次要角标与状态接口（triage / gtd / cloud / taxonomy）非阻塞静默刷新
   scheduleSecondaryRefresh({ delay: 60 });
 }
@@ -4239,11 +4313,19 @@ async function loadSettingsView(panelId) {
     }, 250);
   }
   try {
-    const [scRes, curRes] = await Promise.all([api("/api/settings/schema"), api("/api/settings")]);
+    const [scRes, curRes, riskRes] = await Promise.all([
+      api("/api/settings/schema"),
+      api("/api/settings"),
+      api("/api/risk/status").catch(() => null),
+    ]);
     store.schema = scRes;
     setState.schemaList = scRes.schema || [];
     setState.draft = clone(scRes.values || {});
     setState.legacy = clone(curRes || {});
+    if (riskRes) {
+      store.v21.riskStatus = riskRes.risk || riskRes;
+      store.v21.checkpoints = riskRes.checkpoints || [];
+    }
     setState.fieldErrors = {};
     setState.loaded = true;
     syncPrefsFromValues(scRes.values);
@@ -4746,7 +4828,10 @@ function renderSettings() {
     bodyCards.push(buildLicenseCard());
   }
   if (active.id === "ai_routing") bodyCards.push(buildLegacyLlmCard());
-  if (active.id === "platform_rules") bodyCards.push(buildLegacySyncCard());
+  if (active.id === "platform_rules") {
+    bodyCards.push(buildV21AutonomyCard());
+    bodyCards.push(buildLegacySyncCard());
+  }
   bodyCards.push(h("section", { class: "panel set-form-panel" },
     h("div", { class: "panel-head" },
       h("h3", {}, active.label),
@@ -4783,7 +4868,10 @@ function buildPaletteCommands(q) {
     { group: "快捷操作", title: "云中转 · 立即从云端拉取", hint: "Relay", ic: "cloud", run: () => cloudPull() },
     { group: "快捷操作", title: "云中转 · 推送精选快照到云端", hint: "Relay", ic: "upload", run: () => cloudPush() },
     { group: "快捷操作", title: "剪贴板白嫖桥接 · 同步 TieZ / 搜狗云剪贴板", hint: "分拣", ic: "bolt", run: () => syncClipboardNow(null) },
-    { group: "快捷操作", title: "打开新人引导（扫码连接抖音 / B 站）", hint: "引导", ic: "link", run: openOnboarding },
+    { group: "快捷操作", title: "打开聚光新人引导（分步高亮交互导览）", hint: "指引", ic: "spark", run: startGuidedTour },
+    { group: "快捷操作", title: "打开新人引导（扫码连接抖音 / B 站）", hint: "扫码", ic: "link", run: openOnboarding },
+    { group: "快捷操作", title: "查看永久剔除回收站（恢复已屏蔽条目）", hint: "回收站", ic: "archive", run: openRecycleBin },
+    { group: "快捷操作", title: "查看今日零费巡航简报", hint: "巡航", ic: "calendar", run: openCruiseBriefingDialog },
     { group: "快捷操作", title: "恢复 3 张新手示范卡", hint: "示范", ic: "spark", run: () => restoreDemoRecords() },
     { group: "快捷操作", title: "打开分类树管理器", hint: "分类", ic: "edit", run: openTaxonomyManager },
     { group: "快捷操作", title: "打开快捷键速查表", hint: "?", ic: "command", run: openShortcutHelp },
@@ -5084,11 +5172,15 @@ function bootstrap() {
   $("#btn-capture")?.addEventListener("click", openCaptureDialog);
   $("#btn-brief-sync")?.addEventListener("click", (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已触发全渠道静默同步" }));
 
-  // 在总览右上角保留手动「打开新人引导」入口（不自动弹窗阻断视线，用户随时可点）
+  // 在总览右上角接入聚光分步「打开新人引导」+ 保留手动「扫码连接」入口
   const ovHeadAct = $("#view-overview .view-head-actions");
   if (ovHeadAct && !$("#btn-open-onboarding")) {
     ovHeadAct.insertBefore(
-      h("button", { class: "btn btn-ghost", id: "btn-open-onboarding", type: "button", onclick: openOnboarding }, icon("link", "ic ic-sm"), h("span", {}, "打开新人引导")),
+      h("button", { class: "btn btn-ghost", id: "btn-open-scan", type: "button", onclick: openOnboarding }, icon("link", "ic ic-sm"), h("span", {}, "扫码连接")),
+      ovHeadAct.firstChild
+    );
+    ovHeadAct.insertBefore(
+      h("button", { class: "btn btn-ghost", id: "btn-open-onboarding", type: "button", onclick: startGuidedTour }, icon("spark", "ic ic-sm"), h("span", {}, "打开新人引导")),
       ovHeadAct.firstChild
     );
   }
@@ -5097,6 +5189,636 @@ function bootstrap() {
   // 优先触发首屏路由（立刻铺设骨架屏并并行拉取 /api/records、/api/summary、/api/briefing），次要角标延后静默刷新
   route();
   startPolling();
+}
+
+/* ============================== 18. V2.1 总装挂接（头号新闻 / 分平台 / 回收站 / 蒸馏 / 用户画像 / 自主权与聚光指引） ============================== */
+function extractIntentString(rec) {
+  if (!rec) return "";
+  if (typeof rec.user_intent === "string" && rec.user_intent.trim()) return rec.user_intent.trim();
+  const ex = isObj(rec.extra) ? rec.extra : {};
+  const raw = ex.user_intent;
+  if (typeof raw === "string") return raw.trim();
+  if (isObj(raw)) return String(raw.latest || raw.text || raw.note || "").trim();
+  if (Array.isArray(raw)) return raw.map((x) => String(x || "").trim()).filter(Boolean).join(" ");
+  return String(rec.share_intent || ex.share_intent || ex.share_note || "").trim();
+}
+
+function detectDouyinSubChannel(rec) {
+  const ex = isObj(rec && rec.extra) ? rec.extra : {};
+  const raw = String((rec && (rec.sub_channel || ex.sub_channel || ex.source_channel || rec.source)) || "").toLowerCase();
+  if (raw.includes("dm") || raw.includes("私信")) return "douyin_dm";
+  if (raw.includes("collection") || raw.includes("fav") || raw.includes("收藏")) return "douyin_collection";
+  if (raw.includes("like") || raw.includes("喜欢") || raw.includes("红心")) return "douyin_like";
+  return "";
+}
+
+function extractDmContact(rec) {
+  const ex = isObj(rec && rec.extra) ? rec.extra : {};
+  return String((rec && rec.dm_contact) || ex.dm_contact || ex.sender_name || ex.contact_name || ex.sender || "").trim();
+}
+
+function douyinSubBadgeText(rec) {
+  if (!rec || rec.platform !== "douyin") return "";
+  const sub = detectDouyinSubChannel(rec);
+  if (sub === "douyin_dm") {
+    const who = extractDmContact(rec);
+    return who ? `私信 · ${who}` : "抖音私信";
+  }
+  if (sub === "douyin_collection") return "收藏夹";
+  if (sub === "douyin_like") return "红心喜欢";
+  return "";
+}
+
+function fmtExactDateShort(v) {
+  const d = parseDate(v);
+  if (!d) return fmtTime(v);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function parseRecordDateMs(rec) {
+  const ex = isObj(rec && rec.extra) ? rec.extra : {};
+  const raw = (rec && (rec.published_at || ex.published_at || ex.collected_at || ex.dm_time || rec.created_at || rec.updated_at)) || "";
+  const d = parseDate(raw);
+  return d ? d.getTime() : 0;
+}
+
+function normalizeRecordForV21(rec) {
+  if (!rec || typeof rec !== "object") return rec;
+  const ex = isObj(rec.extra) ? Object.assign({}, rec.extra) : {};
+  const intent = extractIntentString(rec);
+  ex.user_intent = intent;
+  const assets = recordAssets(rec).map((a) => ({
+    url: a.url,
+    ts: a.ts_label || "",
+    caption: a.caption || "",
+  }));
+  return Object.assign({}, rec, {
+    extra: ex,
+    user_intent: intent,
+    sub_channel: rec.sub_channel || detectDouyinSubChannel(rec) || rec.source || "",
+    dm_contact: extractDmContact(rec),
+    published_at: rec.published_at || ex.published_at || ex.collected_at || ex.dm_time || rec.created_at || rec.updated_at || "",
+    keyframes: assets,
+    hot_comments: rec.hot_comments || ex.comments_threads || ex.hot_comments || ex.comments || [],
+  });
+}
+
+async function loadPartitionPool() {
+  try {
+    const res = await api("/api/records?vocab_mode=exclude&limit=160");
+    const rows = (res && res.items) || [];
+    indexRecords(rows);
+    store.v21.partitionRecords = rows;
+    if (store.view === "overview") renderOverviewV21();
+  } catch (_) { /* 静默回退到当前 feed */ }
+}
+
+async function refreshBlockedList({ silent = true } = {}) {
+  try {
+    const res = await api("/api/records/blocked?limit=200");
+    store.v21.blocked = (res && res.items) || [];
+    store.v21.blockedLoaded = true;
+    if (store.view === "overview") renderOverviewV21();
+    return store.v21.blocked;
+  } catch (e) {
+    if (!silent) toastError(e);
+    return store.v21.blocked || [];
+  }
+}
+
+async function blockRecordPermanent(rec) {
+  if (!rec || !rec.record_id) return;
+  const title = cleanDisplayTitle(rec.title, rec.record_id);
+  try {
+    await api("/api/records/block", { body: { record_id: rec.record_id, reason: "user_dismissed" } });
+    store.feed.raw = (store.feed.raw || []).filter((x) => x.record_id !== rec.record_id);
+    store.v21.partitionRecords = (store.v21.partitionRecords || []).filter((x) => x.record_id !== rec.record_id);
+    if (store.hero.briefing && Array.isArray(store.hero.briefing.picks)) {
+      store.hero.briefing.picks = store.hero.briefing.picks.filter((x) => x.record_id !== rec.record_id);
+    }
+    store.feed.selected.delete(rec.record_id);
+    await refreshBlockedList({ silent: true });
+    applyFeedClientFilters();
+    renderOverviewV21();
+    renderHero();
+    loadTaxonomy();
+    pollSummary();
+    toastOk(`已永久剔除「${title}」，后续同步不再收录`, {
+      action: { label: "查看回收站", onClick: openRecycleBin },
+    });
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+async function openRecycleBin() {
+  const dlg = $("#dlg-recycle");
+  const root = $("#recycle-root");
+  if (!dlg || !root) return;
+  wireDialog(dlg);
+  await refreshBlockedList({ silent: true });
+  const renderBin = () => {
+    if (window.ZhishuV21 && typeof window.ZhishuV21.renderRecycleBin === "function") {
+      window.ZhishuV21.renderRecycleBin(root, store.v21.blocked || [], {
+        onRestore: async (rec) => {
+          try {
+            await api("/api/records/unblock", { body: { record_id: rec.record_id } });
+            toastOk(`已将「${cleanDisplayTitle(rec.title, rec.record_id)}」移出黑名单，下次同步允许恢复收录`);
+            await refreshBlockedList({ silent: true });
+            renderBin();
+          } catch (e) { toastError(e); }
+        },
+        onClose: () => { if (dlg.open) dlg.close(); },
+      });
+    } else {
+      mount(root, h("p", { class: "muted" }, `已屏蔽 ${store.v21.blocked.length} 条记录`));
+    }
+  };
+  renderBin();
+  openDialog(dlg);
+}
+
+function getOverviewV21Pool() {
+  const byId = new Map();
+  const push = (list) => {
+    (list || []).forEach((r) => {
+      if (r && r.record_id && !byId.has(r.record_id)) byId.set(r.record_id, normalizeRecordForV21(r));
+    });
+  };
+  push(store.v21.partitionRecords);
+  push(store.feed.raw);
+  push(store.hero.briefing && store.hero.briefing.picks);
+  return Array.from(byId.values());
+}
+
+function renderOverviewV21() {
+  if (!window.ZhishuV21) return;
+  const pool = getOverviewV21Pool();
+  const headlineSlot = $("#ov-headline");
+  if (headlineSlot && typeof window.ZhishuV21.renderHeadlineFrontPage === "function") {
+    window.ZhishuV21.renderHeadlineFrontPage(headlineSlot, pool, {
+      onOpenWorkbench: (rec) => go("workbench", rec.record_id),
+      onOpenDetail: (rec) => go("workbench", rec.record_id),
+      onOpenFrame: (rec, _frame, idx) => openLightbox(rec, idx || 0),
+      onBlock: (rec) => blockRecordPermanent(rec),
+    });
+  }
+  const partSlot = $("#ov-partition");
+  if (partSlot && typeof window.ZhishuV21.renderPlatformPartitionBar === "function") {
+    window.ZhishuV21.renderPlatformPartitionBar(
+      partSlot,
+      pool,
+      store.v21.activePlatform,
+      store.v21.activeSubChannel,
+      (plat, sub, meta) => {
+        store.v21.activePlatform = plat || "all";
+        store.v21.activeSubChannel = sub || "all";
+        store.v21.activeContact = (meta && meta.contact) || "all";
+        store.v21.sortOrder = (meta && meta.sortOrder) || "desc";
+        store.filters.platform = store.v21.activePlatform === "all" ? "all" : store.v21.activePlatform;
+        const pSel = $("#feed-platform");
+        if (pSel) {
+          const hasOpt = Array.from(pSel.options).some((o) => o.value === store.filters.platform);
+          pSel.value = hasOpt ? store.filters.platform : "all";
+        }
+        loadFeed();
+      },
+      {
+        showCards: false,
+        autoRerender: true,
+        activeContact: store.v21.activeContact,
+        sortOrder: store.v21.sortOrder,
+        blockedCount: (store.v21.blocked || []).length,
+        blockedRecords: store.v21.blocked || [],
+        onOpenRecycleBin: openRecycleBin,
+        onOpenWorkbench: (rec) => go("workbench", rec.record_id),
+        onOpenDetail: (rec) => go("workbench", rec.record_id),
+        onOpenFrame: (rec, _frame, idx) => openLightbox(rec, idx || 0),
+        onBlock: (rec) => blockRecordPermanent(rec),
+      }
+    );
+  }
+}
+
+/* ---- 视图：板块 × 博主实践蒸馏 ---- */
+function adaptBlueprintForV21(row) {
+  if (!row || typeof row !== "object") return null;
+  const p = isObj(row.payload) ? row.payload : row;
+  const scope = isObj(row.scope) ? row.scope : {};
+  const actionPlan = Array.isArray(p.action_plan) ? p.action_plan : [];
+  const decisionRules = [];
+  const actionSteps = [];
+  actionPlan.forEach((ph) => {
+    if (!isObj(ph)) return;
+    if (ph.phase && ph.acceptance) {
+      decisionRules.push({ rule: ph.phase, rationale: ph.acceptance });
+    }
+    (ph.steps || []).forEach((st) => {
+      actionSteps.push({ title: String(st), detail: ph.phase || "" });
+    });
+  });
+  const sw = (p.software_stack || []).map((t) =>
+    isObj(t)
+      ? { name: t.name || "工具", role: t.role || "推荐组件", note: t.use || t.note || "" }
+      : { name: String(t), role: "推荐组件", note: "" }
+  );
+  const hwSetup = isObj(p.hardware_setup) ? p.hardware_setup : {};
+  const hw = [];
+  (hwSetup.recommendations || []).forEach((rec, i) => {
+    hw.push({ item: `配置建议 ${i + 1}`, spec: String(rec) });
+  });
+  if (hwSetup.zero_hardware_alternative) {
+    hw.push({ item: "零新增硬件替代", spec: String(hwSetup.zero_hardware_alternative), budget: "¥0" });
+  }
+  const bvbRaw = isObj(p.build_vs_buy) ? p.build_vs_buy : {};
+  const bvb = {
+    recommendation: Array.isArray(bvbRaw.minimum_viable_architecture)
+      ? bvbRaw.minimum_viable_architecture.join(" → ")
+      : String(bvbRaw.recommendation || ""),
+    buy: Array.isArray(bvbRaw.buy_or_reuse) ? bvbRaw.buy_or_reuse.join("；") : String(bvbRaw.buy || ""),
+    build: Array.isArray(bvbRaw.build_when_necessary) ? bvbRaw.build_when_necessary.join("；") : String(bvbRaw.build || ""),
+  };
+  const evidence = [];
+  (p.citations || []).forEach((c) => {
+    if (!isObj(c)) return;
+    const evs = Array.isArray(c.evidence) && c.evidence.length ? c.evidence : [c.title || c.record_id];
+    evs.forEach((ev) => {
+      evidence.push({
+        claim: String(ev),
+        source_title: c.title || c.record_id || "馆藏记录",
+        author: c.author || "",
+      });
+    });
+  });
+  const boundaries = Array.isArray(p.obsolescence_boundaries) && p.obsolescence_boundaries.length
+    ? p.obsolescence_boundaries
+    : [
+        { condition: "当所依赖开源工具或平台接口发生破坏性更新时", action: "回查引用原记录并重新触发伏羲蒸馏" },
+        { condition: "当实测耗时或成本超出预期目标时", action: "优先切回零硬件替代与现成 SaaS 方案" },
+      ];
+  return {
+    id: row.id || "",
+    title: row.title || (p.scope_label ? `${p.scope_label}｜综合实际实践方案` : "综合实际实践方案"),
+    goal: p.user_goal || scope.user_goal || "",
+    summary: p.executive_summary || "",
+    decision_rules: decisionRules.length ? decisionRules : (p.executive_summary ? [p.executive_summary] : []),
+    action_steps: actionSteps,
+    software_stack: sw,
+    hardware_config: hw,
+    build_vs_buy: bvb,
+    evidence_ledger: evidence,
+    obsolescence_boundaries: boundaries,
+    skill_markdown: p.skill_markdown || row.skill_markdown || "",
+    markdown: row.markdown || p.markdown || "",
+    created_at: row.created_at ? new Date(Number(row.created_at) * 1000).toISOString() : new Date().toISOString(),
+  };
+}
+
+async function loadDistillView() {
+  const root = $("#distill-root");
+  const headAct = $("#distill-head-actions");
+  if (!root) return;
+  if (headAct) {
+    mount(headAct,
+      h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: openCruiseBriefingDialog }, icon("calendar", "ic ic-xs"), "今日巡航简报"),
+      h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => loadDistillView() }, icon("refresh", "ic ic-xs"), "刷新列表"));
+  }
+  const skel = scheduleSkeleton(root, 3);
+  try {
+    const [authRes, bpRes] = await Promise.all([
+      api("/api/authors?with_records=1&limit=120"),
+      api("/api/blueprints?limit=30"),
+    ]);
+    skel.cancel();
+    const authors = ((authRes && authRes.items) || []).map((a) => ({
+      author: a.author || "未署名创作者",
+      name: a.author || "未署名创作者",
+      platform: a.platform || "web",
+      sector: a.category || UNCATEGORIZED,
+      category: a.category || UNCATEGORIZED,
+      count: Number(a.count || 0),
+      records: (a.records || []).map(normalizeRecordForV21),
+    }));
+    const blueprints = ((bpRes && bpRes.items) || []).map(adaptBlueprintForV21).filter(Boolean);
+    store.v21.authors = authors;
+    store.v21.blueprints = blueprints;
+
+    if (window.ZhishuV21 && typeof window.ZhishuV21.renderSectorAuthorDistiller === "function") {
+      window.ZhishuV21.renderSectorAuthorDistiller(root, {
+        authors,
+        blueprints,
+        activeScope: {},
+        onDistill: async (payload) => {
+          const res = await api("/api/distill/blueprint", {
+            body: {
+              record_ids: payload.record_ids,
+              category: payload.sector || "",
+              author: payload.author || "",
+              user_goal: payload.goal || "",
+            },
+            timeout: 120000,
+          });
+          toastOk("伏羲蒸馏完成，已生成实践方案并保存");
+          const adapted = adaptBlueprintForV21(res.blueprint || res.result);
+          if (adapted && res.skill_markdown) adapted.skill_markdown = res.skill_markdown;
+          return adapted;
+        },
+        onExportSkill: (bp, fallbackMd) => {
+          const md = (bp && bp.skill_markdown) || fallbackMd || "";
+          download("SKILL.md", md, "text/markdown");
+          toastOk("已导出可复用 SKILL.md");
+        },
+      });
+    }
+  } catch (e) {
+    skel.cancel();
+    mount(root, errorState(e, loadDistillView, "实践蒸馏数据加载失败"));
+  }
+}
+ENTER.distill = () => loadDistillView();
+
+/* ---- 视图：多维用户画像 ---- */
+function adaptProfileForV21(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const facetsRaw = Array.isArray(raw.identity_facets) ? raw.identity_facets : [];
+  const ts = isObj(raw.topic_spectrum) ? raw.topic_spectrum : {};
+  const cats = Array.isArray(ts.categories) ? ts.categories : [];
+  const ia = isObj(raw.intent_and_action) ? raw.intent_and_action : {};
+  const na = isObj(raw.noise_aversion) ? raw.noise_aversion : {};
+  const as = isObj(raw.algo_steering_profile) ? raw.algo_steering_profile : {};
+  const sup = isObj(as.suppress_signals) ? as.suppress_signals : {};
+  const wb = isObj(ia.workbench_counts) ? ia.workbench_counts : {};
+
+  const actedCount = Number(ia.steps_done || 0) || (Number(wb.active || 0) + Number(wb.archived || 0));
+  const hoardedCount = Number(ia.steps_open || 0) || Number(wb.none || 0);
+  const actionRate = ia.steps_total
+    ? Math.round((Number(ia.completion_rate || 0)) * 100)
+    : Math.round((actedCount / Math.max(1, actedCount + hoardedCount)) * 100);
+
+  const positive = [];
+  (as.boost_topics || []).forEach((t) => {
+    positive.push({ signal: `${t.topic}${t.reason ? " · " + t.reason : ""}` });
+  });
+  (as.boost_authors || []).forEach((a) => {
+    positive.push({ platform: a.platform, signal: `信任博主 @${a.author}（均密 ${a.avg_density}）` });
+  });
+
+  const negative = [];
+  (sup.patterns || []).forEach((pat) => negative.push({ signal: `排斥模式：${pat}` }));
+  (sup.keywords || []).slice(0, 6).forEach((kw) => negative.push({ signal: `降权关键词：${kw}` }));
+  (sup.authors || []).slice(0, 4).forEach((a) => negative.push({ platform: a.platform, signal: `降权来源：@${a.author}` }));
+  (sup.platforms || []).forEach((p) => negative.push({ platform: p, signal: `高噪通道提醒：${platformName(p)}` }));
+
+  return {
+    updated_at: raw.generated_at || "",
+    archetype: facetsRaw[0] ? facetsRaw[0].label : "你的认知光谱与信息偏好镜像",
+    identity: {
+      headline: facetsRaw[0] ? facetsRaw[0].label : "你的认知光谱与信息偏好镜像",
+      summary: facetsRaw[0] ? facetsRaw[0].summary : "",
+      facets: facetsRaw.map((f) => ({
+        title: f.label || "认知侧面",
+        label: f.label || "认知侧面",
+        desc: [f.summary, f.evidence_note].filter(Boolean).join(" "),
+        category: f.tone === "blindspot" ? "research" : f.tone === "strength" ? "ai" : "horizon",
+      })),
+    },
+    spectrum_shift: {
+      current: cats.slice(0, 6).map((c) => ({
+        name: c.category,
+        pct: Math.round(((c.recent_30d_share || c.all_time_share || 0)) * 100),
+      })),
+      previous: cats.slice(0, 6).map((c) => ({
+        name: c.category,
+        pct: Math.round((c.all_time_share || 0) * 100),
+      })),
+      deltas: cats
+        .filter((c) => Math.abs(Number(c.share_delta || 0)) >= 0.01)
+        .slice(0, 6)
+        .map((c) => ({ name: c.category, delta: Math.round(Number(c.share_delta || 0) * 100) })),
+    },
+    trusted_authors: (raw.trusted_authors || []).map((a) => ({
+      author: a.author,
+      platform: a.platform,
+      sector: a.category,
+      count: a.count,
+      avg_density: a.avg_density,
+    })),
+    action_vs_hoarding: {
+      acted_count: actedCount,
+      hoarded_count: hoardedCount,
+      action_rate: actionRate,
+      blind_spots: (ia.hoarding_domains || []).map((x) => ({ sector: x.category, hoarded: x.records_count })),
+      advice: (ia.hoarding_domains || []).length
+        ? `「${ia.hoarding_domains[0].category}」目前偏囤积，建议挑 1 条最小步骤落地或直接清理。`
+        : "保持当前「精选收录 → 工作台拆解 → 产出交付」的良性节奏。",
+    },
+    rejection_radar: {
+      blocked_total: Number(na.ignored_count || 0),
+      topics: [
+        ...(na.noise_patterns || []).map((x) => ({ label: x.pattern, count: x.count })),
+        ...(na.rejected_keywords || []).slice(0, 6).map((x) => ({ label: x.keyword, count: x.count })),
+      ],
+      sources: [
+        ...(na.rejected_authors || []).map((x) => ({ name: x.author })),
+        ...(na.noisy_channels || []).map((x) => ({ name: x.source })),
+      ],
+    },
+    algo_flywheel: {
+      desc: "基于你的高密收藏、落地步骤与永久剔除记录自动提炼的结构化转向信号包（V2.2 飞轮底座）。",
+      positive,
+      negative,
+    },
+  };
+}
+
+async function loadPortraitView({ refresh = false, useLlm = false } = {}) {
+  const root = $("#portrait-root");
+  const headAct = $("#portrait-head-actions");
+  if (!root) return;
+  if (headAct) {
+    mount(headAct,
+      h("button", {
+        class: "btn btn-sm btn-ghost",
+        type: "button",
+        onclick: () => {
+          if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("使用 AI 润色多维认知镜像"); return; }
+          loadPortraitView({ refresh: true, useLlm: true });
+        },
+      }, icon("spark", "ic ic-xs"), "AI 润色画像"),
+      h("button", {
+        class: "btn btn-sm btn-ghost",
+        type: "button",
+        onclick: () => {
+          const md = store.v21.profileRaw && store.v21.profileRaw.markdown_portrait;
+          if (!md) { toastInfo("请先等待画像加载完成"); return; }
+          download(`zhishu-user-profile-${todayIso()}.md`, md, "text/markdown");
+          toastOk("已导出用户画像 Markdown");
+        },
+      }, icon("download", "ic ic-xs"), "导出 Markdown"));
+  }
+  const skel = scheduleSkeleton(root, 3);
+  try {
+    const raw = await api(`/api/profile?refresh=${refresh ? "1" : "0"}&use_llm=${useLlm ? "1" : "0"}`);
+    skel.cancel();
+    store.v21.profileRaw = raw;
+    const adapted = adaptProfileForV21(raw);
+    if (window.ZhishuV21 && typeof window.ZhishuV21.renderUserPortraitPanel === "function") {
+      window.ZhishuV21.renderUserPortraitPanel(root, adapted, {
+        onRefresh: () => loadPortraitView({ refresh: true, useLlm: false }),
+        onOpenBlocklist: openRecycleBin,
+      });
+    }
+    if (refresh) toastOk(useLlm && raw.llm_polished ? "已完成 AI 润色并刷新画像" : "用户画像已基于最新馆藏刷新");
+  } catch (e) {
+    skel.cancel();
+    mount(root, errorState(e, () => loadPortraitView({ refresh }), "用户画像加载失败"));
+  }
+}
+ENTER.portrait = () => loadPortraitView({ refresh: false });
+
+/* ---- 设置中心：自主收录范围 & 防风控护栏卡片 ---- */
+function adaptAutonomySettings(leg) {
+  const s = isObj(leg) ? leg : {};
+  const col = isObj(s.collection_policy) ? s.collection_policy : {};
+  const mm = isObj(s.multimodal) ? s.multimodal : {};
+  const cm = isObj(s.comments_policy) ? s.comments_policy : {};
+  const cr = isObj(s.cruise_policy) ? s.cruise_policy : {};
+  const mode = col.mode || "latest_n";
+  return {
+    autonomy: {
+      ingest_scope: mode === "full_history" ? "full_backfill" : mode === "recent_days" ? "recent_days" : "incremental",
+      recent_days: Number(col.recent_days || 30) || 30,
+      visual_frames_upload: Boolean(mm.vision_upload_enabled),
+      comments_with_replies: cm.enabled !== false,
+      autonomous_cruise: Boolean(cr.enabled),
+      daily_max_minutes: Number(cr.daily_minutes || 15) || 15,
+      daily_max_items: Number(cr.daily_max_items || 10) || 10,
+    },
+  };
+}
+
+function adaptRiskStatus(risk) {
+  const r = isObj(risk) ? risk : {};
+  const used = isObj(r.used) ? r.used : {};
+  const lim = isObj(r.limits) ? r.limits : {};
+  return {
+    paused: Boolean(r.paused),
+    reason: r.reason || r.pause_reason || "",
+    paused_at: r.triggered_at ? new Date(Number(r.triggered_at) * 1000).toISOString() : "",
+    message: r.date
+      ? `今日用量（${r.date}）：索引 ${used.index_count || 0}/${lim.index_count ?? "∞"} · 精读 ${used.deep_count || 0}/${lim.deep_count ?? "∞"} · 巡航 ${used.cruise_items || 0}/${lim.cruise_items ?? "∞"}`
+      : "随机节流退避、断点续传与 429/验证码即时熔断保护已开启。",
+  };
+}
+
+function adaptCheckpoints(list) {
+  return (Array.isArray(list) ? list : []).map((cp) => ({
+    platform: String(cp.scope_key || "web").split(":")[0],
+    scanned: Number(cp.scanned_count || 0),
+    added: Number(cp.added_count || 0),
+    skipped: Number(cp.skipped_count || 0),
+    cursor: cp.cursor || "",
+    completed: cp.status === "completed",
+    updated_at: cp.updated_at ? new Date(Number(cp.updated_at) * 1000).toISOString() : "",
+  }));
+}
+
+function buildV21AutonomyCard() {
+  const host = h("div", { id: "v21-autonomy-card" });
+  const renderCard = () => {
+    if (!window.ZhishuV21 || typeof window.ZhishuV21.renderAutonomyPolicyCard !== "function") return;
+    window.ZhishuV21.renderAutonomyPolicyCard(
+      host,
+      adaptAutonomySettings(setState.legacy),
+      adaptRiskStatus(store.v21.riskStatus),
+      adaptCheckpoints(store.v21.checkpoints),
+      {
+        onSave: async (draft) => {
+          const patch = {
+            collection_policy: {
+              mode: draft.ingest_scope === "full_backfill" ? "full_history" : draft.ingest_scope === "recent_days" ? "recent_days" : "latest_n",
+              recent_days: Number(draft.recent_days) || 30,
+            },
+            multimodal: {
+              vision_upload_enabled: Boolean(draft.visual_frames_upload),
+            },
+            comments_policy: {
+              enabled: Boolean(draft.comments_with_replies),
+            },
+            cruise_policy: {
+              enabled: Boolean(draft.autonomous_cruise),
+              daily_minutes: Number(draft.daily_max_minutes) || 15,
+              daily_max_items: Number(draft.daily_max_items) || 10,
+              read_only: true,
+            },
+          };
+          const res = await api("/api/settings", { body: patch });
+          if (res && res.settings) setState.legacy = clone(res.settings);
+          const riskRes = await api("/api/risk/status").catch(() => null);
+          if (riskRes) {
+            store.v21.riskStatus = riskRes.risk || riskRes;
+            store.v21.checkpoints = riskRes.checkpoints || [];
+          }
+          toastOk("自主权与防风控策略已保存并生效");
+          renderCard();
+        },
+        onResumeRisk: async () => {
+          try {
+            const res = await api("/api/risk/resume", { body: {} });
+            store.v21.riskStatus = res.risk || res;
+            toastOk("风控熔断已人工解除，采集队列可恢复运行");
+            renderCard();
+          } catch (e) { toastError(e); }
+        },
+        onStartBackfill: async () => {
+          try {
+            await api("/api/channels/sync", { body: {} });
+            toastOk("已触发安全限速全量回溯任务（支持断点续传）");
+          } catch (e) { toastError(e); }
+        },
+      }
+    );
+  };
+  renderCard();
+  return host;
+}
+
+async function openCruiseBriefingDialog() {
+  try {
+    const res = await api("/api/cruise/briefing");
+    const md = (res && res.markdown) || "今日暂无巡航简报。";
+    infoDialog({
+      title: `今日零费巡航简报 · ${(res && res.date) || todayIso()}`,
+      wide: true,
+      body: h("div", { class: "cruise-brief-body" },
+        h("div", { class: "btn-row", style: { marginBottom: "10px" } },
+          h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: async () => { if (await copyText(md)) toastOk("已复制简报 Markdown"); } }, icon("copy", "ic ic-xs"), "复制 Markdown"),
+          h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => { download(`zhishu-briefing-${(res && res.date) || todayIso()}.md`, md, "text/markdown"); toastOk("已导出日报 Markdown"); } }, icon("download", "ic ic-xs"), "导出日报")),
+        renderMarkdown(md)),
+    });
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+/* ---- 聚光高亮 + 箭头分步新人指引 ---- */
+function startGuidedTour() {
+  const launch = () => {
+    if (window.ZhishuTour && typeof window.ZhishuTour.startDefault === "function") {
+      if (typeof window.ZhishuTour.reset === "function") window.ZhishuTour.reset();
+      const started = window.ZhishuTour.startDefault({
+        onComplete: () => toastOk("新手引导已完成！随时可点击「扫码连接」绑定平台。"),
+      });
+      if (started) return;
+    }
+    openOnboarding();
+  };
+  if (store.view !== "overview") {
+    go("overview");
+    setTimeout(launch, 220);
+  } else {
+    launch();
+  }
 }
 
 if (document.readyState === "loading") {
