@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""全局路径、运行环境与配置中心（首次启动自动继承本机已有大模型与平台配置）。"""
+"""全局路径、运行环境与配置中心（通过环境变量可选继承旧版配置）。"""
 import json
 import os
 import random
@@ -31,20 +31,23 @@ ZHIHU_BROWSER_DIR = DATA_DIR / "browser_zhihu"
 APP_WINDOW_DIR = DATA_DIR / "app_window"
 LOG_PATH = DATA_DIR / "server.log"
 
-DOUYIN_APP = Path(os.environ.get("MKB_DOUYIN_APP") or r"D:\APP\DouyinFavStudy")
-LEGACY_MKB_WORKSPACE = Path(r"C:\Users\xzr\Documents\deepseek-harness\default-workspace")
+# Legacy imports are opt-in; portable installs must never depend on a developer's paths.
+DOUYIN_APP = Path(os.environ.get("MKB_DOUYIN_APP") or (ROOT_DIR / "legacy-douyin"))
+LEGACY_MKB_WORKSPACE = Path(
+    os.environ.get("MKB_LEGACY_WORKSPACE") or (ROOT_DIR / "legacy-mkb")
+)
 LEGACY_MKB_DB = LEGACY_MKB_WORKSPACE / "kb" / "kb.db"
 LEGACY_MKB_SETTINGS = LEGACY_MKB_WORKSPACE / "kb" / "settings.json"
 LEGACY_DY_SETTINGS = DOUYIN_APP / "data" / "settings.json"
 
-RUNTIME_PYTHON = Path(r"D:\APP\DouyinFavStudy\python\python.exe")
+RUNTIME_PYTHON = Path(os.environ.get("ZHISHU_PYTHON") or sys.executable)
 if not RUNTIME_PYTHON.is_file():
     RUNTIME_PYTHON = Path(sys.executable)
 
 DEFAULT_SETTINGS = {
     "port": 18790,
     "onboarding_done": False,            # 首次启动显示新人扫码登录引导页
-    "lan_access": True,                  # 允许同一局域网手机投递与浏览
+    "lan_access": False,                 # 商业桌面默认仅回环监听
     "poll_minutes": 30,                  # 后台自动拉取收藏夹间隔（0=仅手动）
     "whisper_model": "medium",           # faster-whisper 本地模型尺寸
     "max_minutes": 35,                   # 单条音视频最大转写分钟数
@@ -93,7 +96,7 @@ def ensure_dirs():
 
 
 def _bootstrap_from_legacy(s: dict) -> dict:
-    """首次初始化时，自动继承本机 DouyinFavStudy 的 LLM Key 与旧 mkb 的 B站/RSS 配置。"""
+    """从 MKB_DOUYIN_APP / MKB_LEGACY_WORKSPACE 指定的旧版目录继承配置。"""
     changed = False
     if LEGACY_DY_SETTINGS.is_file():
         try:

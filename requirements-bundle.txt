@@ -1,0 +1,5 @@
+# Minimal desktop runtime: local server, storage, image processing and video frames.
+# Browser automation, OCR, Whisper and model weights remain optional/on-demand.
+Pillow>=11.0,<13
+numpy>=2.0,<3
+opencv-python-headless>=4.10,<5

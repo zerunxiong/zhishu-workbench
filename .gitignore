@@ -6,4 +6,8 @@ cloudflare/wrangler.local.toml
 cloudflare/.wrangler/
 desktop-tauri/src-tauri/target/
 desktop-tauri/src-tauri/gen/
-知枢工作台_Rust.exe
+desktop-tauri/src-tauri/resources/python/
+desktop-tauri/src-tauri/resources/app/
+*.exe
+*.msi
+*.key

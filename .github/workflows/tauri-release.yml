@@ -1,0 +1,37 @@
+name: Tauri release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Assemble portable Python and desktop core
+        shell: pwsh
+        run: ./scripts/bundle-portable-python.ps1 -PythonVersion "3.12.10"
+
+      - name: Build, sign and publish release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "知枢工作台 __VERSION__"
+          releaseBody: "内置便携 Python 的知枢工作台 Windows 独立安装版。"
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis

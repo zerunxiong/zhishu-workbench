@@ -1,4 +1,5 @@
-use crate::backend::Backend;
+use crate::backend::{validate_ping, Backend, APP_ORIGIN_URL};
+use crate::http_proxy::{fetch_summary, post_json_endpoint, proxy_http};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -109,12 +110,14 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
                         if let Ok(t) = c.get_text() {
                             let trimmed = t.trim();
                             if !trimmed.is_empty() {
-                                if let Ok(b) = s.lock() {
-                                    let _ = b.post_json(
-                                        "/api/ingest",
-                                        &serde_json::json!({"input": trimmed, "source": "tray_clipboard"})
-                                            .to_string(),
-                                    );
+                                let snapshot = s.lock().ok().and_then(|b| b.endpoint_snapshot());
+                                if let Some((port, token)) = snapshot {
+                                    let payload = serde_json::json!({
+                                        "input": trimmed,
+                                        "source": "tray_clipboard"
+                                    })
+                                    .to_string();
+                                    let _ = post_json_endpoint(port, &token, "/api/ingest", &payload);
                                 }
                             }
                         }
@@ -124,14 +127,18 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
             "sync" => {
                 let s = state_menu.clone();
                 thread::spawn(move || {
-                    if let Ok(b) = s.lock() {
-                        let _ = b.post_json("/api/channels/sync", "{}");
+                    let snapshot = s.lock().ok().and_then(|b| b.endpoint_snapshot());
+                    if let Some((port, token)) = snapshot {
+                        let _ = post_json_endpoint(port, &token, "/api/channels/sync", "{}");
                     }
                 });
             }
             "vault" => {
-                if let Ok(b) = state_menu.lock() {
-                    let p = b.root.join("data").join("vault");
+                let vault_dir = state_menu
+                    .lock()
+                    .ok()
+                    .map(|b| b.root.join("data").join("vault"));
+                if let Some(p) = vault_dir {
                     let _ = std::fs::create_dir_all(&p);
                     let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
                 }
@@ -161,13 +168,17 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
 
-    // Background tooltip updater every 12s
+    // Background tooltip updater every 12s (strictly lock-free across HTTP calls)
     let state_tip = state.clone();
     let exiting_tip = exiting.clone();
     thread::spawn(move || {
         while !exiting_tip.load(Ordering::SeqCst) {
-            let tip = if let Ok(b) = state_tip.lock() {
-                if let Some((total, wb)) = b.get_summary() {
+            let snapshot = state_tip
+                .try_lock()
+                .ok()
+                .and_then(|b| b.endpoint_snapshot());
+            let tip = if let Some((port, token)) = snapshot {
+                if let Some((total, wb)) = fetch_summary(port, &token) {
                     format!("知枢工作台 · 馆藏 {} 条 · 工作台 {} 项", total, wb)
                 } else {
                     "知枢工作台 · 守候中".to_string()
@@ -191,23 +202,43 @@ pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {
 fn restore(app: &tauri::AppHandle, state: Arc<Mutex<Backend>>) {
     let a = app.clone();
     thread::spawn(move || {
-        if let Ok(mut b) = state.lock() {
-            if let Some(url) = b.url() {
-                if let Some(w) = a.get_webview_window("main") {
-                    let needs_nav = w
-                        .url()
-                        .map(|u| !u.as_str().starts_with("http://127.0.0.1:"))
-                        .unwrap_or(true);
-                    if needs_nav {
-                        if let Ok(parsed) = url.parse() {
-                            let _ = w.navigate(parsed);
-                        }
+        let target_url = {
+            let snap = state
+                .try_lock()
+                .ok()
+                .and_then(|b| b.child_endpoint_snapshot());
+            if let Some((port, token, pid)) = snap {
+                let healthy = proxy_http(port, &token, "GET", "/api/ping", &[], &[])
+                    .map(|r| r.status == 200 && validate_ping(&r.body, pid, port))
+                    .unwrap_or(false);
+                if healthy {
+                    Some(APP_ORIGIN_URL.to_string())
+                } else {
+                    state.lock().ok().and_then(|mut b| b.url())
+                }
+            } else {
+                state.lock().ok().and_then(|mut b| b.url())
+            }
+        };
+
+        if let Some(w) = a.get_webview_window("main") {
+            if let Some(url) = target_url {
+                let needs_nav = w
+                    .url()
+                    .map(|u| {
+                        !u.as_str().contains("zhishu.localhost")
+                            && !u.as_str().starts_with("zhishu://localhost")
+                    })
+                    .unwrap_or(true);
+                if needs_nav {
+                    if let Ok(parsed) = url.parse() {
+                        let _ = w.navigate(parsed);
                     }
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
                 }
             }
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
         }
     });
 }
