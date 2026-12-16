@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +40,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -235,6 +239,38 @@ fun SettingsScreen(
                             contentColor = bento.successText,
                             bordered = true,
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // One-tap pairing code import from Desktop Settings
+                    var pairingInput by remember { mutableStateOf("") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = pairingInput,
+                            onValueChange = { pairingInput = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            label = { Text("一键配对码（zhishu://pair）") },
+                            placeholder = { Text("粘贴桌面端配对码自动填入") },
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.importPairingUri(pairingInput) { msg ->
+                                    if (msg.contains("已保存")) pairingInput = ""
+                                    onShowMessage(msg)
+                                }
+                            },
+                            enabled = pairingInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("导入")
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))

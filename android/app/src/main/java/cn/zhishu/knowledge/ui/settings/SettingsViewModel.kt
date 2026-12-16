@@ -1,5 +1,6 @@
 package cn.zhishu.knowledge.ui.settings
 
+import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -88,6 +89,50 @@ class SettingsViewModel(
 
     fun toggleTokenVisibility() {
         _uiState.update { it.copy(tokenVisible = !it.tokenVisible) }
+    }
+
+    fun importPairingUri(raw: String, onMessage: (String) -> Unit) {
+        val text = raw.trim()
+        if (text.isEmpty()) {
+            onMessage("请先粘贴桌面端生成的配对码")
+            return
+        }
+        try {
+            val encoded = when {
+                text.contains("data=") -> text.substringAfter("data=").substringBefore("&")
+                text.contains("pair=") -> text.substringAfter("pair=").substringBefore("&")
+                else -> text
+            }.trim()
+            val decodedBytes = Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            val jsonText = String(decodedBytes, Charsets.UTF_8)
+            val obj = org.json.JSONObject(jsonText)
+            val url = (obj.optString("u").ifBlank { obj.optString("worker_url") }).trim().trimEnd('/')
+            val token = (obj.optString("t").ifBlank { obj.optString("bearer_token") }).trim()
+            val modeStr = (obj.optString("m").ifBlank { obj.optString("mode") }).trim().lowercase()
+            if (url.isBlank() || token.isBlank()) {
+                onMessage("配对码缺少有效的 Relay 地址或 Token")
+                return
+            }
+            val urlErr = SafeUrlHelper.validateRelayBaseUrl(url)
+            if (urlErr != null) {
+                onMessage(urlErr)
+                return
+            }
+            val mode = if (modeStr == "borrowed" || modeStr == "e2ee") RelayMode.BORROWED else RelayMode.CLOUDFLARE
+            _uiState.update {
+                it.copy(
+                    selectedMode = mode,
+                    baseUrlInput = url,
+                    tokenInput = token,
+                    baseUrlError = null,
+                    lastHealthResult = null,
+                    healthError = null,
+                )
+            }
+            saveConfig(onMessage)
+        } catch (_: Exception) {
+            onMessage("配对码格式无效，请重新从桌面端复制")
+        }
     }
 
     fun saveConfig(onMessage: (String) -> Unit) {

@@ -620,6 +620,11 @@
     <section id="tab-settings" class="panel">
       <h2 class="panel-title">连接设置</h2>
       <div class="card section-card">
+        <label for="pair-code">一键配对码（桌面端复制的 zhishu://pair 链接）</label>
+        <input id="pair-code" type="text" placeholder="粘贴桌面端生成的配对码即可自动填入" autocomplete="off" />
+        <button class="secondary-btn" type="button" id="btn-import-pair">解析配对码并自动保存</button>
+      </div>
+      <div class="card section-card">
         <label for="worker-url">Relay URL（Cloudflare 中转域名）</label>
         <input id="worker-url" type="url" placeholder="https://relay.example.com" autocomplete="url" />
         <label for="api-token">API Token（Bearer）</label>
@@ -1444,6 +1449,47 @@
       }
     });
 
+    function parsePairingPayload(raw) {
+      const text = String(raw || "").trim();
+      if (!text) throw new Error("配对码为空");
+      let b64 = text;
+      if (/^zhishu:\/\/pair/i.test(text) || /^https?:\/\//i.test(text)) {
+        const u = new URL(text.replace(/^zhishu:\/\//i, "https://"));
+        b64 = u.searchParams.get("data") || u.searchParams.get("pair") || "";
+      }
+      if (!b64) throw new Error("配对码格式无效");
+      const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+      const bin = atob(padded);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const obj = JSON.parse(new TextDecoder().decode(bytes));
+      const wurl = String(obj.u || obj.worker_url || "").trim().replace(/\/+$/, "");
+      const tok = String(obj.t || obj.bearer_token || "").trim();
+      if (!/^https?:\/\//i.test(wurl) || !tok) throw new Error("配对码缺少有效的地址或 Token");
+      return { url: wurl, token: tok };
+    }
+
+    function applyPairingInput(raw, silent) {
+      try {
+        const parsed = parsePairingPayload(raw);
+        $("#worker-url").value = parsed.url;
+        $("#api-token").value = parsed.token;
+        localStorage.setItem(K_URL, parsed.url);
+        localStorage.setItem(K_TOK, parsed.token);
+        if ($("#pair-code")) $("#pair-code").value = "";
+        setStatus($("#cfg-status"), "配对成功！已自动填入中继地址与 Token", "ok");
+        return true;
+      } catch (e) {
+        if (!silent) setStatus($("#cfg-status"), "配对失败：" + (e.message || "格式无效"), "err");
+        return false;
+      }
+    }
+
+    $("#btn-import-pair").addEventListener("click", () => {
+      if (applyPairingInput($("#pair-code").value, false)) testConnection();
+    });
+
     $("#btn-save-cfg").addEventListener("click", () => {
       const { url, token } = cfg();
       localStorage.setItem(K_URL, url);
@@ -1479,6 +1525,13 @@
     /* ---------- init ---------- */
     $("#worker-url").value = localStorage.getItem(K_URL) || "";
     $("#api-token").value = localStorage.getItem(K_TOK) || "";
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const pairParam = qs.get("pair") || qs.get("data");
+      if (pairParam && applyPairingInput(pairParam, true)) {
+        window.history.replaceState({}, "", window.location.pathname);
+      }
+    } catch (_) {}
     applyTheme(currentTheme());
     renderQueue();
     loadFeed();
