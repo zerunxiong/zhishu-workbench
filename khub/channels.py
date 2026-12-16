@@ -10,12 +10,14 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
 from . import adapters, config, pipeline
 from .adapters import bilibili as bili_ad
 from .adapters import douyin as dy_ad
 from .store import Store
+from .vendor import bili as vbili
 from .vendor import douyin as vdy
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -50,6 +52,267 @@ def _bili_api_get(url: str, cookie: str) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
+# ---- 用户自选收录范围、游标续传与风控熔断
+def timestamp_to_epoch(value) -> float | None:
+    """兼容 Unix 秒/毫秒、ISO 日期时间与 YYYY-MM-DD，失败时返回 None。"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        try:
+            stamp = float(value)
+            return stamp / 1000 if stamp > 10_000_000_000 else stamp
+        except (ValueError, OverflowError):
+            return None
+    text = str(value).strip()
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def epoch_to_iso(value) -> str:
+    stamp = timestamp_to_epoch(value)
+    if stamp is None:
+        return str(value or "")
+    return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
+
+
+def resolve_collection_policy(settings: dict | None = None, channel: str = "") -> dict:
+    """读取全局 collection_policy，并允许 by_channel 按来源覆盖。"""
+    s = settings if settings is not None else config.load_settings()
+    channels_cfg = s.get("channels") or {}
+    base = s.get("collection_policy") or channels_cfg.get("collection_policy") or {}
+    policy = dict(base)
+    override = (base.get("by_channel") or {}).get(channel) or {}
+    policy.update(override)
+    policy["_latest_n_explicit"] = bool("latest_n" in policy or "limit" in policy)
+    mode = str(policy.get("mode") or "latest_n")
+    policy["mode"] = mode if mode in ("latest_n", "recent_days", "full_history") else "latest_n"
+    try:
+        policy["latest_n"] = max(1, int(policy.get("latest_n") or policy.get("limit") or 20))
+    except (TypeError, ValueError):
+        policy["latest_n"] = 20
+    try:
+        policy["recent_days"] = max(1, int(policy.get("recent_days") or 7))
+    except (TypeError, ValueError):
+        policy["recent_days"] = 7
+    return policy
+
+
+def collection_cutoff_ts(policy: dict, *, now_ts: float | None = None) -> float | None:
+    if (policy or {}).get("mode") != "recent_days":
+        return None
+    now = time.time() if now_ts is None else float(now_ts)
+    days = max(1, int(policy.get("recent_days") or 7))
+    return now - days * 86400
+
+
+def _item_timestamp(item: dict):
+    for key in ("published_at", "create_time", "created_at", "pubdate", "ctime", "fav_time", "collected_at"):
+        if item.get(key) not in (None, ""):
+            return item.get(key)
+    return None
+
+
+def filter_collection_items(items: list[dict], *, policy: dict, now_ts: float | None = None) -> tuple[list[dict], bool]:
+    """返回 (范围内条目, 是否遇到历史边界应停止翻页)。"""
+    selected = []
+    cutoff = collection_cutoff_ts(policy, now_ts=now_ts)
+    for item in items or []:
+        stamp = timestamp_to_epoch(_item_timestamp(item))
+        if cutoff is not None and stamp is not None and stamp < cutoff:
+            return selected, True
+        selected.append(item)
+    return selected, False
+
+
+def apply_collection_policy(items: list[dict], *, policy: dict, now_ts: float | None = None) -> list[dict]:
+    return filter_collection_items(items, policy=policy, now_ts=now_ts)[0]
+
+
+def apply_deep_read_budget(items: list[dict], *, policy: dict) -> list[dict]:
+    """全量回溯可以广泛索引，但每日深读默认最多 10 条；其它模式保持原语义。"""
+    if (policy or {}).get("mode") != "full_history":
+        return list(items)
+    try:
+        budget = max(0, int(policy.get("daily_max_items", 10)))
+    except (TypeError, ValueError):
+        budget = 10
+    return list(items)[:budget]
+
+
+def _get_checkpoint(store, channel: str):
+    if store is None or not hasattr(store, "get_checkpoint"):
+        return None
+    value = store.get_checkpoint(channel)
+    return value.get("cursor") if isinstance(value, dict) else value
+
+
+def _save_checkpoint(store, channel: str, cursor) -> None:
+    if store is not None and hasattr(store, "save_checkpoint"):
+        store.save_checkpoint(channel, cursor)
+
+
+def _risk_event(exc=None, payload=None, platform: str = "") -> dict | None:
+    status = getattr(exc, "status", None) or getattr(exc, "code", None)
+    text = str(exc or "")
+    if isinstance(payload, dict):
+        code = payload.get("status_code", payload.get("code"))
+        if code in (403, 429, -412, -352, -401, 100053, 100026, 12002):
+            status = code
+        text += " " + str(payload.get("status_msg") or payload.get("message") or "")
+    if status in (403, 429):
+        return {"kind": "http_risk", "status": int(status), "platform": platform, "message": text[:240]}
+    if status in (-412, -352, -401, 100053, 100026, 12002) or re.search(r"验证码|人机验证|安全验证|风控|captcha|verify|403|429", text, re.I):
+        return {"kind": "captcha_or_risk", "status": status, "platform": platform, "message": text[:240]}
+    return None
+
+
+def _guard_allows(risk_guard, channel: str) -> bool:
+    if risk_guard is None:
+        return True
+    if hasattr(risk_guard, "should_stop") and risk_guard.should_stop():
+        return False
+    for name in ("can_request", "allow_request", "allow"):
+        if hasattr(risk_guard, name):
+            return bool(getattr(risk_guard, name)(channel))
+    if hasattr(risk_guard, "before_request"):
+        result = risk_guard.before_request(channel)
+        return result is not False
+    return True
+
+
+def _guard_report(risk_guard, event: dict) -> None:
+    if risk_guard is None:
+        return
+    for name in ("report_risk", "on_risk", "record_risk", "report", "trip"):
+        if hasattr(risk_guard, name):
+            getattr(risk_guard, name)(event)
+            return
+
+
+def paginate_collection(fetch_page, *, policy: dict | None = None, store=None,
+                        channel: str = "", risk_guard=None, now_ts: float | None = None,
+                        on_item=None, max_pages: int = 1000) -> dict:
+    """通用安全索引器：latest_n / recent_days / full_history 三模式。
+
+    fetch_page(cursor) 返回 {items, next_cursor, has_more}；full_history 在每页成功后
+    保存下一游标。风控时保留最后成功断点，不发起任何额外请求。
+    """
+    policy = resolve_collection_policy({"collection_policy": policy or {}}, channel)
+    if risk_guard is None and store is not None:
+        risk_guard = getattr(store, "risk_guard", None)
+        if risk_guard is None and hasattr(store, "get_risk_guard"):
+            risk_guard = store.get_risk_guard()
+    mode = policy["mode"]
+    cursor = _get_checkpoint(store, channel) if mode == "full_history" else None
+    items, pages = [], 0
+    state, risk = "complete", None
+    latest_budget = policy["latest_n"] if mode == "latest_n" else max(0, int(policy.get("daily_max_items") or 0))
+
+    while pages < max(1, int(max_pages)):
+        if latest_budget and len(items) >= latest_budget:
+            state = "budget_exhausted"
+            break
+        if not _guard_allows(risk_guard, channel):
+            state = "risk_stopped"
+            risk = {"kind": "risk_guard", "platform": channel, "message": "RiskGuard 已熔断"}
+            break
+        previous_cursor = cursor
+        try:
+            page = fetch_page(cursor)
+        except Exception as exc:
+            risk = _risk_event(exc, platform=channel)
+            if not risk:
+                raise
+            _guard_report(risk_guard, risk)
+            state = "risk_stopped"
+            break
+        risk = _risk_event(payload=page, platform=channel)
+        if risk:
+            _guard_report(risk_guard, risk)
+            state = "risk_stopped"
+            break
+        pages += 1
+        if isinstance(page, list):
+            page_items, next_cursor, has_more = page, None, False
+        else:
+            data = page.get("data") if isinstance(page.get("data"), dict) else page
+            page_items = data.get("items") or data.get("aweme_list") or data.get("medias") or data.get("list") or []
+            next_cursor = data.get("next_cursor", data.get("next"))
+            has_more = bool(data.get("has_more", next_cursor not in (None, "")))
+        selected, hit_cutoff = filter_collection_items(page_items, policy=policy, now_ts=now_ts)
+        if latest_budget:
+            selected = selected[:max(0, latest_budget - len(items))]
+        for item in selected:
+            items.append(item)
+            if on_item:
+                on_item(item)
+        if mode == "full_history":
+            _save_checkpoint(store, channel, next_cursor)
+        cursor = next_cursor
+        if hit_cutoff:
+            state = "cutoff_reached"
+            break
+        if latest_budget and len(items) >= latest_budget:
+            state = "budget_exhausted"
+            break
+        if not has_more:
+            state = "complete"
+            break
+        if next_cursor == previous_cursor:
+            state = "cursor_stalled"
+            break
+    else:
+        state = "page_budget_exhausted"
+    return {
+        "items": items, "state": state, "pages": pages, "cursor": cursor,
+        "next_cursor": cursor, "risk_event": risk,
+    }
+
+
+# 语义化别名，方便收藏夹与测试共同复用。
+collect_paginated_items = paginate_collection
+
+
+def _ingest_bilibili_entries(entries: list[dict], *, store: Store, source: str,
+                             policy: dict, log=print) -> dict:
+    """逐条入库并保留收藏夹/稍后再看精确来源，不让多平台元数据串线。"""
+    ok, failed, skipped = [], [], 0
+    comments_halted = False
+    for entry in entries:
+        url = entry["url"]
+        if pipeline.would_skip(url, store=store):
+            skipped += 1
+            continue
+        try:
+            rec = pipeline.ingest_one(url, store=store, source=source, log=log)
+            metadata = {k: v for k, v in entry.items() if k not in ("url", "aid", "preloaded_comments")}
+            rec.extra.update(metadata)
+            rec.source = source
+            if entry.get("preloaded_comments"):
+                rec.extra["comment_threads"] = vbili.parse_comment_payload(entry["preloaded_comments"])
+            elif policy.get("include_comments") is True and entry.get("aid") and not comments_halted:
+                def on_risk(event):
+                    nonlocal comments_halted
+                    comments_halted = True
+                    store.update_channel_health(source, "risk_stopped", "B站评论触发风控，已停止评论请求", event)
+
+                rec.extra["comment_threads"] = vbili.fetch_comment_threads_once(
+                    entry["aid"], cookie=bili_ad.active_cookie(interactive=False, log=log),
+                    on_risk=on_risk, log=log,
+                )
+            store.upsert(rec, write_md=False)
+            if rec.status == "failed":
+                failed.append(url)
+            else:
+                ok.append(rec)
+        except Exception as exc:
+            failed.append(f"{url}:{exc}")
+    return {"ok": ok, "failed": failed, "skipped": skipped}
+
+
 def sync_bilibili_toview(store: Store, *, interactive: bool = False, log=print) -> dict:
     ck = bili_ad.active_cookie(interactive=interactive, log=log)
     if not ck:
@@ -60,15 +323,24 @@ def sync_bilibili_toview(store: Store, *, interactive: bool = False, log=print) 
         msg = f"B站接口返回 {j.get('code')}：{j.get('message')}（Cookie 可能已过期）"
         store.update_channel_health("bilibili_toview", "login_required", msg)
         return {"state": "login_required", "message": msg, "new": 0}
-    urls = []
+    entries = []
+    collected_at = datetime.now().astimezone().isoformat(timespec="seconds")
     for it in (j.get("data") or {}).get("list") or []:
         bvid = it.get("bvid") or (f"av{it.get('aid')}" if it.get("aid") else None)
         if bvid:
-            urls.append(f"https://www.bilibili.com/video/{bvid}")
-    todo = [u for u in urls if not pipeline.would_skip(u, store=store)]
-    res = pipeline.ingest_batch(todo, store=store, source="bilibili_toview", log=log)
-    stats = {"total": len(urls), "new": len(res["ok"]), "skipped": len(urls) - len(todo), "failed": len(res["failed"])}
-    store.update_channel_health("bilibili_toview", "ok", f"最近扫描 {len(urls)} 条，新收录 {len(res['ok'])} 条", stats)
+            entries.append({
+                "url": f"https://www.bilibili.com/video/{bvid}", "aid": it.get("aid"),
+                "published_at": epoch_to_iso(it.get("pubdate") or it.get("ctime")),
+                "collected_at": collected_at, "source_channel": "bilibili_toview",
+            })
+    policy = resolve_collection_policy(channel="bilibili_toview")
+    entries = apply_collection_policy(entries, policy=policy)
+    if policy["mode"] == "latest_n":
+        entries = entries[:policy["latest_n"]]
+    entries = apply_deep_read_budget(entries, policy=policy)
+    res = _ingest_bilibili_entries(entries, store=store, source="bilibili_toview", policy=policy, log=log)
+    stats = {"total": len(entries), "new": len(res["ok"]), "skipped": res["skipped"], "failed": len(res["failed"])}
+    store.update_channel_health("bilibili_toview", "ok", f"最近扫描 {len(entries)} 条，新收录 {len(res['ok'])} 条", stats)
     return stats
 
 
@@ -84,47 +356,96 @@ def sync_bilibili_favorites(store: Store, *, limit: int = 40, interactive: bool 
         return {"state": "login_required", "new": 0}
     fj = _bili_api_get(f"https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid={mid}", ck)
     folders = (fj.get("data") or {}).get("list") or []
-    urls, fnames = [], []
+    entries, fnames = [], []
+    policy = resolve_collection_policy(channel="bilibili_favorites")
+    if policy["mode"] == "latest_n" and not policy.get("_latest_n_explicit"):
+        policy["latest_n"] = max(1, int(limit))
+    collected_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    sync_state = "ok"
     for f in folders:
         fid, fname = f.get("id"), f.get("title") or str(f.get("id"))
         fnames.append(fname)
-        pn = 1
-        while len(urls) < limit:
+
+        def fetch_page(cursor):
+            pn = int(cursor or 1)
             j = _bili_api_get(
                 f"https://api.bilibili.com/x/v3/fav/resource/list?media_id={fid}&pn={pn}&ps=20&order=mtime&type=0&platform=web",
                 ck,
             )
             if j.get("code") != 0:
-                break
+                if _risk_event(payload=j, platform="bilibili_favorites"):
+                    return j
+                raise RuntimeError(f"B站收藏夹接口返回 {j.get('code')}：{j.get('message')}")
             data = j.get("data") or {}
             medias = data.get("medias") or []
-            if not medias:
-                break
+            page_items = []
             for m in medias:
                 bvid = m.get("bvid")
                 if not bvid or (int(m.get("attr") or 0) & 1) or (m.get("title") or "") in ("已失效视频", "已失效稿件"):
                     continue
-                urls.append(f"https://www.bilibili.com/video/{bvid}")
-                if len(urls) >= limit:
-                    break
-            if not data.get("has_more"):
+                page_items.append({
+                    "url": f"https://www.bilibili.com/video/{bvid}", "aid": m.get("aid"),
+                    "published_at": epoch_to_iso(m.get("pubdate") or m.get("ctime")),
+                    "favorited_at": epoch_to_iso(m.get("fav_time")),
+                    "collected_at": collected_at, "source_channel": "bilibili_favorites",
+                    "favorite_folder": fname, "container_name": fname,
+                    "preloaded_comments": m.get("replies") or [],
+                })
+            return {
+                "items": page_items, "next_cursor": pn + 1,
+                "has_more": bool(data.get("has_more") and medias),
+            }
+
+        page_policy = dict(policy)
+        if page_policy["mode"] == "latest_n":
+            page_policy["latest_n"] = max(0, int(policy["latest_n"]) - len(entries))
+            if page_policy["latest_n"] <= 0:
                 break
-            pn += 1
-    todo = [u for u in urls if not pipeline.would_skip(u, store=store)]
-    res = pipeline.ingest_batch(todo, store=store, source="bilibili_favorites", log=log)
-    stats = {"folders": fnames, "total": len(urls), "new": len(res["ok"]), "skipped": len(urls) - len(todo)}
-    store.update_channel_health("bilibili_favorites", "ok", f"共 {len(fnames)} 个收藏夹，新收录 {len(res['ok'])} 条", stats)
+        result = paginate_collection(
+            fetch_page, policy=page_policy, store=store,
+            channel=f"bilibili_favorites:{fid}",
+        )
+        entries.extend(result["items"])
+        if result["state"] == "risk_stopped":
+            sync_state = "risk_stopped"
+            break
+    entries = apply_deep_read_budget(entries, policy=policy)
+    res = _ingest_bilibili_entries(entries, store=store, source="bilibili_favorites", policy=policy, log=log)
+    stats = {
+        "folders": fnames, "total": len(entries), "new": len(res["ok"]),
+        "skipped": res["skipped"], "failed": len(res["failed"]), "state": sync_state,
+    }
+    store.update_channel_health("bilibili_favorites", sync_state, f"共 {len(fnames)} 个收藏夹，新收录 {len(res['ok'])} 条", stats)
     return stats
 
 
 def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
                      interactive: bool = False, log=print) -> dict:
     ch_key = f"douyin_{kind}"
+    policy = resolve_collection_policy(channel=ch_key)
+    if policy["mode"] == "latest_n" and not policy.get("_latest_n_explicit"):
+        policy["latest_n"] = max(1, int(limit))
+    fetch_limit = policy["latest_n"] if policy["mode"] == "latest_n" else max(1, int(policy.get("daily_index_limit") or 1000))
+    cutoff = collection_cutoff_ts(policy)
+    hit_history_boundary = False
+
+    def in_scope(d):
+        nonlocal hit_history_boundary
+        stamp = timestamp_to_epoch(_item_timestamp(d))
+        if cutoff is not None and stamp is not None and stamp < cutoff:
+            hit_history_boundary = True
+            return False
+        return True
+
     try:
-        items = dy_ad.sync_favorites(kind=kind, limit=limit, log=log, interactive=interactive)
+        items = dy_ad.sync_favorites(
+            kind=kind, limit=fetch_limit, log=log, interactive=interactive,
+            should_stop=lambda: hit_history_boundary, item_filter=in_scope,
+        )
     except vdy.NotLoggedIn as e:
         store.update_channel_health(ch_key, "login_required", str(e))
         return {"state": "login_required", "message": str(e), "new": 0}
+    items = apply_deep_read_budget(items, policy=policy)
     ad = dy_ad.DouyinAdapter()
     new_cnt = skipped = 0
     failed = []
@@ -145,22 +466,52 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
                 new_cnt += 1
         except Exception as e:
             failed.append(f"{aid}:{e}")
-    stats = {"total": len(items), "new": new_cnt, "skipped": skipped, "failed": len(failed)}
+    stats = {
+        "total": len(items), "new": new_cnt, "skipped": skipped, "failed": len(failed),
+        "collection_mode": policy["mode"], "cutoff_reached": hit_history_boundary,
+    }
     store.update_channel_health(ch_key, "ok", f"读取 {len(items)} 条，新增脱水 {new_cnt} 条", stats)
     return stats
 
 
 def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
                    interactive: bool = False, log=print) -> dict:
+    policy = resolve_collection_policy(channel="douyin_dm")
+    if policy["mode"] == "latest_n" and not policy.get("_latest_n_explicit"):
+        policy["latest_n"] = max(1, int(limit))
+    fetch_limit = policy["latest_n"] if policy["mode"] == "latest_n" else max(1, int(policy.get("daily_index_limit") or 1000))
     try:
-        ids = dy_ad.fetch_dm_shares(limit=limit, log=log, title_hint=title_hint, interactive=interactive)
+        items = dy_ad.fetch_dm_share_items(limit=fetch_limit, log=log, title_hint=title_hint, interactive=interactive)
     except vdy.NotLoggedIn as e:
         store.update_channel_health("douyin_dm", "login_required", str(e))
         return {"state": "login_required", "message": str(e), "new": 0}
-    todo = [i for i in ids if not pipeline.would_skip(i, store=store)]
-    res = pipeline.ingest_batch(todo, store=store, source="douyin_dm", interactive=interactive, log=log)
-    stats = {"total": len(ids), "new": len(res["ok"]), "skipped": len(ids) - len(todo)}
-    store.update_channel_health("douyin_dm", "ok", f"私信提取 {len(ids)} 条，新收录 {len(res['ok'])} 条", stats)
+    items = apply_collection_policy(items, policy=policy)
+    items = apply_deep_read_budget(items, policy=policy)
+    ad = dy_ad.DouyinAdapter()
+    ok, failed, skipped = [], [], 0
+    for item in items:
+        aid = str(item.get("aweme_id") or "")
+        if not aid:
+            continue
+        if pipeline.would_skip(aid, store=store):
+            skipped += 1
+            continue
+        try:
+            fr = ad.fetch(aid, log=log, interactive=interactive)
+            fr.extra.update(item)
+            fr.extra["source_channel"] = "douyin_dm"
+            rec = pipeline.process_fetch_result(fr, store=store, source="douyin_dm", log=log)
+            if rec.status == "failed":
+                failed.append(aid)
+            else:
+                ok.append(rec)
+        except Exception as exc:
+            failed.append(f"{aid}:{exc}")
+    stats = {
+        "total": len(items), "new": len(ok), "skipped": skipped, "failed": len(failed),
+        "collection_mode": policy["mode"],
+    }
+    store.update_channel_health("douyin_dm", "ok", f"私信提取 {len(items)} 条，新收录 {len(ok)} 条", stats)
     return stats
 
 
