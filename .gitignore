@@ -12,3 +12,4 @@ desktop-tauri/src-tauri/resources/app/
 *.exe
 *.msi
 *.key
+dist/
