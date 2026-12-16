@@ -8,6 +8,36 @@ use std::sync::{
     Arc, Mutex,
 };
 use tauri::{Emitter, Manager};
+use tauri_plugin_updater::UpdaterExt;
+
+async fn check_and_install_update(app: &tauri::AppHandle) -> Result<Option<String>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let version = update.version.clone();
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Some(version))
+}
+
+#[tauri::command]
+async fn check_app_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    check_and_install_update(&app).await
+}
+
+fn spawn_silent_auto_update(app: tauri::AppHandle) {
+    // Delay on a dedicated thread so neither first paint nor an async runtime worker is blocked.
+    let _worker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        let _task = tauri::async_runtime::spawn(async move {
+            // Offline hosts, missing releases and rejected updates are intentionally silent.
+            let _ = check_and_install_update(&app).await;
+        });
+    });
+}
 
 #[tauri::command]
 fn get_backend_url(s: tauri::State<'_, Arc<Mutex<backend::Backend>>>) -> Option<String> {
@@ -199,7 +229,8 @@ pub fn run() {
             get_backend_url,
             get_backend_status,
             retry_backend_start,
-            open_log_folder
+            open_log_folder,
+            check_app_update
         ])
         .on_window_event(move |w, e| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
@@ -211,6 +242,7 @@ pub fn run() {
         })
         .setup(move |app| {
             tray::setup(app.handle())?;
+            spawn_silent_auto_update(app.handle().clone());
             if std::env::args().any(|a| a.eq_ignore_ascii_case("--tray-only")) {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -226,6 +258,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .run(tauri::generate_context!())
         .expect("tauri run failed");
 }

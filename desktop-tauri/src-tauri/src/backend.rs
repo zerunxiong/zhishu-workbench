@@ -184,25 +184,38 @@ impl Backend {
     }
 }
 
-fn resolve_python(root: &Path) -> PathBuf {
-    let mut candidates = Vec::with_capacity(4);
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("python/python.exe"));
-        }
+fn python_candidates(
+    root: &Path,
+    exe: Option<&Path>,
+    configured: Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::with_capacity(5);
+    if let Some(dir) = exe.and_then(Path::parent) {
+        candidates.push(dir.join("resources/python/python.exe"));
+        candidates.push(dir.join("python/python.exe"));
     }
     candidates.push(root.join("python/python.exe"));
-    if let Some(env_py) = std::env::var_os("ZHISHU_PYTHON") {
-        let p = PathBuf::from(env_py);
-        if !p.as_os_str().is_empty() {
-            candidates.push(p);
-        }
+    if let Some(value) = configured.filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(value));
     }
-    candidates.push(PathBuf::from(r"D:\APP\DouyinFavStudy\python\python.exe"));
     candidates
+}
+
+fn resolve_python_from(
+    root: &Path,
+    exe: Option<&Path>,
+    configured: Option<std::ffi::OsString>,
+) -> PathBuf {
+    python_candidates(root, exe, configured)
         .into_iter()
         .find(|p| p.is_file())
+        // Let Command resolve python.exe through PATH when no bundled/override runtime exists.
         .unwrap_or_else(|| PathBuf::from("python.exe"))
+}
+
+fn resolve_python(root: &Path) -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    resolve_python_from(root, exe.as_deref(), std::env::var_os("ZHISHU_PYTHON"))
 }
 
 pub fn validate_handshake(raw: &str, pid: u32) -> Option<u16> {
@@ -226,26 +239,88 @@ pub fn validate_ping(body: &[u8], pid: u32, port: u16) -> bool {
         && v["port"].as_u64() == Some(port as u64)
 }
 
-pub fn root_dir() -> PathBuf {
-    if let Some(v) = std::env::var_os("KHUB_ROOT_DIR") {
-        return v.into();
+fn root_dir_from(
+    configured: Option<std::ffi::OsString>,
+    exe: Option<&Path>,
+    fallback: PathBuf,
+) -> PathBuf {
+    if let Some(value) = configured.filter(|v| !v.is_empty()) {
+        return PathBuf::from(value);
     }
-    if let Ok(mut p) = std::env::current_exe() {
-        loop {
-            if p.join("khub_main.py").exists() {
-                return p;
+
+    if let Some(dir) = exe.and_then(Path::parent) {
+        for candidate in [
+            dir.join("resources/app"),
+            dir.join("app"),
+            dir.to_path_buf(),
+        ] {
+            if candidate.join("khub_main.py").is_file() {
+                return candidate;
             }
-            if !p.pop() {
-                break;
+        }
+
+        for ancestor in dir.ancestors() {
+            if ancestor.join("khub_main.py").is_file() {
+                return ancestor.to_path_buf();
             }
         }
     }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    fallback
+}
+
+pub fn root_dir() -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    let fallback = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    root_dir_from(
+        std::env::var_os("KHUB_ROOT_DIR"),
+        exe.as_deref(),
+        fallback,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        ffi::OsString,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    static TEST_DIR_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock after epoch")
+                .as_nanos();
+            let sequence = TEST_DIR_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "zhishu-backend-{label}-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).expect("create test directory");
+            Self(path)
+        }
+
+        fn join(&self, path: &str) -> PathBuf {
+            self.0.join(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn touch(path: &Path) {
+        fs::create_dir_all(path.parent().expect("file parent")).expect("create file parent");
+        fs::write(path, []).expect("create test file");
+    }
 
     #[test]
     fn endpoint_snapshot_reflects_port_state() {
@@ -309,5 +384,101 @@ mod tests {
 
         // Malformed JSON
         assert!(!validate_ping(b"invalid", 4321, 54321));
+    }
+
+    #[test]
+    fn root_dir_prefers_explicit_override() {
+        let temp = TestDir::new("root-override");
+        let configured = temp.join("configured-root");
+        let exe = temp.join("install/zhishu-desktop.exe");
+        let fallback = temp.join("fallback");
+        let resolved = root_dir_from(
+            Some(configured.clone().into_os_string()),
+            Some(&exe),
+            fallback,
+        );
+        assert_eq!(resolved, configured);
+    }
+
+    #[test]
+    fn root_dir_finds_packaged_resource_layouts_in_priority_order() {
+        let temp = TestDir::new("packaged-root");
+        let exe = temp.join("install/zhishu-desktop.exe");
+        let resources_app = temp.join("install/resources/app");
+        let sibling_app = temp.join("install/app");
+        let exe_dir = temp.join("install");
+        touch(&resources_app.join("khub_main.py"));
+        touch(&sibling_app.join("khub_main.py"));
+        touch(&exe_dir.join("khub_main.py"));
+
+        assert_eq!(
+            root_dir_from(None, Some(&exe), temp.join("fallback")),
+            resources_app
+        );
+        fs::remove_file(resources_app.join("khub_main.py")).expect("remove first candidate");
+        assert_eq!(
+            root_dir_from(None, Some(&exe), temp.join("fallback")),
+            sibling_app
+        );
+        fs::remove_file(sibling_app.join("khub_main.py")).expect("remove second candidate");
+        assert_eq!(
+            root_dir_from(None, Some(&exe), temp.join("fallback")),
+            exe_dir
+        );
+    }
+
+    #[test]
+    fn root_dir_walks_ancestors_for_development_builds() {
+        let temp = TestDir::new("development-root");
+        let project = temp.join("project");
+        let exe = project.join("desktop-tauri/src-tauri/target/debug/zhishu-desktop.exe");
+        touch(&project.join("khub_main.py"));
+        assert_eq!(
+            root_dir_from(None, Some(&exe), temp.join("fallback")),
+            project
+        );
+    }
+
+    #[test]
+    fn python_resolution_prefers_bundled_runtimes_then_override_then_path() {
+        let temp = TestDir::new("python-resolution");
+        let exe = temp.join("install/zhishu-desktop.exe");
+        let root = temp.join("source");
+        let resources_python = temp.join("install/resources/python/python.exe");
+        let sibling_python = temp.join("install/python/python.exe");
+        let root_python = root.join("python/python.exe");
+        let configured = temp.join("override/python.exe");
+        touch(&resources_python);
+        touch(&sibling_python);
+        touch(&root_python);
+        touch(&configured);
+
+        assert_eq!(
+            resolve_python_from(
+                &root,
+                Some(&exe),
+                Some(configured.clone().into_os_string()),
+            ),
+            resources_python
+        );
+        fs::remove_file(&resources_python).expect("remove resources runtime");
+        assert_eq!(
+            resolve_python_from(&root, Some(&exe), Some(configured.clone().into_os_string())),
+            sibling_python
+        );
+        fs::remove_file(&sibling_python).expect("remove sibling runtime");
+        assert_eq!(
+            resolve_python_from(&root, Some(&exe), Some(configured.clone().into_os_string())),
+            root_python
+        );
+        fs::remove_file(&root_python).expect("remove root runtime");
+        assert_eq!(
+            resolve_python_from(&root, Some(&exe), Some(configured.clone().into_os_string())),
+            configured
+        );
+        assert_eq!(
+            resolve_python_from(&root, Some(&exe), Some(OsString::new())),
+            PathBuf::from("python.exe")
+        );
     }
 }

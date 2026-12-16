@@ -86,7 +86,7 @@ class ClipboardSyncTests(unittest.TestCase):
         for ephem in [
             ("好", "text"),
             ("明天吃什么", "text"),
-            (r"C:\Users\xzr\Documents\notes.txt", "text"),
+            (r"C:\Users\user\Documents\notes.txt", "text"),
             ("git status --short", "text"),
             ("http://127.0.0.1:18790/#/overview", "url"),
             ("const x = 42;", "code"),

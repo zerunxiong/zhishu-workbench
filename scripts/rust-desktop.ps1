@@ -1,6 +1,9 @@
 param(
     [ValidateSet("doctor", "sync-icons", "check", "test", "build", "bundle", "run")]
-    [string]$Action = "doctor"
+    [string]$Action = "doctor",
+    [string]$PythonVersion = "3.12.10",
+    [switch]$WithPortablePython,
+    [switch]$SkipDependencies
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +14,7 @@ function Resolve-ZhishuPython {
     $candidates = @()
     if ($env:ZHISHU_PYTHON) { $candidates += $env:ZHISHU_PYTHON }
     $candidates += (Join-Path $root "python\python.exe")
-    $candidates += "D:\APP\DouyinFavStudy\python\python.exe"
+    $candidates += (Join-Path $root "desktop-tauri\src-tauri\resources\python\python.exe")
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c)) { return $c }
     }
@@ -52,7 +55,14 @@ try {
         "check"  { cargo check }
         "test"   { cargo test }
         "build"  { cargo build --release }
-        "bundle" { cargo tauri build }
+        "bundle" {
+            if ($WithPortablePython) {
+                $bundleArgs = @("-PythonVersion", $PythonVersion)
+                if ($SkipDependencies) { $bundleArgs += "-SkipDependencies" }
+                & (Join-Path $root "scripts\bundle-portable-python.ps1") @bundleArgs
+            }
+            cargo tauri build
+        }
         "run"    { cargo tauri dev }
     }
 } finally {

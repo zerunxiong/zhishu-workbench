@@ -16,7 +16,7 @@
 | 版本 | ✅ | `21.0.6`（JetBrains Runtime `JBR-21.0.6+9-631.42-jcef`） |
 | `JAVA_HOME` | ✅ 已配 | `D:\APP\tools\jdk-21` |
 | Node.js | ✅ 已装（备用） | `v26.13.0` |
-| Python | ✅ 已装（备用） | `D:\APP\DouyinFavStudy\python\python.exe`（3.12.10） |
+| Python | ✅ 已装（备用） | 3.12.10（通过 `ZHISHU_PYTHON` 指定，不依赖个人绝对路径） |
 | Android Studio / SDK / adb | ❌ 尚未装 | 按下方第一、二节装 |
 
 > **重要**：Android Studio 自带的 JDK 就是 JetBrains Runtime，和你本机这套同源，二者不冲突。你不需要把 Studio 的 `jbr` 换掉，也不需要再下 Oracle JDK。保持 `JAVA_HOME` 指向 `D:\APP\tools\jdk-21` 即可。

@@ -24,7 +24,11 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
+    "resources": {
+      "resources/": ""
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,6 +39,17 @@
       "nsis": {
         "languages": ["SimpChinese"],
         "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQyOEQ2NUNDQjQ2NzU3NTAKUldSUVYyZTB6R1dOMG5aa1piQ3prSHRsMXZFUm9XZ0cycS9hRldueTNpVjBINnBFUndaN0VNUjEK",
+      "endpoints": [
+        "https://github.com/zerunxiong/zhishu-workbench/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
