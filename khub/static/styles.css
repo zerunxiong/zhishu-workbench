@@ -2158,3 +2158,88 @@ button.is-busy::before {
 .skel-foot { justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--border); margin-top: 2px; }
 .skel-tax-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
 .hero-status-skel { gap: 12px; }
+
+/* ============================== V2.1 总装挂接微调样式 ============================== */
+.brand-chip.brand-chip-v21 {
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow: visible;
+}
+.brand-chip.brand-chip-v21 svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.tax-cat-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.tax-row.active .tax-cat-ic {
+  color: var(--brand);
+}
+.ov-headline-slot {
+  width: 100%;
+}
+.ov-partition-slot {
+  width: 100%;
+}
+.card-dy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  border: 0.5px solid var(--border);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: var(--fw-med);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.card-intent-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--brand) 7%, var(--bg-inset));
+  border-left: 2px solid var(--brand);
+  font-size: 12px;
+  color: var(--text-1);
+  line-height: 1.45;
+}
+.card-intent-tag {
+  font-size: 11px;
+  font-weight: var(--fw-semi);
+  color: var(--brand);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.card-intent-txt {
+  min-width: 0;
+  word-break: break-word;
+}
+.btn-block-perm {
+  font-size: 11px;
+  color: var(--text-3);
+  padding: 2px 7px;
+  min-height: 24px;
+}
+.btn-block-perm:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: var(--danger-soft);
+}
+.dlg-recycle-card {
+  padding: 16px;
+}
+.cruise-brief-body {
+  max-height: 68vh;
+  overflow: auto;
+}

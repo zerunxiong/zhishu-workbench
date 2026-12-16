@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import socketserver
 import subprocess
@@ -23,7 +24,9 @@ from . import (
     clipboard_sync,
     cloud_sync,
     config,
+    cruise,
     dehydrator,
+    distiller,
     licensing,
     media_frames,
     pairing,
@@ -31,6 +34,7 @@ from . import (
     secretary,
     settings_schema,
     taxonomy,
+    user_profile,
     weaver,
     workbench,
 )
@@ -39,6 +43,7 @@ from .adapters import facebook as fb_ad
 from .adapters import social_login
 from .adapters import x_twitter as x_ad
 from .adapters import youtube_enhanced as yt_enh
+from .risk_guard import RiskGuard
 from .store import Store
 from .triage import TriageStore
 from .vendor import bili as vbili
@@ -120,6 +125,55 @@ def close_all_stores():
             setattr(_tl, attr, None)
 
 
+def _extract_intent_text(extra: dict) -> str:
+    if not isinstance(extra, dict):
+        return ""
+    val = extra.get("user_intent")
+    if isinstance(val, dict):
+        return str(val.get("latest") or val.get("text") or val.get("note") or "").strip()
+    if isinstance(val, list):
+        return " ".join(str(x).strip() for x in val if str(x).strip())
+    if isinstance(val, str):
+        return val.strip()
+    return str(extra.get("share_intent") or extra.get("share_note") or "").strip()
+
+
+def _export_skill_markdown(bp: dict) -> str:
+    fn = getattr(distiller, "export_skill_markdown", None)
+    if callable(fn):
+        return str(fn(bp))
+    scope = str(bp.get("scope_label") or "zhishu-blueprint").strip() or "zhishu-blueprint"
+    slug = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "-", scope.lower()).strip("-") or "zhishu-blueprint"
+    goal = str(bp.get("user_goal") or scope).strip()
+    body = str(bp.get("markdown") or "").strip()
+    if not body and hasattr(distiller, "_render_markdown"):
+        try:
+            body = distiller._render_markdown(bp).strip()
+        except Exception:
+            body = ""
+    frontmatter = [
+        "---",
+        f"name: {slug}",
+        f"description: {json.dumps(goal, ensure_ascii=False)}",
+        "generated_by: Zhishu Knowledge Studio V2.1 (Fuxi Distiller)",
+        f"provider: {bp.get('provider') or 'local_structured'}",
+        f"source_count: {len(bp.get('citations') or [])}",
+        "---",
+        "",
+    ]
+    return "\n".join(frontmatter) + (body or f"# {scope}\n") + "\n"
+
+
+def _list_sync_checkpoints(st: Store) -> list[dict]:
+    try:
+        rows = st.con.execute(
+            "SELECT * FROM sync_checkpoints ORDER BY updated_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
 def _enrich_record_dict(rd: dict) -> dict:
     extra = rd.get("extra") if isinstance(rd.get("extra"), dict) else {}
     crumb = extra.get("source_breadcrumb")
@@ -132,6 +186,31 @@ def _enrich_record_dict(rd: dict) -> dict:
     rd["source_breadcrumb"] = crumb
     rd["keyframes"] = extra.get("keyframes") or []
     rd["vault_images"] = extra.get("vault_images") or []
+    rd["user_intent"] = _extract_intent_text(extra)
+    threads = (
+        extra.get("comments_threads")
+        or extra.get("comment_threads")
+        or extra.get("hot_comments")
+        or extra.get("comments")
+        or []
+    )
+    rd["hot_comments"] = threads
+    rd["comment_threads"] = threads
+    rd["sub_channel"] = str(extra.get("sub_channel") or extra.get("source_channel") or rd.get("source") or "")
+    rd["dm_contact"] = str(
+        extra.get("dm_contact")
+        or extra.get("sender_name")
+        or extra.get("contact_name")
+        or extra.get("sender")
+        or ""
+    ).strip()
+    rd["published_at"] = str(
+        extra.get("published_at")
+        or extra.get("collected_at")
+        or extra.get("dm_time")
+        or rd.get("created_at")
+        or ""
+    )
     return rd
 
 
@@ -612,6 +691,87 @@ class KHubHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("X-Zhishu-Token", "")
         if _actual_lan_access:
             path = self.path.split("?", 1)[0]
+            if path == "/api/records/block":
+                rid = str(body.get("record_id") or "").strip()
+                if not rid:
+                    return self._send_json({"ok": False, "error": "缺少 record_id"}, 400)
+                reason = str(body.get("reason") or "user_dismissed").strip() or "user_dismissed"
+                ok = st.block_record(rid, reason=reason)
+                return self._send_json({"ok": ok, "record_id": rid})
+
+            if path == "/api/records/unblock":
+                rid = str(body.get("record_id") or "").strip()
+                if not rid:
+                    return self._send_json({"ok": False, "error": "缺少 record_id"}, 400)
+                ok = st.unblock_record(rid)
+                return self._send_json({"ok": ok, "record_id": rid})
+
+            if path == "/api/distill/blueprint":
+                raw_ids = body.get("record_ids")
+                platform = str(body.get("platform") or "").strip()
+                source_channel = str(body.get("source_channel") or "").strip()
+                category = str(body.get("category") or body.get("sector") or "").strip()
+                author = str(body.get("author") or "").strip()
+                user_goal = str(body.get("user_goal") or body.get("goal") or "").strip()
+                records_for_distill: list[dict] = []
+                if isinstance(raw_ids, list) and raw_ids:
+                    for rid in raw_ids:
+                        rec = st.get(str(rid).strip(), with_segments=False)
+                        if rec:
+                            records_for_distill.append(_enrich_record_dict(rec.to_dict(include_transcript=False)))
+                else:
+                    scoped = st.list_records_by_scope(
+                        platform=platform,
+                        source_channel=source_channel,
+                        category=category,
+                        author=author,
+                        limit=max(1, min(50, int(body.get("limit") or 20))),
+                    )
+                    records_for_distill = [_enrich_record_dict(x) for x in scoped]
+                if not records_for_distill:
+                    return self._send_json({"ok": False, "error": "未找到可用于蒸馏的知识记录"}, 400)
+                scope_label = str(body.get("scope_label") or "").strip()
+                if not scope_label:
+                    parts = [p for p in (platform, category, author) if p]
+                    scope_label = " · ".join(parts) if parts else f"精选 {len(records_for_distill)} 条跨视频实践"
+                bp = distiller.distill_practice_blueprint(
+                    records_for_distill,
+                    scope_label=scope_label,
+                    user_goal=user_goal,
+                )
+                skill_md = _export_skill_markdown(bp)
+                saved = st.save_blueprint(
+                    title=f"{scope_label}｜综合实际实践方案",
+                    scope={
+                        "platform": platform,
+                        "source_channel": source_channel,
+                        "category": category,
+                        "author": author,
+                        "scope_label": scope_label,
+                        "user_goal": user_goal,
+                    },
+                    record_ids=[r["record_id"] for r in records_for_distill],
+                    markdown=bp.get("markdown") or "",
+                    payload={**bp, "skill_markdown": skill_md},
+                )
+                return self._send_json({
+                    "ok": True,
+                    "id": saved["id"] if saved else "",
+                    "blueprint": saved,
+                    "result": bp,
+                    "skill_markdown": skill_md,
+                })
+
+            if path == "/api/risk/resume":
+                guard = RiskGuard(st)
+                guard.clear_circuit_breaker()
+                status_data = guard.status()
+                return self._send_json({
+                    "ok": True,
+                    **status_data,
+                    "risk": status_data,
+                })
+
             if path == "/api/shutdown":
                 return hmac.compare_digest(supplied, _ipc_token) and self.client_address[0] in ("127.0.0.1", "::1")
             return True
@@ -630,8 +790,18 @@ class KHubHandler(BaseHTTPRequestHandler):
             return self._send_file(STATIC_DIR / "index.html", "text/html; charset=utf-8")
         if path == "/static/styles.css":
             return self._send_file(STATIC_DIR / "styles.css", "text/css; charset=utf-8")
+        if path == "/static/tour.css":
+            return self._send_file(STATIC_DIR / "tour.css", "text/css; charset=utf-8")
+        if path == "/static/v21_views.css":
+            return self._send_file(STATIC_DIR / "v21_views.css", "text/css; charset=utf-8")
         if path == "/static/app.js":
             return self._send_file(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
+        if path == "/static/brand_icons.js":
+            return self._send_file(STATIC_DIR / "brand_icons.js", "application/javascript; charset=utf-8")
+        if path == "/static/tour.js":
+            return self._send_file(STATIC_DIR / "tour.js", "application/javascript; charset=utf-8")
+        if path == "/static/v21_views.js":
+            return self._send_file(STATIC_DIR / "v21_views.js", "application/javascript; charset=utf-8")
         if path == "/static/brand-icon.svg":
             return self._send_file(STATIC_DIR / "brand-icon.svg", "image/svg+xml; charset=utf-8")
         if path == "/favicon.ico":
@@ -942,6 +1112,83 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "tiez_db_path": str(clip_cfg.get("tiez_db_path") or ""),
                         "ignored_domains": list(clip_cfg.get("ignored_domains") or []),
                     },
+                })
+
+            if path == "/api/records/blocked":
+                limit = max(1, min(500, int(q1("limit", "100") or 100)))
+                items = st.list_blocked(limit=limit)
+                return self._send_json({"ok": True, "items": items, "count": len(items)})
+
+            if path == "/api/authors":
+                plat = (q1("platform", "") or "").strip()
+                cat = (q1("category", "") or "").strip()
+                limit = max(1, min(500, int(q1("limit", "100") or 100)))
+                with_records = q1("with_records", "0") in ("1", "true", "yes")
+                authors = st.list_authors(platform=plat, category=cat, limit=limit)
+                if with_records:
+                    scoped = st.list_records_by_scope(platform=plat, category=cat, limit=500)
+                    by_key: dict[tuple[str, str, str], list[dict]] = {}
+                    for item in scoped:
+                        k = (
+                            str(item.get("author") or ""),
+                            str(item.get("platform") or ""),
+                            str(item.get("category") or ""),
+                        )
+                        by_key.setdefault(k, []).append(_enrich_record_dict(item))
+                    for a in authors:
+                        k = (
+                            str(a.get("author") or ""),
+                            str(a.get("platform") or ""),
+                            str(a.get("category") or ""),
+                        )
+                        a["records"] = by_key.get(k, [])
+                return self._send_json({"ok": True, "items": authors, "count": len(authors)})
+
+            if path == "/api/blueprints":
+                limit = max(1, min(200, int(q1("limit", "30") or 30)))
+                items = st.list_blueprints(limit=limit)
+                return self._send_json({"ok": True, "items": items, "count": len(items)})
+
+            if path == "/api/profile":
+                refresh = q1("refresh", "0") in ("1", "true", "yes")
+                use_llm = q1("use_llm", "0") in ("1", "true", "yes")
+                recent_days = max(1, min(365, int(q1("recent_days", "30") or 30)))
+                cached = None if (refresh or use_llm) else user_profile.load_cached_user_profile(st)
+                if cached is None:
+                    prof = user_profile.build_user_profile(
+                        st,
+                        recent_days=recent_days,
+                        use_llm=use_llm,
+                    )
+                    user_profile.save_user_profile(st, prof)
+                    from_cache = False
+                else:
+                    prof = cached
+                    from_cache = True
+                return self._send_json({**prof, "ok": True, "cached": from_cache})
+
+            if path == "/api/risk/status":
+                guard = RiskGuard(st)
+                status_data = guard.status()
+                checkpoints = _list_sync_checkpoints(st)
+                return self._send_json({
+                    "ok": True,
+                    **status_data,
+                    "risk": status_data,
+                    "checkpoints": checkpoints,
+                })
+
+            if path == "/api/cruise/briefing":
+                date_str = (q1("date", "") or "").strip()
+                limit = max(1, min(500, int(q1("limit", "100") or 100)))
+                rows = st.list_records(exclude_low=True, vocab_mode="exclude", limit=limit)
+                recs = [_enrich_record_dict(r.to_dict(include_transcript=False)) for r in rows]
+                md = cruise.generate_daily_briefing_markdown(recs, date_str=date_str)
+                return self._send_json({
+                    "ok": True,
+                    "date": date_str or time.strftime("%Y-%m-%d"),
+                    "record_count": len(recs),
+                    "markdown": md,
                 })
 
             self._send_json({"error": f"未知路径 {path}"}, 404)
@@ -1287,7 +1534,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                 # 若前端没改密码框（传空或不传），保留原 api_key
                 if "llm_api_key" in body and not str(body["llm_api_key"]).strip():
                     body.pop("llm_api_key")
-                custom_part = {k: v for k, v in body.items() if k in settings_schema.CUSTOM_SETTINGS_SCHEMA}
+                custom_part = {k: v for k, v in body.items() if k in settings_schema.SETTINGS_PATCH_SCHEMA}
                 if custom_part:
                     clean_custom, errs = settings_schema.validate_settings_patch(custom_part)
                     fatal = [e for e in errs if "clipped to" not in e]
@@ -1535,6 +1782,87 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if sys.platform == "win32" and target.exists():
                     os.startfile(str(target))
                 return self._send_json({"ok": True})
+
+            if path == "/api/records/block":
+                rid = str(body.get("record_id") or "").strip()
+                if not rid:
+                    return self._send_json({"ok": False, "error": "缺少 record_id"}, 400)
+                reason = str(body.get("reason") or "user_dismissed").strip() or "user_dismissed"
+                ok = st.block_record(rid, reason=reason)
+                return self._send_json({"ok": ok, "record_id": rid})
+
+            if path == "/api/records/unblock":
+                rid = str(body.get("record_id") or "").strip()
+                if not rid:
+                    return self._send_json({"ok": False, "error": "缺少 record_id"}, 400)
+                ok = st.unblock_record(rid)
+                return self._send_json({"ok": ok, "record_id": rid})
+
+            if path == "/api/distill/blueprint":
+                raw_ids = body.get("record_ids")
+                platform = str(body.get("platform") or "").strip()
+                source_channel = str(body.get("source_channel") or "").strip()
+                category = str(body.get("category") or body.get("sector") or "").strip()
+                author = str(body.get("author") or "").strip()
+                user_goal = str(body.get("user_goal") or body.get("goal") or "").strip()
+                records_for_distill: list[dict] = []
+                if isinstance(raw_ids, list) and raw_ids:
+                    for rid in raw_ids:
+                        rec = st.get(str(rid).strip(), with_segments=False)
+                        if rec:
+                            records_for_distill.append(_enrich_record_dict(rec.to_dict(include_transcript=False)))
+                else:
+                    scoped = st.list_records_by_scope(
+                        platform=platform,
+                        source_channel=source_channel,
+                        category=category,
+                        author=author,
+                        limit=max(1, min(50, int(body.get("limit") or 20))),
+                    )
+                    records_for_distill = [_enrich_record_dict(x) for x in scoped]
+                if not records_for_distill:
+                    return self._send_json({"ok": False, "error": "未找到可用于蒸馏的知识记录"}, 400)
+                scope_label = str(body.get("scope_label") or "").strip()
+                if not scope_label:
+                    parts = [p for p in (platform, category, author) if p]
+                    scope_label = " · ".join(parts) if parts else f"精选 {len(records_for_distill)} 条跨视频实践"
+                bp = distiller.distill_practice_blueprint(
+                    records_for_distill,
+                    scope_label=scope_label,
+                    user_goal=user_goal,
+                )
+                skill_md = _export_skill_markdown(bp)
+                saved = st.save_blueprint(
+                    title=f"{scope_label}｜综合实际实践方案",
+                    scope={
+                        "platform": platform,
+                        "source_channel": source_channel,
+                        "category": category,
+                        "author": author,
+                        "scope_label": scope_label,
+                        "user_goal": user_goal,
+                    },
+                    record_ids=[r["record_id"] for r in records_for_distill],
+                    markdown=bp.get("markdown") or "",
+                    payload={**bp, "skill_markdown": skill_md},
+                )
+                return self._send_json({
+                    "ok": True,
+                    "id": saved["id"] if saved else "",
+                    "blueprint": saved,
+                    "result": bp,
+                    "skill_markdown": skill_md,
+                })
+
+            if path == "/api/risk/resume":
+                guard = RiskGuard(st)
+                guard.clear_circuit_breaker()
+                status_data = guard.status()
+                return self._send_json({
+                    "ok": True,
+                    **status_data,
+                    "risk": status_data,
+                })
 
             if path == "/api/shutdown":
                 self._send_json({"ok": True, "shutting_down": True})
