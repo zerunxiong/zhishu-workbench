@@ -5,6 +5,8 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
+import uuid
 from pathlib import Path
 
 from . import config
@@ -121,6 +123,39 @@ CREATE TABLE IF NOT EXISTS meta (
   k TEXT PRIMARY KEY,
   v TEXT
 );
+
+CREATE TABLE IF NOT EXISTS ignored_records (
+  record_id TEXT PRIMARY KEY,
+  platform TEXT,
+  title TEXT,
+  author TEXT,
+  reason TEXT,
+  blocked_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS practice_blueprints (
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  scope_json TEXT,
+  record_ids_json TEXT,
+  markdown TEXT,
+  payload_json TEXT,
+  created_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_blueprints_created ON practice_blueprints(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS sync_checkpoints (
+  scope_key TEXT PRIMARY KEY,
+  cursor TEXT,
+  oldest_ts REAL,
+  scanned_count INTEGER,
+  added_count INTEGER,
+  skipped_count INTEGER,
+  status TEXT,
+  pause_reason TEXT,
+  updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_records_scope ON records(platform, category, author, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS gtd_areas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -404,6 +439,8 @@ class Store:
         gcols = {r[1] for r in self.con.execute("PRAGMA table_info(gtd_tasks)")}
         if gcols and "energy_level" not in gcols:
             self.con.execute("ALTER TABLE gtd_tasks ADD COLUMN energy_level TEXT DEFAULT 'medium'")
+        # Reserved for the V2.2 algorithm profile; never overwrite a caller's value.
+        self.con.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('v22_algo_profile', '{}')")
 
     def _init_fts(self):
         row = self.con.execute(
@@ -563,12 +600,21 @@ class Store:
 
     # ---------------------------------------------------------- Record CRUD
     def upsert(self, rec: Record, segments: list[Segment] | None = None, write_md: bool = True) -> Record:
+        with _lock:
+            if self.con.execute(
+                "SELECT 1 FROM ignored_records WHERE record_id=?", (rec.record_id,)
+            ).fetchone():
+                return rec
         if segments is not None:
             rec.segments = segments
         rec.updated_at = now_iso()
         if write_md:
             rec.md_path = str(self._write_markdown_file(rec))
         with _lock:
+            if self.con.execute(
+                "SELECT 1 FROM ignored_records WHERE record_id=?", (rec.record_id,)
+            ).fetchone():
+                return rec
             self.con.execute(
                 f"INSERT OR REPLACE INTO records({RECORD_COLS}) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -732,6 +778,264 @@ class Store:
     def get(self, record_id: str, with_segments: bool = True) -> Record | None:
         r = self.con.execute("SELECT * FROM records WHERE record_id=?", (record_id,)).fetchone()
         return self._row_to_record(r, with_segments=with_segments) if r else None
+
+    # ---------------------------------------------------------- V2.1 永久剔除 / 来源索引
+    def block_record(self, record_id: str, reason: str = "user_dismissed") -> bool:
+        """永久剔除一条记录；后续 upsert 会在写文件和写库前拒绝复录。"""
+        rid = (record_id or "").strip()
+        if not rid:
+            return False
+        with _lock, self.con:
+            row = self.con.execute(
+                "SELECT platform,title,author FROM records WHERE record_id=?", (rid,)
+            ).fetchone()
+            self.con.execute(
+                "INSERT OR IGNORE INTO ignored_records(record_id,platform,title,author,reason,blocked_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    rid,
+                    row["platform"] if row else "",
+                    row["title"] if row else "",
+                    row["author"] if row else "",
+                    reason or "user_dismissed",
+                    time.time(),
+                ),
+            )
+            for table in ("records", "segments", "fts_records"):
+                self.con.execute(f"DELETE FROM {table} WHERE record_id=?", (rid,))
+        return True
+
+    def is_blocked(self, record_id: str) -> bool:
+        if not record_id:
+            return False
+        return self.con.execute(
+            "SELECT 1 FROM ignored_records WHERE record_id=?", (record_id,)
+        ).fetchone() is not None
+
+    def list_blocked(self, limit: int = 100) -> list[dict]:
+        return [
+            dict(row)
+            for row in self.con.execute(
+                "SELECT * FROM ignored_records ORDER BY blocked_at DESC LIMIT ?", (max(0, int(limit)),)
+            )
+        ]
+
+    def unblock_record(self, record_id: str) -> bool:
+        with _lock, self.con:
+            cur = self.con.execute("DELETE FROM ignored_records WHERE record_id=?", (record_id,))
+        return cur.rowcount > 0
+
+    def append_user_intent(
+        self,
+        record_id: str,
+        text: str,
+        *,
+        source: str = "manual",
+        msg_id: str = "",
+        ambiguous: bool = False,
+        ts: float | None = None,
+    ) -> dict | None:
+        """追加重复分享携带的用户意图，同一 text + msg_id 只保留一次。"""
+        with _lock, self.con:
+            row = self.con.execute(
+                "SELECT extra_json FROM records WHERE record_id=?", (record_id,)
+            ).fetchone()
+            if not row:
+                return None
+            try:
+                extra = json.loads(row["extra_json"] or "{}")
+            except (TypeError, ValueError):
+                extra = {}
+            old = extra.get("user_intent") or {}
+            if isinstance(old, dict):
+                events = old.get("events") if isinstance(old.get("events"), list) else []
+                latest = old.get("latest")
+            else:
+                events, latest = [], old
+            event = {
+                "text": text or "",
+                "source": source or "manual",
+                "msg_id": msg_id or "",
+                "ambiguous": bool(ambiguous),
+                "ts": float(time.time() if ts is None else ts),
+            }
+            duplicate = any(
+                isinstance(item, dict)
+                and item.get("text", "") == event["text"]
+                and item.get("msg_id", "") == event["msg_id"]
+                for item in events
+            )
+            if not duplicate:
+                events.append(event)
+                latest = event
+            intent = {"latest": latest, "events": events}
+            extra["user_intent"] = intent
+            self.con.execute(
+                "UPDATE records SET extra_json=?, updated_at=? WHERE record_id=?",
+                (json.dumps(extra, ensure_ascii=False), now_iso(), record_id),
+            )
+            return json.loads(json.dumps(intent, ensure_ascii=False))
+
+    def list_authors(self, platform: str = "", category: str = "", limit: int = 100) -> list[dict]:
+        sql = (
+            "SELECT COALESCE(author, '') AS author, COALESCE(platform, '') AS platform, "
+            "COALESCE(category, '') AS category, COUNT(*) AS count, "
+            "COALESCE(MAX(updated_at), MAX(created_at), '') AS latest_ts FROM records WHERE 1=1"
+        )
+        args: list = []
+        if platform:
+            sql += " AND platform=?"
+            args.append(platform)
+        if category:
+            sql += " AND category=?"
+            args.append(category)
+        sql += " GROUP BY author, platform, category ORDER BY count DESC, latest_ts DESC, author ASC LIMIT ?"
+        args.append(max(0, int(limit)))
+        return [dict(row) for row in self.con.execute(sql, args)]
+
+    def list_records_by_scope(
+        self,
+        platform: str = "",
+        source_channel: str = "",
+        category: str = "",
+        author: str = "",
+        limit: int = 100,
+    ) -> list[dict]:
+        sql = "SELECT * FROM records WHERE 1=1"
+        args: list = []
+        if platform:
+            sql += " AND platform=?"
+            args.append(platform)
+        if category:
+            sql += " AND category=?"
+            args.append(category)
+        if author:
+            sql += " AND author=?"
+            args.append(author)
+        if source_channel:
+            candidates = {source_channel}
+            prefix = f"{platform}_" if platform else ""
+            if prefix and source_channel.startswith(prefix):
+                candidates.add(source_channel[len(prefix):])
+            elif prefix:
+                candidates.add(prefix + source_channel)
+            clauses = []
+            for candidate in sorted(candidates):
+                clauses.append(
+                    "(source=? OR instr(source, ? || ':')=1 "
+                    "OR json_extract(extra_json, '$.source_channel')=? "
+                    "OR instr(json_extract(extra_json, '$.source_channel'), ? || ':')=1)"
+                )
+                args.extend([candidate, candidate, candidate, candidate])
+            sql += " AND (" + " OR ".join(clauses) + ")"
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        args.append(max(0, int(limit)))
+        out = []
+        for row in self.con.execute(sql, args):
+            rec = self._row_to_record(row, False)
+            item = rec.to_dict(include_transcript=False)
+            item["source_channel"] = rec.extra.get("source_channel") or rec.source
+            out.append(item)
+        return out
+
+    @staticmethod
+    def _blueprint_dict(row: sqlite3.Row | None) -> dict | None:
+        if not row:
+            return None
+        item = dict(row)
+        for column, key, fallback in (
+            ("scope_json", "scope", {}),
+            ("record_ids_json", "record_ids", []),
+            ("payload_json", "payload", {}),
+        ):
+            try:
+                item[key] = json.loads(item.pop(column) or json.dumps(fallback))
+            except (TypeError, ValueError):
+                item.pop(column, None)
+                item[key] = fallback
+        return item
+
+    def save_blueprint(
+        self,
+        title: str,
+        scope: dict | None = None,
+        record_ids: list[str] | None = None,
+        markdown: str = "",
+        payload: dict | None = None,
+        bid: str | None = None,
+    ) -> dict:
+        blueprint_id = bid or uuid.uuid4().hex
+        with _lock, self.con:
+            self.con.execute(
+                "INSERT OR REPLACE INTO practice_blueprints"
+                "(id,title,scope_json,record_ids_json,markdown,payload_json,created_at) VALUES(?,?,?,?,?,?,?)",
+                (
+                    blueprint_id,
+                    title or "",
+                    json.dumps(scope or {}, ensure_ascii=False),
+                    json.dumps(record_ids or [], ensure_ascii=False),
+                    markdown or "",
+                    json.dumps(payload or {}, ensure_ascii=False),
+                    time.time(),
+                ),
+            )
+        return self.get_blueprint(blueprint_id)
+
+    def list_blueprints(self, limit: int = 30) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT * FROM practice_blueprints ORDER BY created_at DESC LIMIT ?", (max(0, int(limit)),)
+        ).fetchall()
+        return [self._blueprint_dict(row) for row in rows]
+
+    def get_blueprint(self, bid: str) -> dict | None:
+        return self._blueprint_dict(
+            self.con.execute("SELECT * FROM practice_blueprints WHERE id=?", (bid,)).fetchone()
+        )
+
+    def get_checkpoint(self, scope_key: str) -> dict | None:
+        row = self.con.execute(
+            "SELECT * FROM sync_checkpoints WHERE scope_key=?", (scope_key,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def save_checkpoint(
+        self,
+        scope_key: str,
+        cursor: str = "",
+        oldest_ts: float = 0.0,
+        scanned_count: int = 0,
+        added_count: int = 0,
+        skipped_count: int = 0,
+        status: str = "ok",
+        pause_reason: str = "",
+        updated_at: float | None = None,
+    ) -> dict:
+        if not scope_key:
+            raise ValueError("scope_key is required")
+        values = (
+            scope_key,
+            cursor or "",
+            float(oldest_ts or 0.0),
+            int(scanned_count),
+            int(added_count),
+            int(skipped_count),
+            status or "ok",
+            pause_reason or "",
+            float(time.time() if updated_at is None else updated_at),
+        )
+        with _lock, self.con:
+            self.con.execute(
+                "INSERT OR REPLACE INTO sync_checkpoints"
+                "(scope_key,cursor,oldest_ts,scanned_count,added_count,skipped_count,status,pause_reason,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                values,
+            )
+        return self.get_checkpoint(scope_key)
+
+    def reset_checkpoint(self, scope_key: str) -> bool:
+        with _lock, self.con:
+            cur = self.con.execute("DELETE FROM sync_checkpoints WHERE scope_key=?", (scope_key,))
+        return cur.rowcount > 0
 
     def delete_record(self, record_id: str) -> bool:
         rec = self.get(record_id, with_segments=False)
