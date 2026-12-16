@@ -1,0 +1,348 @@
+/* ==========================================================================
+   知枢工作台 V2.1 · 聚光高亮 + 精准指向箭头新人指引样式表
+   兼容 html[data-theme="light"] 与 html[data-theme="dark"] 双主题
+   ========================================================================== */
+
+:root,
+html[data-theme="light"] {
+  --zs-tour-scrim: rgba(15, 23, 42, 0.56);
+  --zs-tour-bg: var(--bg-elevated, #FFFFFF);
+  --zs-tour-border: var(--border-strong, #CBD5E1);
+  --zs-tour-text: var(--text-1, #0F172A);
+  --zs-tour-muted: var(--text-2, #475569);
+  --zs-tour-subtle: var(--text-3, #64748B);
+  --zs-tour-brand: var(--brand, #2563EB);
+  --zs-tour-brand-hover: var(--brand-hover, #1D4ED8);
+  --zs-tour-on-brand: var(--on-brand, #FFFFFF);
+  --zs-tour-ring: rgba(37, 99, 235, 0.42);
+  --zs-tour-hint-bg: rgba(37, 99, 235, 0.07);
+  --zs-tour-hint-border: rgba(37, 99, 235, 0.22);
+  --zs-tour-shadow: 0 20px 50px -12px rgba(15, 23, 42, 0.28), 0 4px 16px -4px rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="dark"] {
+  --zs-tour-scrim: rgba(3, 7, 18, 0.76);
+  --zs-tour-bg: var(--bg-elevated, #1F2430);
+  --zs-tour-border: var(--border-strong, #3A4252);
+  --zs-tour-text: var(--text-1, #F1F5F9);
+  --zs-tour-muted: var(--text-2, #9CA3AF);
+  --zs-tour-subtle: var(--text-3, #6B7280);
+  --zs-tour-brand: var(--brand, #5B8DEF);
+  --zs-tour-brand-hover: var(--brand-hover, #60A5FA);
+  --zs-tour-on-brand: var(--on-brand, #0B1120);
+  --zs-tour-ring: rgba(91, 141, 239, 0.52);
+  --zs-tour-hint-bg: rgba(91, 141, 239, 0.12);
+  --zs-tour-hint-border: rgba(91, 141, 239, 0.28);
+  --zs-tour-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.zs-tour-root {
+  position: fixed;
+  inset: 0;
+  z-index: 9800;
+  pointer-events: none;
+  font-family: var(--font-sans, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif);
+}
+
+/* 四向透明保护遮罩：允许聚光区域内真实元素正常点击 */
+.zs-tour-blocker {
+  position: fixed;
+  pointer-events: auto;
+  background: transparent;
+  z-index: 9801;
+}
+
+/* 聚光灯暗化框 + 柔和品牌光圈 */
+.zs-tour-spotlight {
+  position: fixed;
+  z-index: 9802;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 9999px var(--zs-tour-scrim),
+    0 0 0 2px var(--zs-tour-brand),
+    0 0 0 6px var(--zs-tour-ring);
+  transition:
+    top 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-radius 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: zs-tour-halo 2.4s ease-in-out infinite;
+}
+
+.zs-tour-spotlight.is-centered {
+  box-shadow: 0 0 0 9999px var(--zs-tour-scrim);
+  animation: none;
+}
+
+@keyframes zs-tour-halo {
+  0%, 100% {
+    box-shadow:
+      0 0 0 9999px var(--zs-tour-scrim),
+      0 0 0 2px var(--zs-tour-brand),
+      0 0 0 6px var(--zs-tour-ring);
+  }
+  50% {
+    box-shadow:
+      0 0 0 9999px var(--zs-tour-scrim),
+      0 0 0 2px var(--zs-tour-brand),
+      0 0 0 10px rgba(37, 99, 235, 0.14);
+  }
+}
+
+/* 指引气泡卡片 */
+.zs-tour-popover {
+  position: fixed;
+  z-index: 9810;
+  pointer-events: auto;
+  width: min(368px, calc(100vw - 28px));
+  padding: 16px 18px 14px;
+  border-radius: var(--radius-lg, 14px);
+  border: 1px solid var(--zs-tour-border);
+  background: var(--zs-tour-bg);
+  color: var(--zs-tour-text);
+  box-shadow: var(--zs-tour-shadow);
+  transition:
+    top 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease;
+}
+
+.zs-tour-popover.is-nudge {
+  animation: zs-tour-nudge 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes zs-tour-nudge {
+  0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.022); }
+}
+
+/* 精准指向箭头 */
+.zs-tour-arrow {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  background: var(--zs-tour-bg);
+  border-left: 1px solid var(--zs-tour-border);
+  border-top: 1px solid var(--zs-tour-border);
+  pointer-events: none;
+}
+
+.zs-tour-arrow-bottom {
+  top: -6px;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.zs-tour-arrow-top {
+  bottom: -6px;
+  transform: translateX(-50%) rotate(225deg);
+}
+
+.zs-tour-arrow-right {
+  left: -6px;
+  transform: translateY(-50%) rotate(-45deg);
+}
+
+.zs-tour-arrow-left {
+  right: -6px;
+  transform: translateY(-50%) rotate(135deg);
+}
+
+.zs-tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.zs-tour-step-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  background: var(--zs-tour-hint-bg);
+  color: var(--zs-tour-brand);
+}
+
+.zs-tour-close {
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--zs-tour-subtle);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.zs-tour-close:hover {
+  background: var(--bg-hover, rgba(148, 163, 184, 0.14));
+  color: var(--zs-tour-text);
+}
+
+.zs-tour-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--zs-tour-text);
+}
+
+.zs-tour-body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--zs-tour-muted);
+}
+
+.zs-tour-hint {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--zs-tour-hint-border);
+  background: var(--zs-tour-hint-bg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--zs-tour-brand);
+  line-height: 1.45;
+}
+
+.zs-tour-hint-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--zs-tour-brand);
+  flex-shrink: 0;
+  animation: zs-tour-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes zs-tour-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
+}
+
+.zs-tour-foot {
+  margin-top: 14px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.zs-tour-skip {
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--zs-tour-subtle);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.zs-tour-skip:hover {
+  color: var(--zs-tour-text);
+  text-decoration: underline;
+}
+
+.zs-tour-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.zs-tour-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-strong, #CBD5E1);
+  cursor: pointer;
+  transition: width 180ms ease, background 180ms ease;
+}
+
+.zs-tour-dot.is-done {
+  background: var(--zs-tour-ring);
+}
+
+.zs-tour-dot.is-active {
+  width: 18px;
+  background: var(--zs-tour-brand);
+}
+
+.zs-tour-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.zs-tour-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.zs-tour-btn:active {
+  transform: scale(0.97);
+}
+
+.zs-tour-btn-ghost {
+  background: transparent;
+  border-color: var(--zs-tour-border);
+  color: var(--zs-tour-muted);
+}
+
+.zs-tour-btn-ghost:hover {
+  background: var(--bg-hover, rgba(148, 163, 184, 0.12));
+  color: var(--zs-tour-text);
+}
+
+.zs-tour-btn-primary {
+  background: var(--zs-tour-brand);
+  color: var(--zs-tour-on-brand);
+}
+
+.zs-tour-btn-primary:hover {
+  background: var(--zs-tour-brand-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zs-tour-spotlight,
+  .zs-tour-popover,
+  .zs-tour-hint-dot,
+  .zs-tour-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (max-width: 520px) {
+  .zs-tour-popover {
+    width: calc(100vw - 24px);
+    padding: 14px 14px 12px;
+  }
+  .zs-tour-dots {
+    display: none;
+  }
+}
