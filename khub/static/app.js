@@ -297,6 +297,19 @@ function skeletonCards(n = 4) {
   return Array.from({ length: n }, () => h("div", { class: "skel-card", "aria-hidden": "true" },
     h("div", { class: "skel skel-line w40" }), h("div", { class: "skel skel-line w90 tall" }), h("div", { class: "skel skel-line w70" }), h("div", { class: "skel skel-block" })));
 }
+function feedSkeletonCards(n = 3) {
+  return Array.from({ length: n }, () => h("article", { class: "skel-card skel-card-feed", "aria-hidden": "true" },
+    h("div", { class: "skel-row" }, h("span", { class: "skel skel-chip" }), h("span", { class: "skel skel-line w40" }), h("span", { class: "skel skel-pill" })),
+    h("div", { class: "skel skel-line w90 tall" }),
+    h("div", { class: "skel skel-quote" }),
+    h("div", { class: "skel skel-line w70" }),
+    h("div", { class: "skel-row skel-foot" }, h("span", { class: "skel skel-btn" }), h("span", { class: "skel skel-line w30" }))));
+}
+function taxSkeletonRows(n = 5) {
+  return Array.from({ length: n }, (_, i) => h("div", { class: "skel-tax-row", "aria-hidden": "true" },
+    h("span", { class: "skel skel-dot" }),
+    h("span", { class: `skel skel-line ${i % 2 === 0 ? "w70" : "w55"}` })));
+}
 /* 250ms 防闪烁骨架屏调度：接口 < 250ms 返回时直接清定时器，避免瞬态骨架闪烁 */
 function scheduleSkeleton(target, count = 4, { delay = 250, onShow } = {}) {
   let done = false;
@@ -998,37 +1011,89 @@ function setBadge(id, n) {
   el.textContent = v > 99 ? "99+" : String(v);
 }
 
-async function pollSummary() {
-  try {
-    const d = await api("/api/summary");
-    store.summary = d;
-    const st = d.stats || {};
-    const wb = st.workbench || {};
-    setBadge("badge-overview", st.main_records ?? st.total_records ?? 0);
-    setBadge("badge-workbench", (wb.inbox || 0) + (wb.active || 0));
-    const w = d.worker || {};
-    const dot = $("#worker-dot"), txt = $("#worker-text");
+let summaryInFlight = null;
+function applySummaryData(d) {
+  if (!d) return;
+  store.summary = d;
+  const st = d.stats || {};
+  const wb = st.workbench || {};
+  setBadge("badge-overview", st.main_records ?? st.total_records ?? 0);
+  setBadge("badge-workbench", (wb.inbox || 0) + (wb.active || 0));
+  const w = d.worker || {};
+  const dot = $("#worker-dot"), txt = $("#worker-text");
+  if (dot && txt) {
     if (w.busy && w.current_task) { dot.className = "dot dot-busy"; txt.textContent = w.current_task; }
     else { dot.className = "dot dot-idle"; txt.textContent = w.last_sync ? `已同步 ${w.last_sync}` : "后台静默守候"; }
-    $("#worker-pill").title = w.last_error ? `最近一次后台异常：${humanizeApiError(w.last_error, 500)}` : "后台任务状态";
-    if (!store.onboardingChecked) {
-      store.onboardingChecked = true;
-      if (d.onboarding_done === false) openOnboarding();
-    }
-    if (store.view === "tools" && store.tools.tab === "channels") updateChannelStats();
-  } catch (_) { /* 轮询失败保持静默，页面内已有重试入口 */ }
+  }
+  const pill = $("#worker-pill");
+  if (pill) pill.title = w.last_error ? `最近一次后台异常：${humanizeApiError(w.last_error, 500)}` : "后台任务状态";
+  store.onboardingChecked = true; // 绝不在启动时自动弹出阻断视线的扫码大弹窗，保留手动入口按需开启
+  if (store.view === "overview") {
+    renderDemoTourBar();
+    renderAlerts((store.hero.briefing && store.hero.briefing.alerts) || d.alerts || []);
+    renderHero();
+  }
+  if (store.view === "tools" && store.tools.tab === "channels") updateChannelStats();
 }
+
+async function pollSummary() {
+  if (summaryInFlight) return summaryInFlight;
+  summaryInFlight = api("/api/summary")
+    .then((d) => { applySummaryData(d); return d; })
+    .catch(() => null)
+    .finally(() => { summaryInFlight = null; });
+  return summaryInFlight;
+}
+
 let badgeTick = 0;
+let badgesInFlight = null;
 async function pollBadges() {
-  try { const t = await api("/api/triage/summary"); setBadge("badge-triage", (t.by_status || {}).pending || 0); } catch (_) { /* 静默 */ }
-  try { const g = await api("/api/gtd/overview"); store.gtdBadge = (g.counts || {}).inbox || 0; setBadge("badge-tools", store.gtdBadge); } catch (_) { /* 静默 */ }
-  refreshCloudStatus();
+  if (badgesInFlight) return badgesInFlight;
+  badgesInFlight = (async () => {
+    const [triRes, gtdRes] = await Promise.allSettled([
+      api("/api/triage/summary"),
+      api("/api/gtd/overview"),
+      refreshCloudStatus(),
+    ]);
+    if (triRes.status === "fulfilled" && triRes.value) {
+      store.hero.triage = triRes.value;
+      setBadge("badge-triage", (triRes.value.by_status || {}).pending || 0);
+    }
+    if (gtdRes.status === "fulfilled" && gtdRes.value) {
+      store.hero.gtd = gtdRes.value;
+      store.gtdBadge = (gtdRes.value.counts || {}).inbox || 0;
+      setBadge("badge-tools", store.gtdBadge);
+    }
+    if (store.view === "overview" && (store.hero.briefing || store.summary)) renderHero();
+  })().finally(() => { badgesInFlight = null; });
+  return badgesInFlight;
 }
+
+let secondaryBooted = false;
+let secondaryTimer = null;
+function scheduleSecondaryRefresh({ delay = 80 } = {}) {
+  if (secondaryTimer) clearTimeout(secondaryTimer);
+  const runSecondary = () => {
+    secondaryTimer = null;
+    if (!secondaryBooted) {
+      secondaryBooted = true;
+      if (!store.taxonomy) loadTaxonomy();
+      if (!store.schema) hydratePrefsQuietly();
+    }
+    pollBadges();
+  };
+  if (typeof window.requestIdleCallback === "function" && delay > 0) {
+    secondaryTimer = setTimeout(() => window.requestIdleCallback(runSecondary, { timeout: 400 }), delay);
+  } else {
+    secondaryTimer = setTimeout(runSecondary, delay);
+  }
+}
+
 function startPolling() {
   pollSummary();
-  pollBadges();
+  scheduleSecondaryRefresh({ delay: 120 });
   setInterval(() => { if (!document.hidden) { pollSummary(); if (++badgeTick % 5 === 0) pollBadges(); } }, 5000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollSummary(); pollBadges(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollSummary(); scheduleSecondaryRefresh({ delay: 60 }); } });
 }
 
 /* ============================== 15. 云中转 Relay（前置，供外壳与总览复用） ============================== */
@@ -1144,7 +1209,7 @@ function renderTaxTree() {
   if (!tx) {
     mount(box, store.taxonomyError
       ? h("div", { class: "tax-note" }, "分类暂时无法加载。", h("button", { class: "link-btn", type: "button", onclick: loadTaxonomy }, "重试"))
-      : h("div", { class: "tax-note" }, "加载分类中…"));
+      : taxSkeletonRows(5));
     return;
   }
   const f = store.filters;
@@ -1401,23 +1466,151 @@ function isEntRecord(rec) {
   return !!(rec && rec.category === entName());
 }
 
+function isDemoRecord(rec) {
+  return !!(rec && rec.extra && rec.extra.is_demo);
+}
+
+function currentDemoCount() {
+  if (store.summary && typeof store.summary.demo_count === "number") return store.summary.demo_count;
+  if (store.hero.briefing && typeof store.hero.briefing.demo_count === "number") return store.hero.briefing.demo_count;
+  if (store.feed.loadedOnce) return (store.feed.raw || []).filter(isDemoRecord).length;
+  return 0;
+}
+
+function isLlmUnconfigured() {
+  return !!(store.summary && store.summary.has_llm_key === false);
+}
+
+function promptConfigureLlmOnDemand(sceneText = "启用实时 AI 脱水与深度思辨") {
+  toastInfo(`当前处于免配置体验模式：填入大模型 API Key 后即可${sceneText}（支持智谱免费 Flash、DeepSeek 或本地 Ollama）。`, {
+    action: { label: "按需配置 Key", onClick: () => go("settings", "ai_routing") },
+  });
+}
+
+function ensureDemoTourSlot() {
+  let slot = $("#demo-tour-bar");
+  if (slot) return slot;
+  const view = $("#view-overview");
+  const feedHead = view ? $(".feed-head", view) : null;
+  if (!view || !feedHead) return null;
+  slot = h("div", { id: "demo-tour-bar", class: "demo-tour-slot", hidden: true });
+  view.insertBefore(slot, feedHead);
+  return slot;
+}
+
+async function clearDemoRecords(btn) {
+  const res = await run(btn, () => api("/api/demo/clear", { body: {} }));
+  if (!res) return;
+  const nextCount = Number(res.demo_count || 0);
+  if (store.summary) store.summary.demo_count = nextCount;
+  if (store.hero.briefing) store.hero.briefing.demo_count = nextCount;
+  store.feed.raw = (store.feed.raw || []).filter((r) => !isDemoRecord(r));
+  applyFeedClientFilters();
+  renderDemoTourBar();
+  renderAlerts((store.hero.briefing && store.hero.briefing.alerts) || (store.summary && store.summary.alerts) || []);
+  pollSummary();
+  loadTaxonomy();
+  if (store.view === "overview") loadOverview({ quiet: true });
+  toastOk(`已清空 ${res.cleared || 0} 张示范卡，现在可以投递你的第一条真实收藏`, {
+    action: { label: "恢复示范卡", onClick: () => restoreDemoRecords() },
+  });
+}
+
+async function restoreDemoRecords(btn) {
+  const res = await run(btn, () => api("/api/demo/restore", { body: {} }));
+  if (!res) return;
+  const nextCount = Number(res.demo_count || 0);
+  if (store.summary) store.summary.demo_count = nextCount;
+  if (store.hero.briefing) store.hero.briefing.demo_count = nextCount;
+  toastOk(`已恢复 ${res.restored || nextCount} 张新手示范卡`);
+  pollSummary();
+  loadTaxonomy();
+  if (store.view === "overview") await loadOverview({ quiet: true });
+  else go("overview");
+}
+
+function renderDemoTourBar() {
+  const slot = ensureDemoTourSlot();
+  if (!slot) return;
+  const demoCount = currentDemoCount();
+  if (demoCount <= 0) {
+    slot.hidden = true;
+    clear(slot);
+    return;
+  }
+  const firstDemo = (store.feed.raw || []).find(isDemoRecord);
+  const firstDemoId = (firstDemo && firstDemo.record_id) || "demo-methodology";
+  slot.hidden = false;
+  mount(slot, h("section", { class: "demo-tour", "aria-label": "新手 30 秒体验引导" },
+    h("div", { class: "demo-tour-main" },
+      h("span", { class: "demo-tour-badge" }, icon("spark", "ic ic-xs"), "新手 30 秒体验"),
+      h("p", { class: "demo-tour-text" },
+        `已预置 ${demoCount} 张高质量示范卡：点开任意卡片即可零配置体验「一句话脱水 → 5:5 正反思辨工作台 → 可勾选落地步骤」。`)),
+    h("div", { class: "demo-tour-actions" },
+      h("button", {
+        class: "btn btn-sm btn-secondary",
+        type: "button",
+        onclick: () => go("workbench", firstDemoId),
+      }, icon("workbench", "ic ic-xs"), "体验 5:5 思辨工作台"),
+      h("button", {
+        class: "btn btn-sm btn-ghost",
+        type: "button",
+        onclick: () => go("settings", "ai_routing"),
+      }, icon("key", "ic ic-xs"), "可选：配置 AI Key"),
+      h("button", {
+        class: "btn btn-sm btn-ghost",
+        type: "button",
+        onclick: openOnboarding,
+      }, icon("link", "ic ic-xs"), "扫码同步"),
+      h("button", {
+        class: "btn btn-sm btn-ghost demo-clear-btn",
+        type: "button",
+        onclick: (e) => clearDemoRecords(e.currentTarget),
+      }, icon("trash", "ic ic-xs"), "一键清空示范数据"))));
+}
+
+function isMissingLlmKeyAlert(a) {
+  return !!(a && a.kind === "llm" && /尚未配置/.test(String(a.message || "")));
+}
+
 function renderAlerts(alerts) {
   const box = $("#ov-alerts");
   if (!box) return;
-  const list = alerts || [];
+  const rawList = alerts || [];
+  const demoActive = currentDemoCount() > 0;
+  // 当新手 30 秒体验条在场时，体验条已包含温和的「可选：配置 AI Key」入口，避免顶部叠放两条重复提示
+  const list = demoActive ? rawList.filter((a) => !isMissingLlmKeyAlert(a)) : rawList;
   if (!list.length) { clear(box); return; }
-  mount(box, list.map((a) => h("div", { class: `notice notice-${a.level === "warn" ? "warn" : "info"}` },
-    h("span", { class: "notice-dot", "aria-hidden": "true" }),
-    h("span", { class: "notice-msg" }, a.message || ""),
-    a.action_label ? h("button", {
-      class: "btn btn-sm btn-ghost",
-      type: "button",
-      onclick: () => {
-        if (a.action_target === "channels") go("tools", "channels");
-        else if (a.action_target === "settings") go("settings", a.kind === "llm" ? "ai_routing" : "");
-        else go(a.action_target || "settings");
-      },
-    }, a.action_label) : null)));
+  mount(box, list.map((a) => {
+    const gentleLlm = isMissingLlmKeyAlert(a);
+    const cls = gentleLlm ? "notice notice-subtle" : `notice notice-${a.level === "warn" ? "warn" : "info"}`;
+    const msg = gentleLlm
+      ? "免配置基础模式运行中：本地收录、检索、步骤管理与群日程提取均已就绪；需要实时 AI 深度脱水与思辨时可按需填入 API Key。"
+      : (a.message || "");
+    const btnLabel = gentleLlm ? "按需配置 AI Key" : a.action_label;
+    return h("div", { class: cls },
+      gentleLlm ? icon("spark", "ic ic-sm notice-subtle-ic") : h("span", { class: "notice-dot", "aria-hidden": "true" }),
+      h("span", { class: "notice-msg" }, msg),
+      btnLabel ? h("button", {
+        class: "btn btn-sm btn-ghost",
+        type: "button",
+        onclick: () => {
+          if (a.action_target === "channels") go("tools", "channels");
+          else if (a.action_target === "settings") go("settings", a.kind === "llm" ? "ai_routing" : "");
+          else go(a.action_target || "settings");
+        },
+      }, btnLabel) : null);
+  }));
+}
+
+function renderHeroSkeleton() {
+  const box = $("#ov-hero");
+  if (!box) return;
+  box.classList.add("hero-collapsed");
+  mount(box, h("div", { class: "hero-status hero-status-skel", "aria-hidden": "true" },
+    h("span", { class: "skel skel-dot" }),
+    h("span", { class: "skel skel-line w20" }),
+    h("span", { class: "skel skel-line w40" })));
 }
 
 function renderHero() {
@@ -1617,6 +1810,7 @@ function buildFeedCard(rec, idx) {
   const tier = rec.density_tier || "unrated";
   const sub = extra.subcategory || "";
   const ent = isEntRecord(rec);
+  const isDemo = isDemoRecord(rec);
   const origUrl = safeUrl(rec.source_url);
   const title = cleanDisplayTitle(rec.title, rec.record_id);
   const conclusion = rec.one_liner || rec.summary || "";
@@ -1655,6 +1849,7 @@ function buildFeedCard(rec, idx) {
 
     // 2. 分类胶囊与隔离标识
     flds.category !== false ? h("div", { class: "card-cats" },
+      isDemo ? badge("示范卡", "demo", "内置新手体验数据，可随时一键清空") : null,
       h("button", {
         class: "cat-badge" + (ent ? " cat-badge-ent" : ""),
         type: "button",
@@ -1719,6 +1914,7 @@ function buildFeedCard(rec, idx) {
           type: "button",
           title: "重新 AI 脱水精炼",
           onclick: async (e) => {
+            if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("重新执行 AI 脱水精炼"); return; }
             const r = await run(e.currentTarget, () => api("/api/record/rehydrate", { body: { record_id: rec.record_id }, timeout: 120000 }), { ok: "已重新完成 AI 脱水" });
             if (r) loadFeed();
           },
@@ -1744,7 +1940,11 @@ function buildFeedCard(rec, idx) {
               toastOk("已删除记录");
               store.feed.raw = store.feed.raw.filter((x) => x.record_id !== rec.record_id);
               store.feed.selected.delete(rec.record_id);
+              if (isDemo && store.summary && typeof store.summary.demo_count === "number") {
+                store.summary.demo_count = Math.max(0, store.summary.demo_count - 1);
+              }
               applyFeedClientFilters();
+              renderDemoTourBar();
               loadTaxonomy();
               pollSummary();
             } catch (e) { toastError(e); }
@@ -1773,7 +1973,7 @@ function renderFeed() {
   const cntEl = $("#feed-count");
   if (store.feed.loading && !store.feed.loadedOnce) {
     if (cntEl) cntEl.textContent = "加载中…";
-    if (store.feed.showSkeleton) mount(box, skeletonCards(6));
+    if (store.feed.showSkeleton) mount(box, feedSkeletonCards(3));
     return;
   }
   if (store.feed.error) {
@@ -1788,11 +1988,11 @@ function renderFeed() {
     mount(box, emptyState({
       art: "feed",
       title: hasFilter ? "当前筛选条件下没有匹配记录" : "知识库还是空的",
-      desc: hasFilter ? "可以放宽筛选条件、切换顶部分档，或清空关键词后再看。" : "把视频链接、公众号文章或本地文档粘贴/拖到上方，几秒钟就能得到第一张脱水卡片。",
+      desc: hasFilter ? "可以放宽筛选条件、切换顶部分档，或清空关键词后再看。" : "把视频链接、公众号文章或本地文档粘贴/拖到上方，几秒钟就能得到第一张脱水卡片；也可以随时恢复内置示范卡继续体验。",
       action: hasFilter
         ? { label: "重置筛选条件", icon: "refresh", onClick: resetFeedFilters }
         : { label: "投递第一条内容", icon: "plus", onClick: openCaptureDialog },
-      secondary: hasFilter ? undefined : { label: "前往搬运分拣台", onClick: () => go("triage") },
+      secondary: hasFilter ? undefined : { label: "重新载入 3 张示范卡", onClick: () => restoreDemoRecords() },
     }));
     return;
   }
@@ -1862,16 +2062,13 @@ async function loadFeed({ append = false, btn = null } = {}) {
   if (f.q) params.q = f.q;
 
   store.feed.loading = true;
-  store.feed.showSkeleton = false;
   store.feed.error = null;
-  let skelTimer = null;
   if (!append && !store.feed.loadedOnce) {
-    skelTimer = setTimeout(() => {
-      if (store.feed.loading && !store.feed.loadedOnce) {
-        store.feed.showSkeleton = true;
-        renderFeed();
-      }
-    }, 250);
+    // 首屏零延迟立刻铺设轻量骨架卡片，彻底消灭白屏闪烁
+    store.feed.showSkeleton = true;
+    renderFeed();
+  } else {
+    store.feed.showSkeleton = false;
   }
   try {
     const fetcher = () => api("/api/records" + qs(params));
@@ -1886,31 +2083,37 @@ async function loadFeed({ append = false, btn = null } = {}) {
   } catch (e) {
     store.feed.error = e;
   } finally {
-    if (skelTimer) clearTimeout(skelTimer);
     store.feed.showSkeleton = false;
     store.feed.loading = false;
     applyFeedClientFilters();
+    renderDemoTourBar();
   }
 }
 
 async function loadOverview({ quiet = false } = {}) {
-  if (!quiet) { renderFeedModes(); renderFeedContext(); }
-  const [briefRes, triRes, gtdRes] = await Promise.allSettled([
-    api("/api/briefing"),
-    api("/api/triage/summary"),
-    api("/api/gtd/overview"),
-  ]);
-  if (briefRes.status === "fulfilled") {
-    store.hero.briefing = briefRes.value;
-    indexRecords(briefRes.value.picks);
-    indexRecords(briefRes.value.active_tasks);
-    renderAlerts(briefRes.value.alerts);
-    renderNoiseDrawer();
+  if (!quiet) {
+    renderFeedModes();
+    renderFeedContext();
+    renderDemoTourBar();
+    if (!store.hero.briefing && !store.summary) renderHeroSkeleton();
   }
-  if (triRes.status === "fulfilled") store.hero.triage = triRes.value;
-  if (gtdRes.status === "fulfilled") store.hero.gtd = gtdRes.value;
-  renderHero();
-  await loadFeed();
+  // 第一梯队：首屏核心数据（/api/records、/api/summary、/api/briefing）并行发起、谁先到达谁先上屏
+  const feedTask = loadFeed();
+  const summaryTask = pollSummary();
+  const briefTask = api("/api/briefing")
+    .then((b) => {
+      store.hero.briefing = b;
+      indexRecords(b.picks);
+      indexRecords(b.active_tasks);
+      renderDemoTourBar();
+      renderAlerts(b.alerts);
+      renderNoiseDrawer();
+      renderHero();
+    })
+    .catch(() => {});
+  await Promise.allSettled([feedTask, summaryTask, briefTask]);
+  // 第二梯队：次要角标与状态接口（triage / gtd / cloud / taxonomy）非阻塞静默刷新
+  scheduleSecondaryRefresh({ delay: 60 });
 }
 
 function bindSafeSubmitKey(inputEl, shouldSubmitFn, onSubmitFn) {
@@ -2283,6 +2486,7 @@ function renderWorkbench() {
       class: "btn btn-sm btn-ghost",
       type: "button",
       onclick: async (e) => {
+        if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("重新执行 AI 脱水精炼"); return; }
         const r = await run(e.currentTarget, () => api("/api/record/rehydrate", { body: { record_id: rec.record_id }, timeout: 120000 }), { ok: "已重新完成 AI 脱水" });
         if (r) loadWorkbench(rec.record_id);
       },
@@ -2314,7 +2518,10 @@ function renderWorkbench() {
     // 卡片 1：原内容摘要与媒体
     h("section", { class: "panel" },
       h("div", { class: "card-prov" },
-        h("div", { class: "card-prov-left" }, brandChip(rec.platform, "sm"), h("span", { class: "card-crumb" }, breadcrumbText(rec))),
+        h("div", { class: "card-prov-left" },
+          brandChip(rec.platform, "sm"),
+          isDemoRecord(rec) ? badge("示范卡", "demo", "内置新手体验数据，可随时一键清空") : null,
+          h("span", { class: "card-crumb" }, breadcrumbText(rec))),
         h("div", { class: "card-prov-right" },
           h("span", { class: `pill pill-${rec.density_tier === "high" ? "high" : "med"} num` }, `密度 ${rec.density_score || 0}`),
           origUrl ? h("a", { class: "btn btn-xs btn-ghost", href: origUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), "原出处") : null)),
@@ -2412,6 +2619,7 @@ function renderWorkbench() {
   // 右栏：AI 落地执行 + 多轮思辨对话
   const promptIn = h("input", { class: "input", placeholder: "可选补充指令（例如：重点对比本地部署成本 / 帮我拆成周末 2 小时清单）…", "aria-label": "AI 动作补充指令" });
   const execAction = async (kind, btn) => {
+    if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("生成实时 AI 思辨报告与步骤"); return; }
     store.wb.kind = kind;
     const res = await run(btn, () => api("/api/workbench/execute", {
       body: { record_id: rec.record_id, action_kind: kind, prompt: promptIn.value.trim() },
@@ -2440,6 +2648,7 @@ function renderWorkbench() {
   const sendChat = async (btn) => {
     const msg = chatInput.value.trim();
     if (!msg) return;
+    if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("开展多轮 AI 思辨追问"); return; }
     const res = await run(btn, () => api("/api/workbench/chat", {
       body: { record_id: rec.record_id, message: msg, with_web: webCheck.checked },
       timeout: 150000,
@@ -2461,6 +2670,10 @@ function renderWorkbench() {
       h("div", { class: "panel-head" },
         h("h3", {}, icon("spark", "ic ic-sm"), "AI 落地执行"),
         h("span", { class: "muted" }, "生成结构化报告 + 自动写入步骤")),
+      isLlmUnconfigured() ? h("div", { class: "notice notice-subtle wb-key-hint" },
+        icon("key", "ic ic-xs notice-subtle-ic"),
+        h("span", { class: "notice-msg" }, "当前为免配置体验模式：左侧已预置可打勾步骤与 5:5 报告；按需填入 API Key 后即可对任意内容发起实时 AI 核查。"),
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => go("settings", "ai_routing") }, "配置 Key")) : null,
       h("div", { class: "action-grid" }, ACTION_KINDS.map((a) => h("button", {
         class: "act-card" + (a.group === "deep" ? " act-deep" : ""),
         type: "button",
@@ -3409,6 +3622,7 @@ async function renderTopics(root) {
   const synthCluster = async (cl, btn) => {
     const ids = cl.record_ids || [];
     if (!ids.length) return;
+    if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("合成跨篇深度专题综述"); return; }
     const r = await run(btn, () => api("/api/workbench/execute", {
       body: { record_id: ids[0], extra_record_ids: ids.slice(1, 8), action_kind: "synthesize", prompt: `专题方向：${cl.name}` },
       timeout: 180000,
@@ -3425,6 +3639,7 @@ async function renderTopics(root) {
         class: "btn btn-primary",
         type: "button",
         onclick: async (e) => {
+          if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("生成周期认知简报"); return; }
           const r = await run(e.currentTarget, () => api("/api/topics/digest", { body: {}, timeout: 150000 }), { ok: "认知深度与宽度简报已生成" });
           if (r) await renderTopics(root);
         },
@@ -4373,6 +4588,7 @@ async function saveCurrentSettings(btn) {
       if (ui.default_view) Density.set(ui.default_view === "compact");
       syncPrefsFromValues(setState.draft);
     }
+    if (panelId === "ai_routing") pollSummary();
     if (panelId === "cloud_mobile") refreshCloudStatus();
     if (panelId === "taxonomy") loadTaxonomy();
     await loadSettingsView(panelId);
@@ -4483,6 +4699,8 @@ function buildPaletteCommands(q) {
     { group: "快捷操作", title: "云中转 · 立即从云端拉取", hint: "Relay", ic: "cloud", run: () => cloudPull() },
     { group: "快捷操作", title: "云中转 · 推送精选快照到云端", hint: "Relay", ic: "upload", run: () => cloudPush() },
     { group: "快捷操作", title: "剪贴板白嫖桥接 · 同步 TieZ / 搜狗云剪贴板", hint: "分拣", ic: "bolt", run: () => syncClipboardNow(null) },
+    { group: "快捷操作", title: "打开新人引导（扫码连接抖音 / B 站）", hint: "引导", ic: "link", run: openOnboarding },
+    { group: "快捷操作", title: "恢复 3 张新手示范卡", hint: "示范", ic: "spark", run: () => restoreDemoRecords() },
     { group: "快捷操作", title: "打开分类树管理器", hint: "分类", ic: "edit", run: openTaxonomyManager },
     { group: "快捷操作", title: "打开快捷键速查表", hint: "?", ic: "command", run: openShortcutHelp },
   );
@@ -4778,12 +4996,19 @@ function bootstrap() {
   $("#btn-capture")?.addEventListener("click", openCaptureDialog);
   $("#btn-brief-sync")?.addEventListener("click", (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已触发全渠道静默同步" }));
 
-  hydratePrefsQuietly();
-  loadTaxonomy();
-  startPolling();
+  // 在总览右上角保留手动「打开新人引导」入口（不自动弹窗阻断视线，用户随时可点）
+  const ovHeadAct = $("#view-overview .view-head-actions");
+  if (ovHeadAct && !$("#btn-open-onboarding")) {
+    ovHeadAct.insertBefore(
+      h("button", { class: "btn btn-ghost", id: "btn-open-onboarding", type: "button", onclick: openOnboarding }, icon("link", "ic ic-sm"), h("span", {}, "打开新人引导")),
+      ovHeadAct.firstChild
+    );
+  }
 
   window.addEventListener("hashchange", route);
+  // 优先触发首屏路由（立刻铺设骨架屏并并行拉取 /api/records、/api/summary、/api/briefing），次要角标延后静默刷新
   route();
+  startPolling();
 }
 
 if (document.readyState === "loading") {

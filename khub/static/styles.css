@@ -2059,3 +2059,102 @@ button.is-busy::before {
   button, .btn, select, :is(.icon-btn-sm,.icon-btn-xs,.chip-x) { min-width: 44px; min-height: 44px; }
   :is(.icon-btn-sm,.icon-btn-xs,.chip-x)::after { inset: 0; }
 }
+
+/* ============================== 新手 30 秒体验条 · 温和按需提示 · 秒开骨架增强 ============================== */
+.demo-tour-slot { width: 100%; }
+.demo-tour {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 11px 15px;
+  border-radius: var(--radius-lg);
+  border: 0.5px solid color-mix(in srgb, var(--brand) 28%, var(--border));
+  background: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--brand) 8%, var(--bg-surface)) 0%,
+    var(--bg-surface) 62%
+  );
+}
+.demo-tour-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 360px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.demo-tour-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--brand) 13%, var(--bg-surface));
+  border: 0.5px solid color-mix(in srgb, var(--brand) 26%, var(--border));
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: var(--fw-semi);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.demo-tour-text {
+  font-size: 13px;
+  color: var(--text-1);
+  line-height: 1.5;
+  flex: 1;
+  min-width: 220px;
+}
+.demo-tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.demo-clear-btn:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: var(--danger-soft);
+}
+.badge.demo {
+  background: color-mix(in srgb, var(--brand) 11%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--brand) 28%, var(--border));
+  color: var(--brand);
+}
+.badge.demo::before { background: var(--brand); }
+
+/* 未配置 API Key 时的轻量按需提示（消除刺眼黄条告警感） */
+.notice.notice-subtle,
+#ov-alerts .notice.notice-subtle {
+  background: var(--bg-surface);
+  border: 0.5px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+  padding: 8px 13px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.notice-subtle-ic {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.wb-key-hint {
+  font-size: 12px;
+  padding: 8px 11px;
+}
+
+/* 0.5 秒首屏秒开轻量骨架卡片 */
+.skel-line.w20 { width: 20%; }
+.skel-line.w30 { width: 30%; }
+.skel-line.w55 { width: 55%; }
+.skel-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.skel-row { display: flex; align-items: center; gap: 8px; }
+.skel-chip { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; }
+.skel-pill { width: 42px; height: 18px; border-radius: var(--radius-pill); margin-left: auto; flex-shrink: 0; }
+.skel-quote { height: 46px; width: 100%; border-radius: var(--radius-sm); }
+.skel-btn { width: 92px; height: 28px; border-radius: var(--radius-sm); flex-shrink: 0; }
+.skel-card-feed { gap: 11px; padding: 15px 16px 13px; }
+.skel-foot { justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--border); margin-top: 2px; }
+.skel-tax-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.hero-status-skel { gap: 12px; }
