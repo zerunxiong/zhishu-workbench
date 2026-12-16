@@ -1,1 +1,646 @@
-﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>知枢工作台</title><style>:root{font-family:system-ui,"Segoe UI",sans-serif;color:#101216;background:#F7F8FA}@media(prefers-color-scheme:dark){:root{color:#f3f4f6;background:#101216}}body{margin:0;min-height:100vh;display:grid;place-items:center}.card{text-align:center;padding:42px;border-radius:24px;background:#fff1;box-shadow:0 18px 60px #0001;min-width:320px}.icon{width:88px;height:88px}.title{font-size:25px;font-weight:700;margin:18px 0 8px}.status{opacity:.65;font-size:14px}.bar{height:4px;width:180px;margin:22px auto;background:#2563EB33;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;width:40%;background:#2563EB;border-radius:9px;animation:run 1.2s infinite}@keyframes run{0%{transform:translateX(-120%)}100%{transform:translateX(400%)}}.error{display:none;margin-top:20px}.error button{border:0;border-radius:10px;padding:10px 14px;margin:4px;background:#2563EB;color:white;cursor:pointer}</style></head><body><main class="card"><svg class="icon" viewBox="0 0 256 256"><defs><linearGradient id="b" x2="1" y2="1"><stop stop-color="#3B82F6"/><stop offset=".55" stop-color="#2563EB"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient><linearGradient id="w" x2="1" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#DBEAFE"/></linearGradient></defs><rect width="256" height="256" rx="58" fill="url(#b)"/><path d="M62 152 138 62c6-7 17-6 21 2l35 64c4 7 0 16-8 18L76 170c-11 2-20-10-14-18Z" fill="#93C5FD" opacity=".5"/><path d="M66 96 178 78c10-2 18 8 13 17l-55 97c-5 8-17 8-22 0l-54-82c-5-7-1-13 6-14Z" fill="url(#w)"/><circle cx="128" cy="132" r="14.5" fill="#2563EB"/></svg><div class="title">知枢工作台</div><div id="status" class="status">正在唤醒本地知枢引擎…</div><div id="bar" class="bar"><i></i></div><div id="error" class="error"><div>本地引擎启动失败，请重试或查看日志。</div><button id="retry">重试启动</button><button id="logs">查看日志目录</button></div></main><script>const TARGET_ORIGIN="http://zhishu.localhost/";const invoke=()=>window.__TAURI__?.core?.invoke;const listen=()=>window.__TAURI__?.event?.listen;let timer=null,navigated=false;function go(url){if(navigated)return;navigated=true;if(timer){clearInterval(timer);timer=null}location.replace(url||TARGET_ORIGIN)}function showError(){if(timer){clearInterval(timer);timer=null}document.getElementById("status").textContent="本地引擎暂未响应";document.getElementById("bar").style.display="none";document.getElementById("error").style.display="block"}function startPolling(){if(timer)clearInterval(timer);let n=0;timer=setInterval(async()=>{n++;try{const u=await invoke()?.("get_backend_url");if(u){go(u);return}}catch(_){}if(n>38)showError()},500)}async function init(){try{await listen()?.("backend-ready",e=>{if(e?.payload)go(e.payload);else go(TARGET_ORIGIN)});const u=await invoke()?.("get_backend_url");if(u){go(u);return}startPolling()}catch(_){showError()}}document.getElementById("retry").onclick=async()=>{document.getElementById("error").style.display="none";document.getElementById("bar").style.display="block";document.getElementById("status").textContent="正在重新唤醒本地知枢引擎…";startPolling();try{const ok=await invoke()?.("retry_backend_start");if(ok){const u=await invoke()?.("get_backend_url");go(u||TARGET_ORIGIN)}}catch(_){}};document.getElementById("logs").onclick=()=>invoke()?.("open_log_folder");init();</script></body></html>
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>知枢工作台</title>
+  <style>
+    :root {
+      --bg: #F4F6FA;
+      --card: #FFFFFF;
+      --border: #E5E7EB;
+      --text: #101216;
+      --muted: #5B6475;
+      --accent: #2563EB;
+      --accent-hover: #1D4ED8;
+      --danger-bg: #FEF2F2;
+      --danger-border: #FECACA;
+      --danger-text: #B91C1C;
+      --hint-bg: #EFF6FF;
+      --hint-border: #BFDBFE;
+      --hint-text: #1E40AF;
+      --surface: #F8FAFC;
+      --code-bg: #0F172A;
+      --code-text: #E2E8F0;
+      --btn-sec-bg: #FFFFFF;
+      --btn-sec-hover: #F3F4F6;
+      --shadow: 0 20px 60px rgba(15, 23, 42, 0.08);
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0E1117;
+        --card: #161B24;
+        --border: #262E3D;
+        --text: #F3F4F6;
+        --muted: #9CA3AF;
+        --accent: #3B82F6;
+        --accent-hover: #2563EB;
+        --danger-bg: rgba(239, 68, 68, 0.12);
+        --danger-border: rgba(248, 113, 113, 0.35);
+        --danger-text: #FCA5A5;
+        --hint-bg: rgba(59, 130, 246, 0.12);
+        --hint-border: rgba(96, 165, 250, 0.35);
+        --hint-text: #93C5FD;
+        --surface: #11161F;
+        --code-bg: #090D14;
+        --code-text: #CBD5E1;
+        --btn-sec-bg: #1E2532;
+        --btn-sec-hover: #283142;
+        --shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .card {
+      width: min(400px, calc(100vw - 48px));
+      text-align: center;
+      padding: 36px 32px;
+      border-radius: 22px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      transition: width 0.22s ease, padding 0.22s ease;
+    }
+    .card.failed {
+      width: min(580px, calc(100vw - 48px));
+      padding: 30px 30px 26px;
+    }
+    .icon {
+      width: 76px;
+      height: 76px;
+      display: block;
+      margin: 0 auto;
+      transition: width 0.2s ease, height 0.2s ease;
+    }
+    .card.failed .icon {
+      width: 56px;
+      height: 56px;
+    }
+    .title {
+      font-size: 22px;
+      font-weight: 700;
+      margin: 14px 0 6px;
+      letter-spacing: -0.01em;
+    }
+    .status {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .status.retrying {
+      color: var(--accent);
+      font-weight: 500;
+    }
+    .bar {
+      height: 4px;
+      width: 180px;
+      margin: 22px auto 6px;
+      background: rgba(37, 99, 235, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar i {
+      display: block;
+      height: 100%;
+      width: 40%;
+      background: var(--accent);
+      border-radius: 999px;
+      animation: run 1.2s infinite ease-in-out;
+    }
+    @keyframes run {
+      0% { transform: translateX(-120%); }
+      100% { transform: translateX(350%); }
+    }
+    .error-panel {
+      display: none;
+      margin-top: 18px;
+      text-align: left;
+    }
+    .card.failed .error-panel {
+      display: block;
+    }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: var(--danger-text);
+      font-size: 13.5px;
+      line-height: 1.55;
+      word-break: break-word;
+    }
+    .alert-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(185, 28, 28, 0.12);
+      color: var(--danger-text);
+      white-space: nowrap;
+    }
+    .hint {
+      display: none;
+      margin-top: 10px;
+      padding: 10px 13px;
+      border-radius: 10px;
+      background: var(--hint-bg);
+      border: 1px solid var(--hint-border);
+      color: var(--hint-text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .hint.visible {
+      display: block;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    .btn {
+      flex: 1 1 auto;
+      min-width: 112px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--btn-sec-bg);
+      color: var(--text);
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--btn-sec-hover);
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      border-color: transparent;
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    .btn-copied {
+      border-color: #10B981;
+      color: #059669;
+    }
+    @media (prefers-color-scheme: dark) {
+      .btn-copied {
+        color: #34D399;
+      }
+    }
+    .diag-details {
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .diag-details summary {
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .diag-details summary::-webkit-details-marker {
+      display: none;
+    }
+    .summary-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chevron {
+      display: inline-block;
+      width: 14px;
+      text-align: center;
+      color: var(--muted);
+      transition: transform 0.18s ease;
+    }
+    .diag-details[open] .chevron {
+      transform: rotate(90deg);
+    }
+    .summary-meta {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--muted);
+    }
+    .diag-body {
+      border-top: 1px solid var(--border);
+      padding: 12px 14px 14px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: 78px 1fr;
+      gap: 6px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      margin: 0 0 12px;
+    }
+    .meta-grid dt {
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .meta-grid dd {
+      margin: 0;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
+      word-break: break-all;
+    }
+    .log-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .log-box {
+      margin: 0;
+      padding: 10px 12px;
+      max-height: 170px;
+      overflow: auto;
+      border-radius: 8px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
+      font-size: 11.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <main id="card" class="card">
+    <svg class="icon" viewBox="0 0 256 256" aria-hidden="true">
+      <defs>
+        <linearGradient id="b" x2="1" y2="1">
+          <stop stop-color="#3B82F6"/>
+          <stop offset=".55" stop-color="#2563EB"/>
+          <stop offset="1" stop-color="#1D4ED8"/>
+        </linearGradient>
+        <linearGradient id="w" x2="1" y2="1">
+          <stop stop-color="#fff"/>
+          <stop offset="1" stop-color="#DBEAFE"/>
+        </linearGradient>
+      </defs>
+      <rect width="256" height="256" rx="58" fill="url(#b)"/>
+      <path d="M62 152 138 62c6-7 17-6 21 2l35 64c4 7 0 16-8 18L76 170c-11 2-20-10-14-18Z" fill="#93C5FD" opacity=".5"/>
+      <path d="M66 96 178 78c10-2 18 8 13 17l-55 97c-5 8-17 8-22 0l-54-82c-5-7-1-13 6-14Z" fill="url(#w)"/>
+      <circle cx="128" cy="132" r="14.5" fill="#2563EB"/>
+    </svg>
+    <div class="title">知枢工作台</div>
+    <div id="status" class="status">正在唤醒本地知枢引擎…</div>
+    <div id="bar" class="bar"><i></i></div>
+
+    <section id="error" class="error-panel" aria-live="polite">
+      <div class="alert">
+        <div class="alert-head">
+          <span>本地引擎启动失败</span>
+          <span id="failure-badge" class="badge">等待诊断</span>
+        </div>
+        <div id="error-summary">正在采集本地引擎诊断信息…</div>
+      </div>
+
+      <div id="hint-box" class="hint"></div>
+
+      <div class="actions">
+        <button id="retry" type="button" class="btn btn-primary">重试启动</button>
+        <button id="copy" type="button" class="btn">复制诊断信息</button>
+        <button id="logs" type="button" class="btn">查看日志目录</button>
+      </div>
+
+      <details id="diag-details" class="diag-details">
+        <summary>
+          <span class="summary-left">
+            <span class="chevron" aria-hidden="true">&#9656;</span>
+            <span>诊断详情</span>
+          </span>
+          <span id="summary-meta" class="summary-meta">点击展开环境与日志摘要</span>
+        </summary>
+        <div class="diag-body">
+          <dl class="meta-grid">
+            <dt>故障代码</dt><dd id="meta-failure">-</dd>
+            <dt>启动统计</dt><dd id="meta-attempts">-</dd>
+            <dt>Python</dt><dd id="meta-python">-</dd>
+            <dt>引擎目录</dt><dd id="meta-root">-</dd>
+            <dt>本地端口</dt><dd id="meta-port">-</dd>
+            <dt>日志文件</dt><dd id="meta-log-path">-</dd>
+            <dt>应用环境</dt><dd id="meta-env">-</dd>
+          </dl>
+          <div class="log-label">server.log 最近 15 行日志摘要（敏感令牌已自动脱敏）</div>
+          <pre id="diag-log" class="log-box">暂无日志输出</pre>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const TARGET_ORIGIN = "http://zhishu.localhost/";
+    const FAILURE_LABELS = {
+      entry_missing: "缺少引擎入口",
+      python_not_found: "未找到 Python",
+      spawn_failed: "进程启动受阻",
+      exited_early: "引擎异常退出",
+      handshake_invalid: "安全握手异常",
+      heartbeat_timeout: "安全心跳超时",
+      handshake_timeout: "引擎握手超时",
+    };
+
+    const invoke = () => window.__TAURI__?.core?.invoke;
+    const listen = () => window.__TAURI__?.event?.listen;
+
+    const elCard = document.getElementById("card");
+    const elStatus = document.getElementById("status");
+    const elBar = document.getElementById("bar");
+    const elBadge = document.getElementById("failure-badge");
+    const elSummary = document.getElementById("error-summary");
+    const elHint = document.getElementById("hint-box");
+    const elSummaryMeta = document.getElementById("summary-meta");
+    const elMetaFailure = document.getElementById("meta-failure");
+    const elMetaAttempts = document.getElementById("meta-attempts");
+    const elMetaPython = document.getElementById("meta-python");
+    const elMetaRoot = document.getElementById("meta-root");
+    const elMetaPort = document.getElementById("meta-port");
+    const elMetaLogPath = document.getElementById("meta-log-path");
+    const elMetaEnv = document.getElementById("meta-env");
+    const elDiagLog = document.getElementById("diag-log");
+    const btnRetry = document.getElementById("retry");
+    const btnCopy = document.getElementById("copy");
+    const btnLogs = document.getElementById("logs");
+
+    let timer = null;
+    let navigated = false;
+    let retrying = false;
+    let copyResetTimer = null;
+    let latestDiag = null;
+
+    function stopPolling() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+
+    function go(url) {
+      if (navigated) return;
+      navigated = true;
+      stopPolling();
+      location.replace(url || TARGET_ORIGIN);
+    }
+
+    function setLoading(message, isRetryingPhase) {
+      elCard.classList.remove("failed");
+      elBar.style.display = "block";
+      elStatus.textContent = message;
+      elStatus.classList.toggle("retrying", Boolean(isRetryingPhase));
+    }
+
+    async function fetchDiagnostics() {
+      try {
+        const res = await invoke()?.("get_boot_diagnostics");
+        if (res && typeof res === "object") {
+          latestDiag = res;
+          return res;
+        }
+      } catch (_) {}
+      return latestDiag;
+    }
+
+    function renderDiagnostics(diag) {
+      const d = diag || {};
+      const failureCode = d.failure || "unknown";
+      const label = FAILURE_LABELS[failureCode] || "启动异常";
+      const exitSuffix = d.exit_code !== null && d.exit_code !== undefined
+        ? ` (退出码 ${d.exit_code})`
+        : "";
+      elBadge.textContent = label + exitSuffix;
+
+      elSummary.textContent =
+        d.last_error || "本地引擎暂未响应，请展开诊断详情查看日志摘要，或点击「重试启动」。";
+
+      if (d.hint) {
+        elHint.textContent = `建议处理：${d.hint}`;
+        elHint.classList.add("visible");
+      } else {
+        elHint.textContent = "";
+        elHint.classList.remove("visible");
+      }
+
+      const tail = Array.isArray(d.log_tail) ? d.log_tail : [];
+      elSummaryMeta.textContent = tail.length > 0
+        ? `最近 ${tail.length} 行日志`
+        : "暂无日志记录";
+
+      elMetaFailure.textContent =
+        d.exit_code !== null && d.exit_code !== undefined
+          ? `${failureCode} / exit_code=${d.exit_code}`
+          : failureCode;
+      elMetaAttempts.textContent =
+        `第 ${d.attempts ?? 0} 次启动（自动自愈 ${d.self_heal_attempts ?? 0} 次）`;
+      elMetaPython.textContent = d.python_path || "未检测到";
+      elMetaRoot.textContent = d.root_dir || "未知";
+      elMetaPort.textContent = d.port && d.port > 0 ? `127.0.0.1:${d.port}` : "未分配 (0)";
+      elMetaLogPath.textContent = d.log_path || "未知";
+      elMetaEnv.textContent = [
+        d.app_version ? `v${d.app_version}` : "",
+        d.os || "",
+      ].filter(Boolean).join(" · ") || "未知";
+
+      elDiagLog.textContent = tail.length > 0
+        ? tail.join("\n")
+        : "暂无日志输出（server.log 尚未生成或为空）。";
+    }
+
+    function formatDiagnosticsText(diag) {
+      const d = diag || {};
+      const tail = Array.isArray(d.log_tail) ? d.log_tail : [];
+      const lines = [
+        "=== 知枢工作台 启动诊断报告 ===",
+        `应用版本: ${d.app_version ? "v" + d.app_version : "未知"} (${d.os || "未知系统"})`,
+        `当前阶段: ${d.phase || "failed"}`,
+        `故障类型: ${d.failure || "unknown"}${d.exit_code !== null && d.exit_code !== undefined ? ` (exit_code=${d.exit_code})` : ""}`,
+        `启动统计: 共 ${d.attempts ?? 0} 次，自动自愈 ${d.self_heal_attempts ?? 0} 次`,
+        `错误原因: ${d.last_error || "未知"}`,
+        `建议处理: ${d.hint || "无"}`,
+        `Python 路径: ${d.python_path || "未检测到"}`,
+        `引擎根目录: ${d.root_dir || "未知"}`,
+        `本地端口: ${d.port && d.port > 0 ? d.port : 0}`,
+        `日志文件: ${d.log_path || "未知"}`,
+        "--- server.log 最近 15 行 ---",
+        tail.length > 0 ? tail.join("\n") : "(暂无日志输出)",
+      ];
+      return lines.join("\n");
+    }
+
+    async function showError(diag) {
+      stopPolling();
+      const resolved = diag || (await fetchDiagnostics());
+      latestDiag = resolved;
+      elBar.style.display = "none";
+      elStatus.classList.remove("retrying");
+      elStatus.textContent = "未能连接到本地知枢引擎，请查看下方诊断信息";
+      elCard.classList.add("failed");
+      renderDiagnostics(resolved);
+    }
+
+    function startPolling() {
+      stopPolling();
+      let ticks = 0;
+      timer = setInterval(async () => {
+        ticks++;
+        try {
+          const url = await invoke()?.("get_backend_url");
+          if (url) {
+            go(url);
+            return;
+          }
+          const diag = await fetchDiagnostics();
+          if (diag) {
+            if (diag.ok || diag.phase === "ready") {
+              const readyUrl = await invoke()?.("get_backend_url");
+              go(readyUrl || TARGET_ORIGIN);
+              return;
+            }
+            if (diag.phase === "retrying") {
+              setLoading("首次启动未响应，正在自动自愈并重试本地引擎…", true);
+            } else if (diag.phase === "failed" && !retrying) {
+              await showError(diag);
+              return;
+            }
+          }
+        } catch (_) {}
+        // Safety ceiling (~50s): covers initial handshake + heartbeat + automatic self-heal retry.
+        if (ticks >= 100) {
+          await showError();
+        }
+      }, 500);
+    }
+
+    async function copyText(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch (_) {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    btnRetry.onclick = async () => {
+      if (retrying) return;
+      retrying = true;
+      btnRetry.disabled = true;
+      setLoading("正在重新唤醒本地知枢引擎…", false);
+      startPolling();
+      try {
+        const ok = await invoke()?.("retry_backend_start");
+        if (ok) {
+          const u = await invoke()?.("get_backend_url");
+          go(u || TARGET_ORIGIN);
+          return;
+        }
+        await showError();
+      } catch (err) {
+        const diag = await fetchDiagnostics();
+        await showError(diag || { last_error: `重试调用失败：${err}` });
+      } finally {
+        retrying = false;
+        btnRetry.disabled = false;
+      }
+    };
+
+    btnCopy.onclick = async () => {
+      const diag = (await fetchDiagnostics()) || latestDiag;
+      const text = formatDiagnosticsText(diag);
+      const ok = await copyText(text);
+      if (copyResetTimer) clearTimeout(copyResetTimer);
+      btnCopy.textContent = ok ? "已复制诊断信息 ✓" : "复制失败，请手动展开选中";
+      btnCopy.classList.toggle("btn-copied", ok);
+      copyResetTimer = setTimeout(() => {
+        btnCopy.textContent = "复制诊断信息";
+        btnCopy.classList.remove("btn-copied");
+      }, 2200);
+    };
+
+    btnLogs.onclick = () => {
+      invoke()?.("open_log_folder");
+    };
+
+    async function init() {
+      try {
+        await listen()?.("backend-ready", (e) => {
+          go(e?.payload || TARGET_ORIGIN);
+        });
+        await listen()?.("backend-failed", (e) => {
+          if (!retrying) {
+            showError(e?.payload);
+          }
+        });
+        const url = await invoke()?.("get_backend_url");
+        if (url) {
+          go(url);
+          return;
+        }
+        const diag = await fetchDiagnostics();
+        if (diag && diag.phase === "failed") {
+          await showError(diag);
+          return;
+        }
+        if (diag && diag.phase === "retrying") {
+          setLoading("首次启动未响应，正在自动自愈并重试本地引擎…", true);
+        }
+        startPolling();
+      } catch (_) {
+        await showError();
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

@@ -40,4 +40,66 @@ impl ProcessJob {
 #[cfg(not(windows))] pub struct ProcessJob;
 #[cfg(not(windows))] impl ProcessJob { pub fn new()->Option<Self>{Some(Self)} pub fn assign_child(&self,_:&Child)->bool{true} }
 
-#[cfg(test)] mod tests { use super::*; #[test] fn token_is_64_hex_and_unique(){let a=generate_token_hex();let b=generate_token_hex();assert_eq!(a.len(),64);assert!(a.chars().all(|c|c.is_ascii_hexdigit()&&(!c.is_ascii_uppercase())));assert_ne!(a,b);} #[test] fn job_object_creates_cleanly(){assert!(ProcessJob::new().is_some());} }
+/// Severity of a lightweight desktop notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLevel {
+    Info,
+    Error,
+}
+
+/// Show a lightweight, non-blocking native notice. The dialog runs on its own
+/// thread so tray handlers and the event loop never wait on user interaction.
+#[cfg(windows)]
+pub fn notify(title: &str, body: &str, level: NoticeLevel) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            flags: u32,
+        ) -> i32;
+    }
+    const MB_ICONERROR: u32 = 0x10;
+    const MB_ICONINFORMATION: u32 = 0x40;
+    const MB_SETFOREGROUND: u32 = 0x1_0000;
+    const MB_TOPMOST: u32 = 0x4_0000;
+    let text = to_wide(body);
+    let caption = to_wide(title);
+    let icon = match level {
+        NoticeLevel::Info => MB_ICONINFORMATION,
+        NoticeLevel::Error => MB_ICONERROR,
+    };
+    let _worker = std::thread::spawn(move || unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            icon | MB_SETFOREGROUND | MB_TOPMOST,
+        );
+    });
+}
+
+#[cfg(not(windows))]
+pub fn notify(title: &str, body: &str, level: NoticeLevel) {
+    eprintln!("[{level:?}] {title}: {body}");
+}
+
+#[cfg(windows)]
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Open a directory in the platform file manager, creating it first. Failures are ignored.
+pub fn open_folder(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(windows)]
+    let launcher = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let launcher = "open";
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let launcher = "xdg-open";
+    let _ = std::process::Command::new(launcher).arg(dir).spawn();
+}
+
+#[cfg(test)] mod tests { use super::*; #[cfg(windows)] #[test] fn wide_strings_are_nul_terminated(){let w=to_wide("知枢");assert_eq!(w.last(),Some(&0));assert_eq!(w.len(),3);} #[test] fn token_is_64_hex_and_unique(){let a=generate_token_hex();let b=generate_token_hex();assert_eq!(a.len(),64);assert!(a.chars().all(|c|c.is_ascii_hexdigit()&&(!c.is_ascii_uppercase())));assert_ne!(a,b);} #[test] fn job_object_creates_cleanly(){assert!(ProcessJob::new().is_some());} }
