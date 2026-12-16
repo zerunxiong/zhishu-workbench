@@ -291,7 +291,7 @@ class V21MultimodalTests(unittest.TestCase):
                         "steps": ["建立目录", "导入样本"],
                         "tools": [{"name": "Obsidian", "use": "管理本地 Markdown"}],
                     },
-                    "storyboard": {"vision_summary": "画面演示批量导入"},
+                    "storyboard": {"vision_summary": "画面演示批量导入", "timestamps": ["00:05", "00:20"]},
                     "comments_threads": [{"text": "大量 PDF 导入较慢"}],
                     "user_intent": {"latest": "周末完成最小试跑"},
                 },
@@ -315,7 +315,8 @@ class V21MultimodalTests(unittest.TestCase):
         )
         for key in (
             "executive_summary", "action_plan", "software_stack", "hardware_setup",
-            "build_vs_buy", "citations", "markdown",
+            "build_vs_buy", "decision_rules", "evidence_ledger", "residue_and_boundaries",
+            "copywriting_recipe", "citations", "markdown",
         ):
             self.assertIn(key, local)
         self.assertEqual(local["provider"], "local_structured")
@@ -326,6 +327,31 @@ class V21MultimodalTests(unittest.TestCase):
         self.assertEqual(len(local["citations"]), 2)
         self.assertIn("大量 PDF 导入较慢", local["markdown"])
         self.assertIn("先小目录测试", local["markdown"])
+        self.assertTrue(local["decision_rules"])
+        self.assertTrue(any(
+            entry["record_id"] == "bilibili_BV1test00001" and "00:05" in entry["timestamps"]
+            for entry in local["evidence_ledger"]
+        ))
+        self.assertTrue(any(
+            entry["source_type"] == "comment_thread" and "大量 PDF" in entry["evidence"]
+            for entry in local["evidence_ledger"]
+        ))
+        self.assertTrue(any(
+            entry["item"] == "建立目录" for entry in local["residue_and_boundaries"]["deduplicated"]
+        ))
+        self.assertTrue(local["residue_and_boundaries"]["failure_conditions"])
+        self.assertIsNone(local["copywriting_recipe"])
+        self.assertIn("## 7. 核心判断准则", local["markdown"])
+        self.assertIn("## 8. 可回查证据账本", local["markdown"])
+        self.assertIn("## 9. 淘汰项与适用边界", local["markdown"])
+
+        skill = distiller.export_skill_markdown(local)
+        self.assertTrue(skill.startswith("---\nname: distilled-practice\ndescription: "))
+        self.assertIn("## Decision rules", skill)
+        self.assertIn("## Evidence protocol", skill)
+        self.assertIn("## Residue and stop conditions", skill)
+        self.assertIn("建立目录", skill)
+        self.assertIn("bilibili_BV1test00001", skill)
 
         def fake_post(url, headers, payload, timeout=120):
             fake_post.calls += 1
@@ -339,6 +365,20 @@ class V21MultimodalTests(unittest.TestCase):
                     "build_when_necessary": ["冲突规则不足时再开发"],
                     "minimum_viable_architecture": ["适配器 + 审核界面"],
                 },
+                "decision_rules": [{
+                    "when": "配置同步前", "choose": "先备份并小样本试跑", "avoid": "直接全量同步",
+                    "evidence_record_ids": ["douyin_123", "fake_should_not_pass"],
+                }],
+                "evidence_ledger": [{
+                    "conclusion": "同步前必须备份", "record_id": "douyin_123",
+                    "timestamps": ["99:59"], "source_type": "key_point", "evidence": "同步前必须备份",
+                }, {
+                    "conclusion": "编造结论", "record_id": "douyin_123", "evidence": "原文不存在的证据",
+                }],
+                "residue_and_boundaries": {
+                    "failure_conditions": ["样本冲突不可恢复时停止"],
+                },
+                "copywriting_recipe": None,
                 "citations": [{"record_id": "fake_should_not_pass"}],
             }, ensure_ascii=False)}}]}
         fake_post.calls = 0
@@ -353,6 +393,32 @@ class V21MultimodalTests(unittest.TestCase):
         self.assertEqual(enhanced["provider"], "openai_compatible")
         self.assertIn("先备份", enhanced["executive_summary"])
         self.assertEqual([c["record_id"] for c in enhanced["citations"]], ["bilibili_BV1test00001", "douyin_123"])
+        self.assertEqual(enhanced["decision_rules"][0]["evidence_record_ids"], ["douyin_123"])
+        self.assertEqual(enhanced["evidence_ledger"][0]["record_id"], "douyin_123")
+        self.assertEqual(enhanced["evidence_ledger"][0]["timestamps"], [])
+        self.assertEqual(len(enhanced["evidence_ledger"]), 1)
+        self.assertEqual(enhanced["residue_and_boundaries"]["failure_conditions"], ["样本冲突不可恢复时停止"])
+
+    def test_copywriting_recipe_is_opt_in_by_content(self):
+        result = distiller.distill_practice_blueprint(
+            [{
+                "record_id": "douyin_copy",
+                "title": "爆款短视频文案拆解",
+                "author": "文案博主",
+                "key_points": ["黄金三秒先展示结果反差"],
+                "steps": ["Hook 抛痛点", "演示案例", "给出行动"],
+                "extra": {},
+            }],
+            scope_label="文案表达",
+            settings={},
+        )
+        recipe = result["copywriting_recipe"]
+        self.assertIsNotNone(recipe)
+        self.assertIn("黄金三秒", recipe["hook"][0])
+        self.assertEqual(recipe["structure"][0], "Hook 抛痛点")
+        self.assertTrue(recipe["expression_rhythm"])
+        self.assertIn("## 10. 文案 Hook / 结构 / 表达节奏", result["markdown"])
+        self.assertIn("## Optional copywriting recipe", distiller.export_skill_markdown(result))
 
 
 if __name__ == "__main__":
