@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps, features
+from PIL import Image, ImageDraw, ImageFont, ImageOps, features
 
 from . import config
 
@@ -305,6 +305,88 @@ def persist_record_images(
         except (ValueError, OSError, Image.DecompressionBombError):
             continue
     return output
+
+
+def build_storyboard_grid(
+    frame_items: list[dict],
+    out_path: Path,
+    *,
+    cols: int = 3,
+    cell_width: int = 480,
+    quality: int = 82,
+) -> dict | None:
+    """把最多六张画面拼成一张带时间戳的分镜图，供视觉模型一次读懂全片。"""
+    if cols <= 0 or cell_width <= 0:
+        raise ValueError("cols and cell_width must be positive")
+
+    selected = []
+    for position, item in enumerate(frame_items or [], 1):
+        if not isinstance(item, dict):
+            continue
+        raw_path = item.get("abs_path") or item.get("path") or item.get("local_path")
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        if not path.is_file():
+            continue
+        label = str(item.get("ts_label") or "").strip()
+        if not label and item.get("ts") is not None:
+            try:
+                label = _label(float(item["ts"]))
+            except (TypeError, ValueError, OverflowError):
+                label = ""
+        selected.append((path, label or f"#{item.get('index') or position}"))
+        if len(selected) == 6:
+            break
+    if not selected:
+        return None
+
+    cell_height = max(1, round(cell_width * 9 / 16))
+    try:
+        font = ImageFont.load_default(size=max(18, cell_width // 20))
+    except TypeError:  # Pillow < 10.1
+        font = ImageFont.load_default()
+
+    decoded = []
+    for path, label in selected:
+        try:
+            with Image.open(path) as source:
+                image = ImageOps.exif_transpose(source).convert("RGB")
+                contained = ImageOps.contain(image, (cell_width, cell_height), Image.Resampling.LANCZOS)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+        decoded.append((contained, label))
+    if not decoded:
+        return None
+
+    actual_cols = min(cols, len(decoded))
+    rows = math.ceil(len(decoded) / actual_cols)
+    canvas = Image.new("RGB", (actual_cols * cell_width, rows * cell_height), (20, 22, 26))
+    timestamps = []
+    for index, (contained, label) in enumerate(decoded):
+        x = (index % actual_cols) * cell_width
+        y = (index // actual_cols) * cell_height
+        cell = Image.new("RGB", (cell_width, cell_height), (12, 14, 18))
+        cell.paste(contained, ((cell_width - contained.width) // 2, (cell_height - contained.height) // 2))
+        draw = ImageDraw.Draw(cell)
+        text_box = draw.textbbox((0, 0), label, font=font)
+        label_w = text_box[2] - text_box[0] + 20
+        label_h = text_box[3] - text_box[1] + 14
+        draw.rounded_rectangle((8, 8, 8 + label_w, 8 + label_h), radius=5, fill=(0, 0, 0))
+        draw.text((18, 13 - text_box[1]), label, font=font, fill=(255, 255, 255))
+        canvas.paste(cell, (x, y))
+        timestamps.append(label)
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, format="JPEG", quality=max(1, min(95, int(quality))), optimize=True)
+    return {
+        "path": str(out_path),
+        "frames_count": len(timestamps),
+        "timestamps": timestamps,
+        "width": canvas.width,
+        "height": canvas.height,
+    }
 
 
 def _embed(item: dict, prefix: str) -> str:

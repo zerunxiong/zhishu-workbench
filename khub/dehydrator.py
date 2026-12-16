@@ -5,6 +5,8 @@
 3) 结合体裁与具体内容，动态生成 2-3 个专属「让 AI 做事」行动建议（核实 / 拆解 / 评估 / 延伸）
 4) 同时保护「纵向深度」与「横向宽度」（跨界高密好内容自动归入 breadth 视野池，绝不误杀）
 """
+import json
+
 from . import config
 from .schema import CONTENT_TYPES, Record
 from .store import heuristic_classify
@@ -37,6 +39,10 @@ DEHYDRATE_SYSTEM = """你是一位极其严苛的「个人认知策展人与信�
      * 跨界视野类优先给 `deepen`（跨学科知识关联延伸）和 `synthesize`（联动馆藏合成专题）
    - `label`：14字以内的具体动作按钮名（如“核查该间歇断食说法的医学依据”、“拆成周末可跑通的配置清单”）
    - `prompt`：交给执行 AI 的明确任务指令（一句话说清核查什么、拆解什么或补充什么）
+5. 【5:5 思辨与多模态证据】：
+   - 若提供用户分享目的，结论和行动步骤必须优先回应这个目的。
+   - 若提供画面分镜理解，将其与转写稿交叉补全；绝不能只因转写为空或过短就把纯图/PPT/操作教程判为噪音。
+   - 热评与楼中楼只作为真实反方线索、适用边界和避坑补充，高赞不代表事实；没有反方证据时严禁捏造。
 
 请严格只输出一个 JSON 对象，格式如下：
 {{
@@ -68,7 +74,51 @@ DEHYDRATE_USER = """来源平台：{platform}
 原标题：{title}
 作者：{author}
 正文/转写稿（共 {chars} 字）：
-{body}"""
+{body}
+
+{context_sections}"""
+
+
+def _vision_summary(rec: Record) -> str:
+    board = (rec.extra or {}).get("storyboard") or {}
+    return str(board.get("vision_summary") or "").strip()
+
+
+def _has_visual_evidence(rec: Record) -> bool:
+    extra = rec.extra or {}
+    board = extra.get("storyboard") or {}
+    return bool(
+        board.get("path") or _vision_summary(rec)
+        or extra.get("keyframes") or extra.get("vault_images")
+    )
+
+
+def build_dehydrate_context(rec: Record) -> str:
+    """构建彼此独立的附言、画面和热评证据段，便于审计提示词输入。"""
+    extra = rec.extra or {}
+    sections = []
+    intent_data = extra.get("user_intent") or {}
+    intent = intent_data.get("latest") if isinstance(intent_data, dict) else intent_data
+    if str(intent or "").strip():
+        sections.append(
+            "【用户的分享目的】\n" + str(intent).strip()
+            + "\n要求：核心结论、摘要与行动步骤必须紧扣此目的，不泛泛复述。"
+        )
+    visual = _vision_summary(rec)
+    if visual:
+        sections.append(
+            "【画面分镜理解】\n" + visual
+            + "\n要求：补充纯图、PPT、图表与软件操作画面信息，与正文相互印证。"
+        )
+    threads = extra.get("comments_threads") or []
+    if threads:
+        sections.append(
+            "【精选高赞热评与楼中楼】\n"
+            + json.dumps(threads, ensure_ascii=False, indent=2)
+            + "\n要求：把其中真实存在的质疑、失败经历与避坑补充融入 5:5 思辨；"
+              "高赞不等于事实，不得捏造材料中不存在的反方。"
+        )
+    return "\n\n".join(sections)
 
 
 def dehydrate_record(rec: Record, *, log=print) -> Record:
@@ -76,7 +126,7 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
     s = config.load_settings()
     txt = (rec.transcript or "").strip()
 
-    if rec.status == "no_content" or len(txt) < 12:
+    if (rec.status == "no_content" or len(txt) < 12) and not _has_visual_evidence(rec):
         rec.density_score = 8
         rec.density_tier = "low"
         rec.noise_reason = rec.extra.get("error") or "纯音乐、无对白或正文过短，无实质信息"
@@ -99,6 +149,7 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
         author=rec.author or "",
         chars=len(txt),
         body=clipped,
+        context_sections=build_dehydrate_context(rec),
     )
 
     try:
@@ -120,6 +171,11 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
     tier = str(data.get("density_tier") or "").lower()
     if tier not in ("high", "medium", "low"):
         tier = "high" if score >= 70 else ("medium" if score >= 35 else "low")
+    if _has_visual_evidence(rec) and not _vision_summary(rec) and len(txt) < 40:
+        # 文本模型看不到图片，不能在视觉缺失时替它断言“无干货”。
+        score = max(score, 45)
+        tier = "unrated"
+        data["noise_reason"] = ""
 
     ctype = str(data.get("content_type") or "claim_opinion")
     if ctype not in CONTENT_TYPES:
@@ -170,7 +226,23 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
 
 
 def _apply_heuristic(rec: Record) -> Record:
-    h = heuristic_classify(rec.title, rec.transcript, rec.status, rec.source)
+    visual = _vision_summary(rec)
+    has_visual = _has_visual_evidence(rec)
+    classification_text = (rec.transcript or "") + ("\n" + visual if visual else "")
+    h = heuristic_classify(
+        rec.title,
+        classification_text,
+        "text" if has_visual else rec.status,
+        rec.source,
+    )
+    if has_visual and h["density_tier"] == "low":
+        # 有画面但未获得任何文字时只能标“理解不完整”，不能断言没有干货。
+        h.update({
+            "density_score": 45,
+            "density_tier": "unrated",
+            "noise_reason": "",
+            "category": rec.category or "待补充视觉理解",
+        })
     rec.density_score = h["density_score"]
     rec.density_tier = h["density_tier"]
     rec.noise_reason = h["noise_reason"]
@@ -183,4 +255,13 @@ def _apply_heuristic(rec: Record) -> Record:
             {"kind": a["kind"], "label": a["label"], "prompt": a["desc"]}
             for a in CONTENT_TYPES[rec.content_type]["default_actions"]
         ]
+    if visual:
+        if not rec.summary:
+            rec.summary = visual
+        if not rec.one_liner:
+            rec.one_liner = visual.splitlines()[0][:60]
+    elif has_visual and not rec.one_liner:
+        rec.one_liner = "已保留画面分镜；视觉理解暂不可用，内容待补充"
+    if has_visual:
+        rec.noise_reason = ""
     return rec

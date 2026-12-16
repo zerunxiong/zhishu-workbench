@@ -7,8 +7,8 @@ import shutil
 import time
 from pathlib import Path
 
-from . import adapters, asr, config, dehydrator, media_frames, taxonomy
-from .schema import Record, Segment
+from . import adapters, asr, config, dehydrator, media_frames, taxonomy, vision
+from .schema import Record, Segment, now_iso
 from .store import Store
 
 DONE_STATUS = ("text", "transcribed")
@@ -39,6 +39,115 @@ def static_record_id(src: str) -> str | None:
     return None
 
 
+_SHARED_URL_RE = re.compile(r"https?://[^\s\u3000-\u303f\uff00-\uffef<>\"'】）》\]]+")
+_URL_TRAILING_PUNCT = ".,;:!?)）】」'\"》]"
+_SHARE_COMMAND_RE = re.compile(
+    r"(?:长按复制(?:此条)?(?:消息|口令|链接)?"
+    r"|复制(?:(?:后)?打开(?:抖音|快手|小红书|哔哩哔哩|B站)?|此条消息|口令|链接)"
+    r"|打开(?:抖音|快手|小红书|哔哩哔哩|B站)(?:看看|查看)?|点击(?:下方)?链接"
+    r"|分享自(?:抖音|快手|小红书|哔哩哔哩|B站)|快来(?:看看|围观))",
+    re.I,
+)
+
+
+def extract_urls_and_intent(raw: str) -> tuple[list[str], str]:
+    """分离链接与用户手写附言，去掉平台自动附加的分享口令。"""
+    raw = (raw or "").strip()
+    urls = []
+    for match in _SHARED_URL_RE.finditer(raw):
+        url = match.group(0).rstrip(_URL_TRAILING_PUNCT)
+        if url and url not in urls:
+            urls.append(url)
+    if not urls:
+        return [], ""
+
+    fragments = []
+    for fragment in _SHARED_URL_RE.sub("\n", raw).splitlines():
+        text = fragment.strip()
+        if not text:
+            continue
+        if re.search(r"看看\s*【[^】]*】|【[^】]*】.*(?:作品|视频|图文)", text):
+            text = re.sub(r"看看\s*【[^】]*】|【[^】]*】.*?(?:作品|视频|图文)", "", text)
+        text = _SHARE_COMMAND_RE.sub("", text)
+        text = re.sub(r"^\s*\d+(?:\.\d+)?\s*(?=复制|$)", "", text)
+        text = re.sub(r"^(?:抖音|快手|小红书|哔哩哔哩|B站)(?:分享|口令)?$", "", text, flags=re.I)
+        text = text.strip(" \t，,。；;：:-—~！!【】[]")
+        if text and not re.fullmatch(r"[\d.]+", text):
+            fragments.append(text)
+    return urls, "\n".join(dict.fromkeys(fragments)).strip()
+
+
+def _merge_user_intent(rec: Record, intent: str) -> Record:
+    intent = (intent or "").strip()
+    if not intent:
+        return rec
+    previous = rec.extra.get("user_intent") or {}
+    if isinstance(previous, str):
+        previous = {"latest": previous, "history": [previous] if previous else []}
+    history = []
+    for item in previous.get("history") or []:
+        if isinstance(item, dict) and item.get("text"):
+            history.append({"text": str(item["text"]), "at": str(item.get("at") or "")})
+        elif isinstance(item, str) and item.strip():
+            history.append({"text": item.strip(), "at": ""})
+    if not history and previous.get("latest"):
+        history.append({"text": str(previous["latest"]), "at": ""})
+    if not any(item["text"] == intent for item in history):
+        history.append({"text": intent, "at": now_iso()})
+    rec.extra["user_intent"] = {"latest": intent, "history": history[-30:]}
+    return rec
+
+
+def _append_user_intent(store: Store, record_id: str, intent: str) -> Record | None:
+    """重复分享也必须留下新附言；优先使用存储层日后提供的专用合并接口。"""
+    if not (intent or "").strip():
+        return store.get(record_id, with_segments=True)
+    if hasattr(store, "append_user_intent"):
+        result = store.append_user_intent(record_id, intent.strip())
+        if isinstance(result, Record):
+            return result
+        return store.get(record_id, with_segments=True)
+    old = store.get(record_id, with_segments=True)
+    if old is None:
+        return None
+    _merge_user_intent(old, intent)
+    store.upsert(old, write_md=False)
+    return old
+
+
+def _is_blocked(store: Store, record_id: str) -> bool:
+    return bool(hasattr(store, "is_blocked") and store.is_blocked(record_id))
+
+
+def _incoming_user_intent(fr, explicit: str = "") -> str:
+    if explicit.strip():
+        return explicit.strip()
+    value = (fr.extra or {}).get("user_intent") or ""
+    if isinstance(value, dict):
+        value = value.get("latest") or ""
+    return str(value).strip()
+
+
+def _blocked_record(store: Store, record_id: str, src: str = "", fr=None) -> Record:
+    old = store.get(record_id, with_segments=True)
+    if old is not None:
+        old.extra["blocked"] = True
+        return old
+    return Record(
+        record_id=record_id,
+        platform=getattr(fr, "platform", "") or (adapters.pick(src).name if adapters.pick(src) else "unknown"),
+        platform_id=str(getattr(fr, "platform_id", "") or ""),
+        source_url=getattr(fr, "source_url", "") or src,
+        title=getattr(fr, "title", "") or record_id,
+        media_type=getattr(fr, "media_type", "video") or "video",
+        status="no_content",
+        density_tier="low",
+        density_score=0,
+        noise_reason="已加入永久黑名单，跳过收录",
+        extra={"blocked": True},
+    )
+
+
 def would_skip(src: str, *, store: Store | None = None, force: bool = False) -> bool:
     if force:
         return False
@@ -46,6 +155,8 @@ def would_skip(src: str, *, store: Store | None = None, force: bool = False) -> 
     if not rid:
         return False
     st = store or Store()
+    if _is_blocked(st, rid):
+        return True
     old = st.get(rid, with_segments=False)
     return bool(old and old.status in SKIP_STATUS)
 
@@ -100,16 +211,19 @@ def purge_media_cache(keep_days: int = 0) -> dict:
 
 def ingest_one(src: str, *, store: Store | None = None, do_dehydrate: bool | None = None,
                force: bool = False, source: str = "manual", interactive: bool = False,
-               log=print) -> Record:
+               log=print, user_intent: str = "") -> Record:
     st = store or Store()
     ad = adapters.pick(src)
     if ad is None:
         raise ValueError(f"暂无法识别该输入内容：{str(src)[:100]}")
 
     rid = static_record_id(src)
+    if rid and not force and _is_blocked(st, rid):
+        return _blocked_record(st, rid, src)
     if rid and not force:
         old = st.get(rid, with_segments=True)
         if old is not None and old.status in SKIP_STATUS:
+            old = _append_user_intent(st, rid, user_intent) or old
             # 如果旧记录还没做过 AI 脱水且本次要求脱水，顺手补齐！
             if (do_dehydrate is not False) and old.density_tier == "unrated" and old.transcript:
                 old = dehydrator.dehydrate_record(old, log=log)
@@ -122,19 +236,24 @@ def ingest_one(src: str, *, store: Store | None = None, do_dehydrate: bool | Non
     else:
         fr = ad.fetch(src, log=log)
     return process_fetch_result(
-        fr, store=st, do_dehydrate=do_dehydrate, force=force, source=source, log=log
+        fr, store=st, do_dehydrate=do_dehydrate, force=force, source=source, log=log,
+        user_intent=user_intent,
     )
 
 
 def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
-                         force: bool = False, source: str = "sync", log=print) -> Record:
+                         force: bool = False, source: str = "sync", log=print,
+                         user_intent: str = "") -> Record:
     s = config.load_settings()
     if do_dehydrate is None:
         do_dehydrate = bool(s.get("auto_dehydrate", True))
 
     record_id = f"{fr.platform}_{fr.platform_id}"
+    if not force and _is_blocked(store, record_id):
+        return _blocked_record(store, record_id, fr=fr)
     old = store.get(record_id, with_segments=True)
     if old is not None and old.status in SKIP_STATUS and not force:
+        old = _append_user_intent(store, record_id, _incoming_user_intent(fr, user_intent)) or old
         if do_dehydrate and old.density_tier == "unrated" and old.transcript:
             old = dehydrator.dehydrate_record(old, log=log)
             _post_dehydrate_hooks(store, old)
@@ -159,6 +278,13 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
         rec.created_at = old.created_at
         rec.starred = old.starred
         rec.workbench_state = old.workbench_state
+        if (old.extra or {}).get("user_intent"):
+            previous_intent = old.extra["user_intent"]
+            rec.extra["user_intent"] = (
+                dict(previous_intent) if isinstance(previous_intent, dict)
+                else {"latest": str(previous_intent), "history": []}
+            )
+    _merge_user_intent(rec, _incoming_user_intent(fr, user_intent))
 
     segs: list[Segment] = []
     text_source = fr.extra.get("text_source") or ""
@@ -200,23 +326,13 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
             else:
                 rec.status = "failed"
                 rec.extra["error"] = f"{type(e).__name__}: {e}"
-                store.upsert(rec, segs)
-                return rec
     else:
         rec.status = "failed"
         rec.extra["error"] = "未能提取到可识别的音轨、字幕或图文内容"
-        store.upsert(rec, segs)
-        return rec
 
     rec.text_source = text_source or rec.status
 
-    # 2) 执行信息密度脱水与分体裁智能动作生成
-    if do_dehydrate:
-        rec = dehydrator.dehydrate_record(rec, log=log)
-    else:
-        rec = dehydrator._apply_heuristic(rec)
-
-    # 2.5) 抽取视频关键帧与持久化永久富媒体资产（必须在清理临时视频之前完成）
+    # 2) 先抽帧/存图并拼分镜，再脱水：画面证据绝不能晚于内容判断。
     assets_root = config.VAULT_DIR / "assets"
     mf_cfg = s.get("media_frames") or {}
     if mf_cfg.get("enabled", True) and rec.media_type == "video" and rec.media_path:
@@ -264,6 +380,61 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
                 rec.extra["vault_images"] = persisted
         except Exception as exc:
             log(f"[khub] 富媒体图片持久化跳过：{exc}")
+
+    storyboard_items = [*(rec.extra.get("keyframes") or []), *(rec.extra.get("vault_images") or [])]
+    if storyboard_items:
+        try:
+            storyboard_path = media_frames.safe_asset_dir(rec.record_id, assets_root=assets_root) / "storyboard.jpg"
+            board = media_frames.build_storyboard_grid(
+                storyboard_items,
+                storyboard_path,
+                quality=int(mf_cfg.get("image_quality") or 82),
+            )
+            if board:
+                rec.extra["storyboard"] = board
+        except Exception as exc:
+            log(f"[khub] 分镜拼图跳过：{exc}")
+
+    board = rec.extra.get("storyboard") or {}
+    if board.get("path") and len((rec.transcript or "").strip()) < 40:
+        fallback_paths = [
+            Path(item["abs_path"]) for item in storyboard_items
+            if isinstance(item, dict) and item.get("abs_path")
+        ][:6]
+        latest_intent = (rec.extra.get("user_intent") or {}).get("latest", "")
+        visual = vision.analyze_storyboard(
+            Path(board["path"]),
+            title=rec.title,
+            user_intent=latest_intent,
+            settings=s,
+            ocr_fallback_paths=fallback_paths,
+        )
+        board["vision_summary"] = str(visual.get("summary") or "")
+        board["vision"] = visual
+        rec.extra["storyboard"] = board
+        evidence = dict(rec.extra.get("evidence") or {})
+        evidence["completeness"] = visual.get("completeness") or "partial_no_vision"
+        rec.extra["evidence"] = evidence
+        previously_unusable = rec.status in ("failed", "no_content")
+        if visual.get("ok"):
+            base_source = "" if previously_unusable else rec.text_source
+            rec.text_source = f"{base_source}+vision" if base_source else "vision"
+        elif previously_unusable:
+            rec.text_source = "storyboard_pending"
+        if previously_unusable:
+            rec.status = "text"
+            rec.extra.pop("error", None)
+        rec.noise_reason = ""
+
+    if rec.status == "failed" and not board:
+        store.upsert(rec, segs)
+        return rec
+
+    # 3) 执行信息密度脱水与分体裁智能动作生成（附言/分镜/热评均已就位）。
+    if do_dehydrate:
+        rec = dehydrator.dehydrate_record(rec, log=log)
+    else:
+        rec = dehydrator._apply_heuristic(rec)
 
     # 2.8) 补充受控基础分类与精确来源面包屑（严格保护 codex-vocab）
     if rec.source != "codex-vocab":
@@ -449,8 +620,11 @@ def ingest_batch(raw_input_or_list, *, store: Store | None = None, do_dehydrate:
                  force: bool = False, source: str = "manual", interactive: bool = False,
                  log=print) -> dict:
     st = store or Store()
+    user_intent = ""
     if isinstance(raw_input_or_list, str):
-        sources = adapters.extract_sources(raw_input_or_list)
+        sources, user_intent = extract_urls_and_intent(raw_input_or_list)
+        if not sources:
+            sources = adapters.extract_sources(raw_input_or_list)
     else:
         sources = []
         for item in raw_input_or_list:
@@ -462,6 +636,7 @@ def ingest_batch(raw_input_or_list, *, store: Store | None = None, do_dehydrate:
             rec = ingest_one(
                 s, store=st, do_dehydrate=do_dehydrate, force=force,
                 source=source, interactive=interactive, log=log,
+                user_intent=user_intent,
             )
             if rec.status == "failed":
                 failed.append({"source": s, "record_id": rec.record_id, "error": rec.extra.get("error")})
