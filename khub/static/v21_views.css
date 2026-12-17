@@ -2224,3 +2224,26 @@ html[data-theme="dark"] .zs-kcard.is-read img {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   V2.2.1 Apple Liquid Glass 工作室与控件补充高光
+   ========================================================================== */
+.ch-studio .ch-glass {
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.ch-studio .ch-preview-card:focus-visible,
+.ch-studio .ch-plat-item:focus-visible,
+.ch-studio .ch-sub-pill:focus-visible,
+.ch-studio .ch-range-pill:focus-visible {
+  outline: 2px solid var(--zs-brand, #2563EB);
+  outline-offset: 2px;
+}
+html[data-theme="dark"] .wb-bgm-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.34);
+  color: #FDE68A;
+}
+html[data-theme="dark"] .wb-visual-screen-box {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.28);
+}
