@@ -134,25 +134,25 @@
         <button class="nav-item" data-view="overview" type="button" title="知识总览">
           <svg class="ic"><use href="#i-overview"/></svg><span class="nav-label">知识总览</span><span class="nav-badge" id="badge-overview" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="triage" type="button" title="搬运分拣台">
-          <svg class="ic"><use href="#i-triage"/></svg><span class="nav-label">搬运分拣台</span><span class="nav-badge" id="badge-triage" hidden>0</span>
-        </button>
         <button class="nav-item" data-view="workbench" type="button" title="落地工作台">
           <svg class="ic"><use href="#i-workbench"/></svg><span class="nav-label">落地工作台</span><span class="nav-badge" id="badge-workbench" hidden>0</span>
         </button>
-        <button class="nav-item" data-view="distill" type="button" title="板块 × 博主实践蒸馏">
+        <button class="nav-item" data-view="distill" type="button" title="实践蒸馏">
           <svg class="ic"><use href="#i-layers"/></svg><span class="nav-label">实践蒸馏</span>
         </button>
-        <button class="nav-item" data-view="portrait" type="button" title="多维用户画像">
+        <button class="nav-item" data-view="portrait" type="button" title="用户画像">
           <svg class="ic"><use href="#i-user"/></svg><span class="nav-label">用户画像</span>
         </button>
         <button class="nav-item" data-view="secretary" type="button" title="群秘书与日程">
           <svg class="ic"><use href="#i-secretary"/></svg><span class="nav-label">群秘书与日程</span>
         </button>
-        <button class="nav-item" data-view="tools" type="button" title="专题 · GTD · 闲鱼 · 渠道与队列">
-          <svg class="ic"><use href="#i-tools"/></svg><span class="nav-label">专题 · GTD · 渠道</span><span class="nav-badge" id="badge-tools" hidden>0</span>
+        <button class="nav-item" data-view="channels" type="button" title="平台与同步">
+          <svg class="ic"><use href="#i-link"/></svg><span class="nav-label">平台与同步</span>
         </button>
-        <button class="nav-item" data-view="settings" type="button" title="六大设置中心">
+        <button class="nav-item" data-view="gtd" type="button" title="待办清单">
+          <svg class="ic"><use href="#i-target"/></svg><span class="nav-label">待办清单</span><span class="nav-badge" id="badge-gtd" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="settings" type="button" title="设置中心">
           <svg class="ic"><use href="#i-settings"/></svg><span class="nav-label">设置中心</span>
         </button>
       </nav>
@@ -252,19 +252,7 @@
           <div class="noise" id="noise"></div>
         </section>
 
-        <!-- ============ 视图 2：搬运分拣台 ============ -->
-        <section class="view" id="view-triage" data-view="triage" hidden>
-          <div class="view-head">
-            <div>
-              <h1>搬运分拣台</h1>
-              <p class="view-sub" hidden></p>
-            </div>
-            <div class="view-head-actions" id="tri-head-actions"></div>
-          </div>
-          <div class="triage" id="tri-root"></div>
-        </section>
-
-        <!-- ============ 视图 3：落地工作台 ============ -->
+        <!-- ============ 视图 2：落地工作台 ============ -->
         <section class="view" id="view-workbench" data-view="workbench" hidden>
           <div class="view-head">
             <div>
@@ -311,16 +299,28 @@
           <div id="sec-root"></div>
         </section>
 
-        <!-- ============ 视图 5：专题 · GTD · 闲鱼 · 渠道与队列 ============ -->
-        <section class="view" id="view-workspace-tools" data-view="tools" hidden>
+        <!-- ============ 视图 5：平台与同步（三栏液态玻璃工作室） ============ -->
+        <section class="view" id="view-channels" data-view="channels" hidden>
           <div class="view-head">
             <div>
-              <h1>专题 · GTD · 渠道</h1>
+              <h1>平台与同步</h1>
+              <p class="view-sub" hidden></p>
+            </div>
+            <div class="view-head-actions" id="ch-head-actions"></div>
+          </div>
+          <div id="channels-studio-root"></div>
+        </section>
+
+        <!-- ============ 视图 6：待办清单（含专题与看板） ============ -->
+        <section class="view" id="view-gtd" data-view="gtd" hidden>
+          <div class="view-head">
+            <div>
+              <h1>待办清单</h1>
               <p class="view-sub" hidden></p>
             </div>
           </div>
-          <div class="tabs tabs-underline" id="tools-tabs" role="tablist" aria-label="工具分区"></div>
-          <div id="tools-root"></div>
+          <div class="tabs tabs-underline" id="gtd-hub-tabs" role="tablist" aria-label="待办与专题分区"></div>
+          <div id="gtd-hub-root"></div>
         </section>
 
         <!-- ============ 视图 6：六大设置中心 ============ -->
@@ -347,7 +347,7 @@
         <kbd class="kbd">Esc</kbd>
       </div>
       <div class="pal-list" id="pal-list" role="listbox" aria-label="指令结果"></div>
-      <div class="pal-foot"><span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span><span><kbd class="kbd">Enter</kbd> 执行</span><span><kbd class="kbd">J</kbd><kbd class="kbd">K</kbd><kbd class="kbd">X</kbd><kbd class="kbd">M</kbd> 在知识流 / 分拣台中移动、选中、标记</span></div>
+      <div class="pal-foot"><span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span><span><kbd class="kbd">Enter</kbd> 执行</span><span><kbd class="kbd">J</kbd><kbd class="kbd">K</kbd><kbd class="kbd">X</kbd><kbd class="kbd">M</kbd> 在知识流中移动、选中、标记</span></div>
     </div>
   </dialog>
 
@@ -386,7 +386,7 @@
   <!-- ============ Mind Sweep 清空大脑 ============ -->
   <dialog class="dlg" id="dlg-mindsweep" aria-labelledby="ms-title">
     <form method="dialog" class="dlg-card" id="ms-form">
-      <header class="dlg-head"><h3 id="ms-title">Mind Sweep · 清空大脑</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
+      <header class="dlg-head"><h3 id="ms-title">快速清空大脑</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
       <div class="dlg-body">
         <p class="muted">把悬而未决的念头按行倾倒进来，每行自动成为一条收集箱事项。支持 @情境、#标签、!高、~低精力、due:明天。</p>
         <textarea id="ms-text" class="textarea" rows="7" placeholder="例如：&#10;验证那篇 RAG 文章里的重排模型 @电脑 #AI&#10;周末整理健身动作清单 @周末 ~低精力&#10;买一本认知心理学书 due:周末"></textarea>
@@ -400,7 +400,7 @@
     <div class="dlg-card">
       <header class="dlg-head"><h3 id="tx-title">分类树管理</h3><button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button></header>
       <div class="dlg-body">
-        <p class="muted">一级分类共用于知识流、分拣台与设置中心；二级子类用于更细的整理。「娱乐降噪」与「词汇积累」为系统保留的隔离分类，不可编辑或占用。</p>
+        <p class="muted">一级分类共用于知识流与设置中心；二级子类用于更细的整理。「娱乐降噪」与「词汇积累」为系统保留的隔离分类，不可编辑或占用。</p>
         <div id="tx-list" class="tx-list"></div>
         <div id="tx-backfill-result" class="tx-result" hidden></div>
       </div>
@@ -432,7 +432,7 @@
       <div class="dlg-body">
         <div class="ob-grid" id="ob-grid"></div>
       </div>
-      <footer class="dlg-foot"><span class="muted">随时可在「专题 · GTD · 渠道 → 渠道与队列」中重新扫码</span><div class="btn-row"><button class="btn btn-ghost" type="button" id="ob-skip">稍后再说</button><button class="btn btn-primary" type="button" id="ob-done">完成并进入工作台</button></div></footer>
+      <footer class="dlg-foot"><span class="muted">随时可在「平台与同步」中重新扫码</span><div class="btn-row"><button class="btn btn-ghost" type="button" id="ob-skip">稍后再说</button><button class="btn btn-primary" type="button" id="ob-done">完成并进入工作台</button></div></footer>
     </div>
   </dialog>
 
@@ -448,9 +448,9 @@
       </header>
       <div class="dlg-body shortcut-list">
         <p><kbd class="kbd">Ctrl K</kbd><span>打开或关闭全局指令面板</span></p>
-        <p><kbd class="kbd">J / K</kbd><span>在知识流或分拣台中上下移动焦点</span></p>
-        <p><kbd class="kbd">X</kbd><span>选中 / 取消选中当前知识流或分拣条目</span></p>
-        <p><kbd class="kbd">M</kbd><span>调整当前记录分类或设置分拣目标分类</span></p>
+        <p><kbd class="kbd">J / K</kbd><span>在知识流中上下移动焦点</span></p>
+        <p><kbd class="kbd">X</kbd><span>选中 / 取消选中当前知识流条目</span></p>
+        <p><kbd class="kbd">M</kbd><span>调整当前记录分类</span></p>
         <p><kbd class="kbd">Enter</kbd><span>打开当前焦点记录进入落地工作台</span></p>
         <p><kbd class="kbd">Ctrl Z</kbd><span>撤销最近一次轻量操作（已读 / 忽略 / 归档）</span></p>
         <p><kbd class="kbd">← / →</kbd><span>切换灯箱画面，或微调工作台分栏比例</span></p>

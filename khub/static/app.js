@@ -74,12 +74,12 @@ const CTYPE_OPTIONS = [
 
 const VIEWS = {
   overview: { title: "知识总览", section: "view-overview" },
-  triage: { title: "搬运分拣台", section: "view-triage" },
   workbench: { title: "落地工作台", section: "view-workbench" },
   distill: { title: "实践蒸馏", section: "view-distill" },
   portrait: { title: "用户画像", section: "view-portrait" },
   secretary: { title: "群秘书与日程", section: "view-secretary" },
-  tools: { title: "专题 · GTD · 渠道", section: "view-workspace-tools" },
+  channels: { title: "平台与同步", section: "view-channels" },
+  gtd: { title: "待办清单", section: "view-gtd" },
   settings: { title: "设置中心", section: "view-settings" },
 };
 
@@ -604,7 +604,30 @@ const store = {
   feed: { items: [], raw: [], loading: false, showSkeleton: false, loadedOnce: false, error: null, active: -1, selected: new Set(), offset: 0, more: false },
   triage: null,
   wb: { id: "", data: null, mode: "canvas", kind: "verify", busy: false, loading: false, showSkeleton: false, error: null, delivIdx: 0, transcriptQ: "" },
-  tools: { tab: "kanban", gtdTab: "inbox", gtdData: null, gtdCtx: "all", gtdEnergy: "all", gtdArea: "", clarify: null },
+  tools: { tab: "gtd", gtdTab: "inbox", gtdData: null, gtdCtx: "all", gtdEnergy: "all", gtdArea: "", clarify: null },
+  studio: {
+    platform: "douyin",
+    sub: "collection",
+    channelsData: null,
+    jobs: [],
+    settings: null,
+    previewCache: {},
+    previewLoading: false,
+    previewError: null,
+    showOps: false,
+    savingPolicy: false,
+  },
+  clipboardCapture: {
+    loaded: false,
+    loading: false,
+    saving: false,
+    windows_clipboard: false,
+    tiez_clipboard: false,
+    sogou_cloud: false,
+    ai_auto_ingest: false,
+    status: null,
+  },
+  llmConnTest: { testing: false, result: null },
   onboardingChecked: false,
   gtdBadge: 0,
   focusLlmKeyInput: false,
@@ -1113,6 +1136,20 @@ function transition(fn) {
 }
 
 /* ============================== 6. 路由与应用外壳 ============================== */
+function normalizeRoute(rawView, rawSub = "") {
+  const v = String(rawView || "").trim().toLowerCase();
+  const s = String(rawSub || "").trim();
+  if (!v) return { view: "overview", sub: "", redirected: false };
+  // 兼容旧版 #triage 路由：自动静默跳回知识总览，不报错
+  if (v === "triage") return { view: "overview", sub: "", redirected: true };
+  // 兼容旧版 #tools 路由：拆分为「平台与同步」与「待办清单」
+  if (v === "tools") {
+    if (s === "channels") return { view: "channels", sub: "", redirected: true };
+    return { view: "gtd", sub: s || "gtd", redirected: true };
+  }
+  if (!VIEWS[v]) return { view: "overview", sub: "", redirected: true };
+  return { view: v, sub: s, redirected: false };
+}
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   let sub = "";
@@ -1120,30 +1157,38 @@ function parseHash() {
   return { view: parts[0] || "overview", sub };
 }
 function go(view, sub = "") {
-  const hash = `#/${view}${sub ? "/" + encodeURIComponent(sub) : ""}`;
+  const norm = normalizeRoute(view, sub);
+  const hash = `#/${norm.view}${norm.sub ? "/" + encodeURIComponent(norm.sub) : ""}`;
   if (location.hash === hash) route(); else location.hash = hash;
 }
 function route() {
   const { view, sub } = parseHash();
-  showView(VIEWS[view] ? view : "overview", sub);
+  const norm = normalizeRoute(view, sub);
+  if (norm.redirected) {
+    const targetHash = `#/${norm.view}${norm.sub ? "/" + encodeURIComponent(norm.sub) : ""}`;
+    try { history.replaceState(null, "", targetHash); } catch (_) { /* 忽略 */ }
+  }
+  showView(norm.view, norm.sub);
 }
 const ENTER = {};
 function showView(view, sub) {
+  const targetView = VIEWS[view] ? view : "overview";
   const prev = store.view;
   transition(() => {
-    $$(".view").forEach((s) => { s.hidden = s.dataset.view !== view; });
+    $$(".view").forEach((s) => { s.hidden = s.dataset.view !== targetView; });
     $$(".nav-item").forEach((b) => {
-      const on = b.dataset.view === view;
+      const on = b.dataset.view === targetView;
       b.classList.toggle("active", on);
       if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
-    $("#topbar-title").textContent = VIEWS[view].title;
-    document.title = `${VIEWS[view].title} · 知枢工作台`;
+    const topbarTitle = $("#topbar-title");
+    if (topbarTitle) topbarTitle.textContent = VIEWS[targetView].title;
+    document.title = `${VIEWS[targetView].title} · 知枢工作台`;
   });
-  store.view = view;
+  store.view = targetView;
   store.sub = sub;
-  if (prev !== view) { const st = $(".stage"); if (st) st.scrollTop = 0; }
-  const fn = ENTER[view];
+  if (prev !== targetView) { const st = $(".stage"); if (st) st.scrollTop = 0; }
+  const fn = ENTER[targetView];
   if (fn) Promise.resolve(fn(sub, prev)).catch((e) => console.error(e));
 }
 
@@ -1190,7 +1235,7 @@ function applySummaryData(d) {
     renderAlerts((store.hero.briefing && store.hero.briefing.alerts) || d.alerts || []);
     renderHero();
   }
-  if (store.view === "tools" && store.tools.tab === "channels") updateChannelStats();
+  if (store.view === "channels") updateChannelStats();
 }
 
 async function pollSummary() {
@@ -1219,7 +1264,7 @@ async function pollBadges() {
     if (gtdRes.status === "fulfilled" && gtdRes.value) {
       store.hero.gtd = gtdRes.value;
       store.gtdBadge = (gtdRes.value.counts || {}).inbox || 0;
-      setBadge("badge-tools", store.gtdBadge);
+      setBadge("badge-gtd", store.gtdBadge);
     }
     if (store.view === "overview" && (store.hero.briefing || store.summary)) renderHero();
   })().finally(() => { badgesInFlight = null; });
@@ -1759,7 +1804,7 @@ function renderAlerts(alerts) {
         class: "btn btn-sm btn-ghost",
         type: "button",
         onclick: () => {
-          if (a.action_target === "channels") go("tools", "channels");
+          if (a.action_target === "channels") go("channels");
           else if (a.action_target === "settings") go("settings", a.kind === "llm" ? "ai_routing" : "");
           else go(a.action_target || "settings");
         },
@@ -1815,21 +1860,21 @@ function renderHero() {
       h("span", { class: "pill pill-med num" }, `速读 ${fmtNum(tiers.medium || 0)}`),
       (stats.unrated_main || 0) > 0 ? h("span", { class: "pill pill-unrated num" }, `待精炼 ${fmtNum(stats.unrated_main)}`) : null));
 
-  const kpiUnread = h("article", { class: "tile tile-s tile-kpi", tabindex: "0", role: "button", onclick: () => { if (picks.length) go("workbench", picks[0].record_id); else go("tools", "gtd"); } },
+  const kpiUnread = h("article", { class: "tile tile-s tile-kpi", tabindex: "0", role: "button", onclick: () => { if (picks.length) go("workbench", picks[0].record_id); else go("gtd"); } },
     h("div", { class: "tile-head" },
       h("span", { class: "tile-eyebrow" }, "今日速读 & 聚焦"),
       h("span", { class: "tile-ic tile-ic-ai" }, icon("spark", "ic ic-sm"))),
     h("div", { class: "kpi-val num" }, fmtNum(unreadCount)),
     h("div", { class: "kpi-meta" },
-      h("span", { class: "muted num" }, `GTD 聚焦 ${fmtNum(gtdCounts.focus || 0)}，收集箱 ${fmtNum(gtdCounts.inbox || 0)}`)));
+      h("span", { class: "muted num" }, `今日聚焦 ${fmtNum(gtdCounts.focus || 0)}，收集箱 ${fmtNum(gtdCounts.inbox || 0)}`)));
 
-  const kpiTriage = h("article", { class: "tile tile-s tile-kpi", tabindex: "0", role: "button", onclick: () => go("triage") },
+  const kpiChannels = h("article", { class: "tile tile-s tile-kpi", tabindex: "0", role: "button", onclick: () => go("channels") },
     h("div", { class: "tile-head" },
-      h("span", { class: "tile-eyebrow" }, "搬运分拣待处理"),
-      h("span", { class: "tile-ic tile-ic-warn" }, icon("triage", "ic ic-sm"))),
-    h("div", { class: "kpi-val num" }, fmtNum(triPending)),
+      h("span", { class: "tile-eyebrow" }, "平台与同步"),
+      h("span", { class: "tile-ic tile-ic-brand" }, icon("link", "ic ic-sm"))),
+    h("div", { class: "kpi-val num" }, "6 平台"),
     h("div", { class: "kpi-meta" },
-      h("span", { class: "muted num" }, `${fmtNum(triSummary.containers || 0)} 个来源，已选 ${fmtNum(triBy.selected || 0)}`)));
+      h("span", { class: "muted" }, "点击进入三栏同步工作室")));
 
   const kpiCloud = h("article", { class: "tile tile-s tile-kpi tile-cloud" },
     h("div", { class: "tile-head" },
@@ -1897,7 +1942,7 @@ function renderHero() {
         h("p", { class: "muted" }, "还没有推进中的落地课题。点开任意一条高密卡片即可进入 5:5 工作台拆解行动。"),
         h("div", { class: "btn-row" },
           h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: () => go("secretary") }, icon("calendar", "ic ic-xs"), "群秘书日程"),
-          h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => go("tools", "gtd") }, icon("target", "ic ic-xs"), "GTD 待办"))));
+          h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => go("gtd") }, icon("target", "ic ic-xs"), "待办清单"))));
 
   const collapsed = lsGet("khub_hero_collapsed", "1") !== "0";
   const toggleBtn = h("button", {
@@ -1915,10 +1960,10 @@ function renderHero() {
   const status = h("div", { class: "hero-status" },
     h("span", { class: "status-dot", "aria-hidden": "true" }),
     h("strong", { class: "num" }, `${fmtNum(totalMain)} 条馆藏`),
-    h("span", { class: "muted num" }, `${fmtNum(unreadCount)} 条待速读 · ${fmtNum(triPending)} 条待分拣`),
+    h("span", { class: "muted num" }, `${fmtNum(unreadCount)} 条待速读 · ${fmtNum(gtdCounts.inbox || 0)} 条待办`),
     toggleBtn);
   box.classList.toggle("hero-collapsed", collapsed);
-  mount(box, status, kpiLibrary, kpiUnread, kpiTriage, kpiCloud, tileDist, tileWb);
+  mount(box, status, kpiLibrary, kpiUnread, kpiChannels, kpiCloud, tileDist, tileWb);
 }
 
 function renderFeedModes() {
@@ -2402,14 +2447,14 @@ function initQuickIngest() {
 function handleIngestFeedback(res) {
   if (res.queued) {
     toastOk(`已收下并入队（#${res.job_id}），后台正在抓取与 AI 脱水。`, {
-      action: { label: "看队列", onClick: () => go("tools", "channels") },
+      action: { label: "看队列", onClick: () => go("channels") },
     });
   } else {
     const r = res.result || {};
     if (r.track === "notice") {
-      toastOk("已识别为群通知，并自动生成带原文依据的 GTD 截止待办。", { action: { label: "看 GTD", onClick: () => go("tools", "gtd") } });
+      toastOk("已识别为群通知，并自动生成带原文依据的截止待办。", { action: { label: "看待办", onClick: () => go("gtd") } });
     } else if (r.track === "xianyu") {
-      toastOk("已创建闲鱼好价监控，价格命中会自动提醒。", { action: { label: "看监控", onClick: () => go("tools", "xianyu") } });
+      toastOk("已创建闲鱼好价监控，价格命中会自动提醒。", { action: { label: "看监控", onClick: () => go("gtd", "xianyu") } });
     } else {
       toastOk("内容已收录完成。");
     }
@@ -2446,7 +2491,7 @@ async function uploadFiles(files) {
     } catch (e) { toastError(e); }
   }
   if (okCount > 0) {
-    toastOk(`已接收 ${okCount} 个文件，后台正在自动转写与脱水。`, { action: { label: "看队列", onClick: () => go("tools", "channels") } });
+    toastOk(`已接收 ${okCount} 个文件，后台正在自动转写与脱水。`, { action: { label: "看队列", onClick: () => go("channels") } });
     pollSummary();
   }
 }
@@ -2842,6 +2887,26 @@ function renderWorkbench() {
   const displayTitle = cleanDisplayTitle(rec);
   const tldrOneLiner = rec.tldr_one_liner || (rec.extra && rec.extra.tldr_one_liner) || rec.one_liner || "";
   const rawCaption = rec.raw_caption || (rec.extra && rec.extra.raw_caption) || (rec.title && rec.title !== displayTitle ? rec.title : "");
+  const isBgmLyrics = Boolean(rec.extra && rec.extra.transcript_is_bgm_lyrics);
+  const visualScreenText = String((rec.extra && rec.extra.visual_screen_text) || "").trim();
+
+  const buildTranscriptInner = () => (segs.length ? [
+    h("input", {
+      class: "input input-sm",
+      type: "search",
+      placeholder: "在字稿中检索关键词…",
+      value: store.wb.transcriptQ,
+      oninput: (e) => { store.wb.transcriptQ = e.target.value; renderWorkbench(); },
+    }),
+    h("div", { class: "seg-list" }, filteredSegs.slice(0, 200).map((s) => {
+      const segUrl = buildTimestampUrl(rec.source_url, s.start);
+      return h("div", { class: "seg-row" },
+        segUrl
+          ? h("a", { class: "seg-ts num src-link", href: segUrl, target: "_blank", rel: "noopener noreferrer", title: `从 ${fmtSec(s.start)} 打开原视频` }, fmtSec(s.start))
+          : h("span", { class: "seg-ts num" }, fmtSec(s.start)),
+        h("span", { class: "seg-txt" }, s.text));
+    })),
+  ] : (rec.transcript ? h("pre", { class: "wb-raw-text" }, rec.transcript) : null));
 
   const curDeliv = delivs[clamp(store.wb.delivIdx, 0, Math.max(0, delivs.length - 1))] || null;
 
@@ -2914,32 +2979,30 @@ function renderWorkbench() {
           title: a.ts_label ? `关键帧 ${a.ts_label}（点击灯箱查看大图）` : "点击灯箱查看大图",
           onclick: () => openLightbox(rec, ai),
         }, h("img", { src: a.url, alt: a.caption || `画面 ${ai + 1}`, loading: "lazy", decoding: "async" }), a.ts_label ? h("span", { class: "kf-ts num" }, a.ts_label) : null)))) : null,
-      (segs.length || rec.transcript || rawCaption || tldrOneLiner) ? h("details", { class: "wb-transcript" },
-        h("summary", {}, icon("list", "ic ic-xs"), `原文 / 时间戳字稿（${fmtNum(rec.transcript_chars || (rec.transcript || "").length)} 字）`),
+      (segs.length || rec.transcript || rawCaption || tldrOneLiner || isBgmLyrics || visualScreenText) ? h("details", { class: "wb-transcript" + (isBgmLyrics ? " is-bgm-lyrics" : ""), open: isBgmLyrics },
+        h("summary", {}, icon("list", "ic ic-xs"), isBgmLyrics
+          ? "画面读屏与原始字稿"
+          : `原文 / 时间戳字稿（${fmtNum(rec.transcript_chars || (rec.transcript || "").length)} 字）`),
         h("div", { class: "wb-trans-body" },
+          isBgmLyrics ? h("div", { class: "wb-bgm-banner", role: "status" },
+            icon("spark", "ic ic-xs wb-bgm-ic"),
+            h("span", { class: "wb-bgm-tag" }, "检测到纯背景音乐歌词，已自动切换画面读屏")) : null,
+          (isBgmLyrics || visualScreenText) ? h("div", { class: "wb-visual-screen-box" + (visualScreenText ? "" : " is-empty") },
+            h("div", { class: "wb-visual-screen-head" }, icon("eye", "ic ic-xs"), h("strong", {}, "画面读屏正文")),
+            visualScreenText
+              ? h("div", { class: "wb-visual-screen-text" }, visualScreenText)
+              : h("p", { class: "muted" }, "暂无画面读屏正文，可结合上方关键画面查看。")) : null,
           tldrOneLiner ? h("div", { class: "wb-tldr-box" },
             h("span", { class: "badge brand" }, "一句话导读"),
             h("p", { class: "wb-tldr-text" }, tldrOneLiner)) : null,
           rawCaption ? h("details", { class: "wb-raw-caption" },
             h("summary", {}, "查看原平台完整文案"),
             h("div", { class: "wb-raw-caption-body muted" }, rawCaption)) : null,
-          segs.length ? [
-            h("input", {
-              class: "input input-sm",
-              type: "search",
-              placeholder: "在字稿中检索关键词…",
-              value: store.wb.transcriptQ,
-              oninput: (e) => { store.wb.transcriptQ = e.target.value; renderWorkbench(); },
-            }),
-            h("div", { class: "seg-list" }, filteredSegs.slice(0, 200).map((s) => {
-              const segUrl = buildTimestampUrl(rec.source_url, s.start);
-              return h("div", { class: "seg-row" },
-                segUrl
-                  ? h("a", { class: "seg-ts num src-link", href: segUrl, target: "_blank", rel: "noopener noreferrer", title: `从 ${fmtSec(s.start)} 打开原视频` }, fmtSec(s.start))
-                  : h("span", { class: "seg-ts num" }, fmtSec(s.start)),
-                h("span", { class: "seg-txt" }, s.text));
-            })),
-          ] : (rec.transcript ? h("pre", { class: "wb-raw-text" }, rec.transcript) : null))) : null),
+          isBgmLyrics
+            ? ((segs.length || rec.transcript) ? h("details", { class: "wb-bgm-raw-lyrics" },
+                h("summary", {}, `查看原始 ♪ 背景音乐歌词（${fmtNum(rec.transcript_chars || (rec.transcript || "").length)} 字）`),
+                h("div", { class: "wb-bgm-raw-lyrics-body" }, buildTranscriptInner())) : null)
+            : buildTranscriptInner())) : null),
 
     // 卡片 2：可执行步骤清单
     h("section", { class: "panel" },
@@ -3927,44 +3990,42 @@ function renderSecretary() {
 
 ENTER.secretary = () => renderSecretary();
 
-/* ============================== 13. 专题 · GTD · 闲鱼 · 渠道与队列 ============================== */
-const TOOLS_TABS = [
+/* ============================== 13. 待办清单 · 专题与看板 · 平台与同步工作室 ============================== */
+const GTD_HUB_TABS = [
+  { key: "gtd", label: "待办清单" },
   { key: "kanban", label: "落地看板" },
   { key: "topics", label: "专题与简报" },
-  { key: "gtd", label: "Mindwtr GTD" },
   { key: "xianyu", label: "闲鱼监控" },
-  { key: "channels", label: "渠道与队列" },
 ];
 
 function renderToolsTabs() {
-  const box = $("#tools-tabs");
+  const box = $("#gtd-hub-tabs");
   if (!box) return;
-  mount(box, TOOLS_TABS.map((t) => h("button", {
+  mount(box, GTD_HUB_TABS.map((t) => h("button", {
     class: "tab" + (store.tools.tab === t.key ? " active" : ""),
     type: "button",
     role: "tab",
     "aria-selected": String(store.tools.tab === t.key),
     onclick: () => {
       store.tools.tab = t.key;
-      go("tools", t.key);
+      go("gtd", t.key);
     },
   }, t.label, t.key === "gtd" && store.gtdBadge > 0 ? h("span", { class: "tab-badge num" }, String(store.gtdBadge)) : null)));
 }
 
 async function loadToolsTab() {
   renderToolsTabs();
-  const root = $("#tools-root");
+  const root = $("#gtd-hub-root");
   if (!root) return;
   const skel = scheduleSkeleton(root, 3);
   const tab = store.tools.tab;
   try {
     if (tab === "kanban") await renderKanban(root);
     else if (tab === "topics") await renderTopics(root);
-    else if (tab === "gtd") await renderGtd(root);
     else if (tab === "xianyu") await renderXianyu(root);
-    else if (tab === "channels") await renderChannels(root);
+    else await renderGtd(root);
   } catch (e) {
-    mount(root, errorState(e, () => loadToolsTab(), "该工具区暂时无法加载"));
+    mount(root, errorState(e, () => loadToolsTab(), "该区域暂时无法加载"));
   } finally {
     skel.cancel();
   }
@@ -3988,10 +4049,10 @@ async function renderKanban(root) {
   const moveCard = async (rec, targetState) => {
     await updateRecordWorkbenchState(rec, targetState, {
       onUpdate: (st) => {
-        if (store.view === "tools" && store.tools.tab === "kanban") moveLocal(rec, st);
+        if (store.view === "gtd" && store.tools.tab === "kanban") moveLocal(rec, st);
       },
       onAfterSync: async () => {
-        if (store.view === "tools" && store.tools.tab === "kanban") await renderKanban(root);
+        if (store.view === "gtd" && store.tools.tab === "kanban") await renderKanban(root);
       },
     });
   };
@@ -4103,22 +4164,22 @@ async function renderGtd(root) {
   }));
   t.gtdData = ov;
   store.gtdBadge = (ov.counts || {}).inbox || 0;
-  setBadge("badge-tools", store.gtdBadge);
+  setBadge("badge-gtd", store.gtdBadge);
 
-  const quickIn = h("input", { class: "input", placeholder: "自然语言快录：例如「验证 RAG 重排模型 @电脑 #AI !高 ~低精力 25m due:明天」" });
+  const quickIn = h("input", { class: "input", placeholder: "快速记录待办：例如「验证重排模型 @电脑 #AI !高 due:明天」" });
   const quickForm = h("form", {
     class: "gtd-quick",
     onsubmit: async (e) => {
       e.preventDefault();
       const val = quickIn.value.trim();
       if (!val) return;
-      const r = await run(e.submitter, () => api("/api/gtd/quick_add", { body: { input: val, status: t.gtdTab === "focus" ? "next" : "inbox" } }), { ok: "已记录到 GTD" });
+      const r = await run(e.submitter, () => api("/api/gtd/quick_add", { body: { input: val, status: t.gtdTab === "focus" ? "next" : "inbox" } }), { ok: "已加入待办清单" });
       if (r) { quickIn.value = ""; await renderGtd(root); }
     },
   },
     quickIn,
     h("button", { class: "btn btn-primary", type: "submit" }, icon("plus", "ic ic-xs"), "快录"),
-    h("button", { class: "btn btn-secondary", type: "button", onclick: openMindSweep }, icon("bolt", "ic ic-xs"), "Mind Sweep"));
+    h("button", { class: "btn btn-secondary", type: "button", onclick: openMindSweep }, icon("bolt", "ic ic-xs"), "清空大脑"));
 
   const gtdTabs = [
     { key: "inbox", label: "收集箱", count: (ov.counts || {}).inbox || 0 },
@@ -4500,12 +4561,13 @@ async function loadDmConversations({ force = false } = {}) {
   dp.loading = true;
   dp.error = null;
   try {
-    const res = await api("/api/channels/dm_conversations");
+    const endpoint = force ? "/api/channels/dm_conversations?refresh=1" : "/api/channels/dm_conversations";
+    const res = await api(endpoint);
     const rawItems = (res && (res.conversations || res.items)) || [];
     const ruleMap = isObj(res && res.rules) ? Object.assign({}, res.rules) : {};
     const items = rawItems.map((it) => {
       if (typeof it === "string") {
-        return { contact: it, rule: normalizeDmRule(ruleMap[it]), count: 0, preview: "" };
+        return { contact: it, rule: normalizeDmRule(ruleMap[it]), count: 0, preview: "", avatar: "" };
       }
       const contact = String(it.contact || it.name || it.peer_name || it.title || it.id || "").trim();
       const rule = normalizeDmRule(it.rule || it.mode || it.policy || ruleMap[contact]);
@@ -4514,14 +4576,15 @@ async function loadDmConversations({ force = false } = {}) {
         contact,
         rule,
         count: Number(it.count ?? it.message_count ?? it.item_count ?? 0) || 0,
-        preview: String(it.preview || it.last_message || it.subtitle || "").trim(),
+        preview: String(it.preview || it.last_message || it.snippet || it.subtitle || "").trim(),
+        avatar: String(it.avatar || it.avatar_url || it.head_img || it.icon || "").trim(),
         updated_at: it.updated_at || it.last_time || "",
       };
     }).filter((x) => x.contact);
     // 把仅有规则但暂无最近会话的联系人也一并展示，方便随时修改
     Object.entries(ruleMap).forEach(([name, rule]) => {
       if (name && !items.some((x) => x.contact === name)) {
-        items.push({ contact: name, rule: normalizeDmRule(rule), count: 0, preview: "" });
+        items.push({ contact: name, rule: normalizeDmRule(rule), count: 0, preview: "", avatar: "" });
       }
     });
     dp.items = items;
@@ -4633,120 +4696,623 @@ function buildDouyinDmPicker(onRedraw) {
     body);
 }
 
-async function renderChannels(root) {
-  const [chRes, jobRes] = await Promise.all([api("/api/channels"), api("/api/jobs")]);
-  const chList = chRes.channels || [];
-  const jobs = jobRes.items || [];
-  const ps = chRes.platform_status || {};
-  const stats = (store.summary && store.summary.stats) || {};
-  const lanUrl = (store.summary && store.summary.lan_url) || "";
+/* ---- 13.6 三栏 Apple Liquid Glass「平台与同步」工作室 ---- */
+const STUDIO_PLATFORMS = [
+  {
+    key: "douyin",
+    name: "抖音",
+    subs: [
+      { key: "collection", label: "收藏夹", lane: "douyin_collection", settingKey: "douyin_collection" },
+      { key: "like", label: "红心喜欢", lane: "douyin_like", settingKey: "douyin_like" },
+      { key: "dm", label: "私信", lane: "douyin_dm", settingKey: "douyin_dm" },
+    ],
+  },
+  {
+    key: "bilibili",
+    name: "B站",
+    subs: [
+      { key: "favorites", label: "收藏夹", lane: "bilibili_favorites", settingKey: "bilibili_favorites" },
+      { key: "toview", label: "稍后再看", lane: "bilibili_toview", settingKey: "bilibili_toview" },
+    ],
+  },
+  {
+    key: "xiaohongshu",
+    name: "小红书",
+    subs: [{ key: "favorites", label: "收藏与笔记", lane: "xiaohongshu", settingKey: "xiaohongshu" }],
+  },
+  {
+    key: "zhihu",
+    name: "知乎",
+    subs: [{ key: "favorites", label: "收藏与笔记", lane: "zhihu", settingKey: "zhihu" }],
+  },
+  {
+    key: "x",
+    name: "X",
+    subs: [{ key: "bookmarks", label: "收藏与笔记", lane: "x", settingKey: "x" }],
+  },
+  {
+    key: "facebook",
+    name: "Facebook",
+    subs: [{ key: "saved", label: "收藏与笔记", lane: "facebook", settingKey: "facebook" }],
+  },
+];
 
-  const toggleChannel = async (ch, enabled) => {
+const STUDIO_DM_POLICY_SHORT = [
+  { key: "auto", label: "自动", fullLabel: "长期自动拉取" },
+  { key: "manual", label: "手动", fullLabel: "仅手动" },
+  { key: "ignore", label: "忽略", fullLabel: "永久忽略" },
+];
+
+const STUDIO_RANGE_OPTIONS = [
+  { key: "full_history", label: "全部历史", mode: "full_history", days: 365 },
+  { key: "recent_7d", label: "近7天", mode: "recent_days", days: 7 },
+  { key: "recent_30d", label: "近30天", mode: "recent_days", days: 30 },
+];
+
+function studioPlatformIconNode(platKey, size = 22) {
+  if (window.ZhishuIcons && typeof window.ZhishuIcons.platformLogoNode === "function") {
+    const svg = window.ZhishuIcons.platformLogoNode(platKey, size);
+    if (svg) return h("span", { class: "ch-plat-svg", "aria-hidden": "true" }, svg);
+  }
+  return brandChip(platKey, "sm");
+}
+
+function studioInitialTint(name) {
+  const palette = ["#2563EB", "#0EA5E9", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899"];
+  const s = String(name || "?");
+  let hash = 0;
+  for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  return palette[hash % palette.length];
+}
+
+function buildDmAvatarNode(item) {
+  const initial = (String(item.contact || "?").trim().slice(0, 1) || "?").toUpperCase();
+  const fallback = () => h("span", {
+    class: "ch-dm-avatar ch-dm-avatar-fallback",
+    style: { background: studioInitialTint(item.contact) },
+    "aria-hidden": "true",
+  }, initial);
+  const url = safeUrl(item.avatar);
+  if (!url) return fallback();
+  const wrap = h("span", { class: "ch-dm-avatar-wrap" });
+  const img = h("img", {
+    class: "ch-dm-avatar",
+    src: url,
+    alt: item.contact || "联系人头像",
+    loading: "lazy",
+    decoding: "async",
+    referrerPolicy: "no-referrer",
+    onerror: () => { wrap.replaceWith(fallback()); },
+  });
+  wrap.appendChild(img);
+  return wrap;
+}
+
+function resolvePreviewCoverUrl(item) {
+  if (!item || typeof item !== "object") return "";
+  const ex = isObj(item.extra) ? item.extra : {};
+  const assets = Array.isArray(item.assets) ? item.assets : [];
+  const candidates = [
+    item.cover_url,
+    item.cover,
+    item.thumbnail,
+    item.thumb_url,
+    item.keyframe_url,
+    ex.cover_url,
+    ex.thumbnail_url,
+    assets[0] && assets[0].url,
+  ];
+  for (const c of candidates) {
+    if (!c) continue;
+    const s = String(c).trim();
+    if (s.startsWith("/")) return s;
+    const u = safeUrl(s);
+    if (u) return u;
+  }
+  return "";
+}
+
+function studioGetActivePlatformDef() {
+  return STUDIO_PLATFORMS.find((p) => p.key === store.studio.platform) || STUDIO_PLATFORMS[0];
+}
+
+function studioGetActiveSubDef(platDef) {
+  const p = platDef || studioGetActivePlatformDef();
+  return p.subs.find((s) => s.key === store.studio.sub) || p.subs[0];
+}
+
+async function loadStudioPreview(platform, sub, { force = false } = {}) {
+  const key = `${platform}:${sub}`;
+  const st = store.studio;
+  if (!force && st.previewCache[key]) return st.previewCache[key];
+  st.previewLoading = true;
+  st.previewError = null;
+  try {
+    const res = await api(`/api/channels/preview?platform=${encodeURIComponent(platform)}&sub=${encodeURIComponent(sub)}`);
+    const items = Array.isArray(res && res.items) ? res.items : (Array.isArray(res) ? res : []);
+    indexRecords(items.filter((x) => x && x.record_id));
+    st.previewCache[key] = items;
+    return items;
+  } catch (e) {
+    // 兼容后端暂未开启 /api/channels/preview 时，平滑降级读取本地馆藏记录
     try {
-      await api("/api/settings", { body: { channels: { [ch.setting_key]: enabled } } });
-      toastOk(`已${enabled ? "开启" : "关闭"}「${ch.title}」`);
-    } catch (e) { toastError(e); await renderChannels(root); }
+      const fb = await api("/api/records" + qs({ platform, limit: 24 }));
+      const raw = (fb && fb.items) || [];
+      const subLaneMap = {
+        "douyin:collection": "douyin_collection",
+        "douyin:like": "douyin_like",
+        "douyin:dm": "douyin_dm",
+        "bilibili:favorites": "bilibili_favorites",
+        "bilibili:toview": "bilibili_toview",
+      };
+      const wantLane = subLaneMap[key];
+      const matched = wantLane
+        ? raw.filter((r) => String(r.source_channel || r.source || "").includes(wantLane) || (wantLane === "douyin_collection" && !String(r.source_channel || "").includes("like") && !String(r.source_channel || "").includes("dm")))
+        : raw;
+      const items = matched.length ? matched : raw;
+      indexRecords(items);
+      st.previewCache[key] = items;
+      return items;
+    } catch (e2) {
+      st.previewError = e2 || e;
+      return [];
+    }
+  } finally {
+    st.previewLoading = false;
+  }
+}
+
+async function renderChannelsStudio(root) {
+  if (!root) return;
+  const st = store.studio;
+  const headAct = $("#ch-head-actions");
+
+  try {
+    const [chRes, jobRes, setRes] = await Promise.all([
+      api("/api/channels"),
+      api("/api/jobs"),
+      api("/api/settings").catch(() => ({})),
+    ]);
+    st.channelsData = chRes || {};
+    st.jobs = (jobRes && jobRes.items) || [];
+    st.settings = isObj(setRes) ? setRes : {};
+  } catch (e) {
+    mount(root, errorState(e, () => renderChannelsStudio(root), "平台与同步加载失败"));
+    return;
+  }
+
+  const loginPlat = async (platKey, platName, btn) => {
+    const r = await run(btn, () => api("/api/channels/login", { body: { platform: platKey } }));
+    if (r) toastInfo(r.message || `正在打开 ${platName} 扫码窗口`);
   };
 
-  const loginPlat = async (plat, name, btn) => {
-    const r = await run(btn, () => api("/api/channels/login", { body: { platform: plat } }));
-    if (r) toastInfo(r.message || `正在打开 ${name} 登录窗口，请在弹出的浏览器里扫码。`);
+  const syncLane = async (lane, title, btn) => {
+    const body = lane ? { lane } : {};
+    await run(btn, () => api("/api/channels/sync", { body }), { ok: title ? `已触发同步「${title}」` : "已提交全平台同步任务" });
+    pollSummary();
   };
 
-  const drawChannels = () => {
-    mount(root, h("div", { class: "tools-stack" },
-      // 顶部统计与运维快捷操作
-      h("div", { class: "bento bento-compact" },
-        h("article", { class: "tile tile-m" },
-          h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地空间与局域网"), h("span", { class: "muted num" }, `Vault ${stats.vault_mb || 0} MB · 缓存 ${stats.media_mb || 0} MB`)),
-          h("div", { class: "ch-stat-live", id: "ch-live-status" }, (store.summary && store.summary.worker && store.summary.worker.busy) ? store.summary.worker.current_task : "后台队列空闲待命"),
-          lanUrl ? h("div", { class: "muted num" }, `局域网手机访问：${lanUrl}`) : h("div", { class: "muted" }, "未开启局域网访问，当前仅本机可用"),
-          h("div", { class: "muted" }, chRes.wewe_rss_alive ? "公众号 wewe-rss (:4000) 运行中" : "公众号 wewe-rss (:4000) 未检测到（单篇链接仍可正常粘贴收录）")),
-        h("article", { class: "tile tile-l" },
-          h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地维护与服务控制")),
-          h("div", { class: "btn-row" },
-            h("button", { class: "btn btn-sm btn-primary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已提交全渠道静默同步任务" }) }, icon("refresh", "ic ic-xs"), "立即同步全部渠道"),
-            h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backfill", { body: { limit: 15 } }), { ok: "已提交批量 AI 脱水补齐任务（15 条）" }) }, icon("spark", "ic ic-xs"), "补齐存量脱水"),
-            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backup", { body: {} }), { ok: (r) => `备份已保存：${r.backup_path || ""}` }) }, icon("download", "ic ic-xs"), "备份数据库"),
-            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async (e) => {
-              const ok = await confirmDialog({ title: "清理媒体临时缓存？", message: "会清理已完成转写的音视频缓存文件，不会删除永久关键帧与 Markdown 笔记。", confirmLabel: "立即清理" });
-              if (!ok) return;
-              await run(e.currentTarget, () => api("/api/maintenance/purge_media", { body: { keep_days: 0 } }), { ok: "媒体临时缓存已清理" });
-              pollSummary();
-            } }, icon("trash", "ic ic-xs"), "清媒体缓存"),
-            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/open_local", { body: {} }), { ok: "已打开本地知识库文件夹" }) }, icon("folder", "ic ic-xs"), "打开本地目录"),
-            h("button", { class: "btn btn-sm btn-ghost danger", type: "button", onclick: async () => {
-              const ok = await confirmDialog({ title: "安全关闭知枢后台服务？", message: "后台进程会保存当前状态并退出，关闭后需重新启动桌面程序才能继续使用。", confirmLabel: "确认关闭", danger: true });
-              if (!ok) return;
-              try { await api("/api/shutdown", { body: {} }); $("#overlay-down").hidden = false; } catch (_) { $("#overlay-down").hidden = false; }
-            } }, icon("power", "ic ic-xs"), "安全关闭服务")))),
+  const openPreviewItem = async (item, cardEl) => {
+    if (item && item.record_id) {
+      go("workbench", item.record_id);
+      return;
+    }
+    const url = safeUrl(item && (item.source_url || item.url || item.link));
+    if (!url) {
+      toastInfo("该条目暂无可打开的详情链接");
+      return;
+    }
+    const r = await run(cardEl, () => api("/api/ingest", { body: { input: url, source: `${st.platform}_${st.sub}` }, timeout: 60000 }));
+    if (r && r.result && r.result.record_id) {
+      go("workbench", r.result.record_id);
+    } else if (r) {
+      handleIngestFeedback(r);
+    }
+  };
 
-      // 平台扫码授权区（全 6 平台 4 态连接卡）
-      h("section", { class: "panel" },
-        h("div", { class: "panel-head" }, h("h3", {}, "平台登录与扫码授权"), h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: openOnboarding }, "打开新人引导")),
-        h("div", { class: "plat-auth-grid" }, PLAT_CONNECT_DEFS.map((p) => {
-          const stInfo = resolvePlatformState(p.key, ps[p.key]);
-          return h("div", { class: `plat-auth-card ${stInfo.cls}` },
-            h("div", { class: "plat-auth-l" },
-              brandChip(p.key, "sm"),
-              h("div", {},
-                h("div", { class: "plat-auth-name" }, h("strong", {}, p.name), badge(stInfo.label, stInfo.badgeCls)),
-                h("div", { class: "muted" }, p.desc))),
-            buildPlatformConnectButton(p, stInfo, loginPlat, { size: "xs", includeName: false }));
-        }))),
+  const saveStudioPolicy = async (patch, successMsg) => {
+    if (st.savingPolicy) return;
+    st.savingPolicy = true;
+    try {
+      const res = await api("/api/settings", { body: patch });
+      if (res && isObj(res.settings)) st.settings = res.settings;
+      else st.settings = Object.assign({}, st.settings || {}, patch);
+      if (successMsg) toastOk(successMsg);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      st.savingPolicy = false;
+      drawStudio();
+    }
+  };
 
-      // 渠道开关与同步列表（抖音私信内嵌联系人勾选器）
-      h("section", { class: "panel" },
-        h("div", { class: "panel-head" }, h("h3", {}, `自动采集通道（${chList.length}）`)),
-        h("div", { class: "ch-list" }, chList.map((ch) => {
-          const hl = ch.health || {};
-          const stCls = hl.state === "ok" ? "ok" : hl.state === "login_required" ? "warn" : "";
-          const isDm = ch.key === "douyin_dm";
-          return h("div", { class: "ch-row" + (isDm ? " ch-row-dm" : "") },
-            h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!ch.enabled, onchange: (e) => toggleChannel(ch, e.target.checked) })),
-            h("div", { class: "ch-main" },
-              h("div", { class: "ch-top" }, h("strong", {}, ch.title), badge(hl.state === "ok" ? "正常" : hl.state === "login_required" ? "需扫码" : "就绪", stCls)),
-              h("div", { class: "muted" }, hl.message || ch.desc),
-              hl.last_run_at ? h("div", { class: "muted num" }, `最近运行：${fmtTime(hl.last_run_at)}`) : null,
-              isDm ? buildDouyinDmPicker(drawChannels) : null),
-            h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: { lane: ch.key } }), { ok: `已触发同步「${ch.title}」` }) }, icon("refresh", "ic ic-xs"), "同步"));
-        }))),
+  const ensureMiddleData = async ({ force = false } = {}) => {
+    const platDef = studioGetActivePlatformDef();
+    const subDef = studioGetActiveSubDef(platDef);
+    if (subDef.key === "dm") {
+      if (force || !store.dmPicker.loaded) {
+        drawStudio();
+        await loadDmConversations({ force });
+        drawStudio();
+      }
+    } else {
+      const cacheKey = `${platDef.key}:${subDef.key}`;
+      if (force || !st.previewCache[cacheKey]) {
+        st.previewLoading = true;
+        drawStudio();
+        await loadStudioPreview(platDef.key, subDef.key, { force });
+        drawStudio();
+      }
+    }
+  };
 
-      // 后台任务队列
-      h("section", { class: "panel" },
-        h("div", { class: "panel-head" },
-          h("h3", {}, `后台任务队列（最近 ${jobs.length} 条）`),
-          h("div", { class: "btn-row" },
-            h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => renderChannels(root) }, icon("refresh", "ic ic-xs"), "刷新"),
-            h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: async (e) => {
-              const r = await run(e.currentTarget, () => api("/api/jobs/retry", { body: {} }), { ok: (res) => `已重新排队 ${res.retried || 0} 个失败任务` });
-              if (r) await renderChannels(root);
-            } }, "重试全部失败"))),
-        jobs.length ? h("div", { class: "job-list" }, jobs.map((j) => h("div", { class: "job-row" },
-          h("span", { class: "muted num" }, `#${j.id}`),
-          badge(j.status === "done" ? "完成" : j.status === "running" ? "执行中" : j.status === "failed" ? "失败" : "排队中", j.status === "done" ? "ok" : j.status === "failed" ? "warn" : "brand"),
-          h("span", { class: "job-kind" }, j.kind),
-          h("span", { class: "job-msg muted" }, j.error ? humanizeApiError(j.error, 500) : (j.finished_at ? `完成于 ${fmtTime(j.finished_at)}` : fmtTime(j.created_at))),
-          j.status === "failed" ? h("button", {
+  const drawStudio = () => {
+    const chData = st.channelsData || {};
+    const ps = chData.platform_status || {};
+    const chList = chData.channels || [];
+    const jobs = st.jobs || [];
+    const settings = st.settings || {};
+    const platDef = studioGetActivePlatformDef();
+    const subDef = studioGetActiveSubDef(platDef);
+    const activeState = resolvePlatformState(platDef.key, ps[platDef.key]);
+    const stats = (store.summary && store.summary.stats) || {};
+    const lanUrl = (store.summary && store.summary.lan_url) || "";
+
+    if (headAct) {
+      mount(headAct,
+        h("button", {
+          class: "btn btn-sm btn-ghost",
+          type: "button",
+          onclick: () => { st.showOps = !st.showOps; drawStudio(); },
+        }, icon("list", "ic ic-xs"), st.showOps ? "收起队列与维护" : `队列与维护（${jobs.length}）`),
+        h("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          onclick: (e) => syncLane("", "", e.currentTarget),
+        }, icon("refresh", "ic ic-xs"), "立即同步全部"));
+    }
+
+    // ---- 左栏（~210px）：竖排全部 6 平台 + 官方彩色 SVG + 语义状态灯 ----
+    const leftCol = h("aside", { class: "ch-studio-left ch-glass", "aria-label": "内容平台列表" },
+      h("div", { class: "ch-col-head" },
+        h("span", { class: "ch-col-title" }, "内容平台"),
+        h("span", { class: "muted num" }, `${STUDIO_PLATFORMS.length}`)),
+      h("div", { class: "ch-plat-list", role: "listbox", "aria-label": "选择平台" }, STUDIO_PLATFORMS.map((p) => {
+        const stInfo = resolvePlatformState(p.key, ps[p.key]);
+        const isActive = p.key === platDef.key;
+        const shortStatus = stInfo.state === "connected" ? "已连接" : stInfo.state === "expired" ? "已过期" : stInfo.state === "syncing" ? "同步中" : "待连接";
+        return h("button", {
+          class: `ch-plat-item ${stInfo.cls}${isActive ? " is-active" : ""}`,
+          type: "button",
+          role: "option",
+          "aria-selected": String(isActive),
+          dataset: { platform: p.key },
+          onclick: () => {
+            if (st.platform === p.key) return;
+            st.platform = p.key;
+            st.sub = p.subs[0].key;
+            drawStudio();
+            ensureMiddleData();
+          },
+        },
+          studioPlatformIconNode(p.key, 22),
+          h("span", { class: "ch-plat-meta" },
+            h("span", { class: "ch-plat-name" }, p.name),
+            h("span", { class: "ch-plat-sub" }, shortStatus)),
+          h("span", { class: `ch-status-dot ${stInfo.cls}`, title: stInfo.label, "aria-label": stInfo.label }));
+      })));
+
+    // ---- 中栏（flex: 1）：顶部子通道胶囊 + 私信联系人 / 封面网格 ----
+    const subCapsules = h("div", { class: "ch-sub-pills", role: "tablist", "aria-label": `${platDef.name} 子通道` },
+      platDef.subs.map((s) => h("button", {
+        class: "ch-sub-pill" + (s.key === subDef.key ? " is-active" : ""),
+        type: "button",
+        role: "tab",
+        "aria-selected": String(s.key === subDef.key),
+        dataset: { sub: s.key },
+        onclick: () => {
+          if (st.sub === s.key) return;
+          st.sub = s.key;
+          drawStudio();
+          ensureMiddleData();
+        },
+      }, s.label)));
+
+    let midBody = null;
+    if (subDef.key === "dm") {
+      const dp = store.dmPicker;
+      const manualIn = h("input", {
+        class: "input input-sm",
+        placeholder: "手动添加私信联系人昵称…",
+        "aria-label": "手动添加私信联系人",
+      });
+      const addForm = h("form", {
+        class: "inline-form ch-dm-add",
+        onsubmit: async (e) => {
+          e.preventDefault();
+          const name = manualIn.value.trim();
+          if (!name) return;
+          manualIn.value = "";
+          await saveDmContactRule(name, "auto", drawStudio);
+        },
+      }, manualIn, h("button", { class: "btn btn-xs btn-secondary", type: "submit" }, "设为自动"));
+
+      midBody = h("div", { class: "ch-dm-stage" },
+        h("div", { class: "ch-mid-toolbar" },
+          h("span", { class: "muted num" }, dp.loading ? "正在读取私信联系人…" : `共 ${dp.items.length} 位联系人`),
+          h("button", {
             class: "btn btn-xs btn-ghost",
             type: "button",
-            onclick: async (e) => { await run(e.currentTarget, () => api("/api/jobs/retry", { body: { job_id: j.id } }), { ok: `已重试任务 #${j.id}` }); await renderChannels(root); },
-          }, "重试") : null)))
-          : h("p", { class: "muted" }, "后台任务队列暂无记录。"))));
+            disabled: dp.loading,
+            onclick: () => ensureMiddleData({ force: true }),
+          }, icon("refresh", "ic ic-xs"), "刷新联系人")),
+        dp.loading
+          ? h("div", { class: "ch-mid-loading muted" }, spinner("正在拉取私信联系人…"))
+          : dp.error
+            ? h("div", { class: "ch-mid-empty" },
+                h("p", { class: "muted" }, errText(dp.error)),
+                h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => ensureMiddleData({ force: true }) }, "重试"))
+            : dp.items.length
+              ? h("div", { class: "ch-dm-list" }, dp.items.map((item) => h("div", { class: `ch-dm-card dm-rule-${item.rule}` },
+                  buildDmAvatarNode(item),
+                  h("div", { class: "ch-dm-info" },
+                    h("div", { class: "ch-dm-head" },
+                      h("strong", { class: "ch-dm-name" }, item.contact),
+                      item.count > 0 ? h("span", { class: "muted num" }, `${item.count} 条`) : null),
+                    h("div", { class: "ch-dm-preview muted" }, item.preview || "暂无最近消息摘要")),
+                  h("div", { class: "ch-dm-policy-seg seg", role: "group", "aria-label": `${item.contact} 同步策略` },
+                    STUDIO_DM_POLICY_SHORT.map((opt) => h("button", {
+                      class: "btn btn-xs " + (item.rule === opt.key ? (opt.key === "auto" ? "btn-primary" : opt.key === "ignore" ? "btn-warn" : "btn-secondary") : "btn-ghost"),
+                      type: "button",
+                      title: opt.fullLabel,
+                      "aria-pressed": String(item.rule === opt.key),
+                      onclick: () => saveDmContactRule(item.contact, opt.key, drawStudio),
+                    }, opt.label))))))
+              : h("div", { class: "ch-mid-empty" },
+                  h("p", { class: "muted" }, "暂无私信联系人，请先扫码连接或点击刷新联系人。")),
+        addForm);
+    } else {
+      const cacheKey = `${platDef.key}:${subDef.key}`;
+      const previewItems = st.previewCache[cacheKey] || [];
+      midBody = h("div", { class: "ch-preview-stage" },
+        h("div", { class: "ch-mid-toolbar" },
+          h("span", { class: "muted num" }, st.previewLoading ? "正在加载内容预览…" : `${platDef.name} · ${subDef.label}（${previewItems.length}）`),
+          h("button", {
+            class: "btn btn-xs btn-ghost",
+            type: "button",
+            disabled: st.previewLoading,
+            onclick: () => ensureMiddleData({ force: true }),
+          }, icon("refresh", "ic ic-xs"), "刷新预览")),
+        st.previewLoading
+          ? skeletonCards(3)
+          : previewItems.length
+            ? h("div", { class: "ch-preview-grid" }, previewItems.map((item) => {
+                const coverUrl = resolvePreviewCoverUrl(item);
+                const title = cleanDisplayTitle(item);
+                const summary = String(item.one_liner || item.tldr_one_liner || item.summary || item.desc || "").trim();
+                const author = String(item.author || item.author_name || item.uploader || "").trim();
+                return h("article", {
+                  class: "ch-preview-card",
+                  tabindex: "0",
+                  role: "button",
+                  title: "点击进入落地工作台",
+                  onclick: (e) => openPreviewItem(item, e.currentTarget),
+                  onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPreviewItem(item, e.currentTarget); } },
+                },
+                  h("div", { class: "ch-preview-cover" },
+                    coverUrl
+                      ? h("img", {
+                          src: coverUrl,
+                          alt: title,
+                          loading: "lazy",
+                          decoding: "async",
+                          referrerPolicy: "no-referrer",
+                        })
+                      : h("div", { class: "ch-preview-cover-empty" }, studioPlatformIconNode(platDef.key, 28))),
+                  h("div", { class: "ch-preview-body" },
+                    h("h4", { class: "ch-preview-title" }, title),
+                    summary ? h("p", { class: "ch-preview-summary muted" }, summary) : null,
+                    h("div", { class: "ch-preview-foot" },
+                      h("span", { class: "ch-preview-author muted" }, author || platDef.name),
+                      item.density_score ? h("span", { class: "pill pill-high num" }, `${item.density_score}`) : null)));
+              }))
+            : h("div", { class: "ch-mid-empty" },
+                h("p", { class: "muted" }, activeState.state === "connected"
+                  ? `「${platDef.name} · ${subDef.label}」暂无可预览条目，可点击右侧「立即同步」拉取最新内容。`
+                  : `尚未连接 ${platDef.name}，点击右侧「扫码连接 / 续期」后即可自动同步并预览内容。`)));
+    }
+
+    const midCol = h("section", { class: "ch-studio-mid ch-glass", "aria-label": "子通道与内容预览" },
+      h("div", { class: "ch-mid-head" }, subCapsules),
+      midBody);
+
+    // ---- 右栏（~280px）：当前平台/子通道专属策略面板 ----
+    const colPol = isObj(settings.collection_policy) ? settings.collection_policy : {};
+    const curRange = colPol.mode === "full_history"
+      ? "full_history"
+      : (Number(colPol.recent_days) <= 7 ? "recent_7d" : "recent_30d");
+    const platRulesAll = isObj(settings.platform_rules) ? settings.platform_rules : {};
+    const platRule = isObj(platRulesAll[platDef.key]) ? platRulesAll[platDef.key] : {};
+    const batchLimit = Number(platRule.limit) || (platDef.key === "bilibili" ? 40 : 20);
+    const commentsEnabled = isObj(settings.comments_policy) ? settings.comments_policy.enabled !== false : true;
+    const visionEnabled = isObj(settings.multimodal) ? Boolean(settings.multimodal.vision_upload_enabled) : false;
+    const chMatch = chList.find((c) => c.key === subDef.lane || c.setting_key === subDef.settingKey);
+    const subEnabled = chMatch ? !!chMatch.enabled : (isObj(platRule.channels) ? platRule.channels[subDef.key] !== false : true);
+    const batchIn = h("input", {
+      class: "input input-sm num ch-limit-input",
+      type: "number",
+      min: 1,
+      max: 1000,
+      value: batchLimit,
+      "aria-label": "单批拉取数量",
+      onchange: (e) => {
+        const n = clamp(parseInt(e.target.value, 10) || batchLimit, 1, 1000);
+        saveStudioPolicy({ platform_rules: { [platDef.key]: { limit: n } } }, `${platDef.name} 单批上限已设为 ${n} 条`);
+      },
+    });
+
+    const rightCol = h("aside", { class: "ch-studio-right ch-glass", "aria-label": "通道策略与同步操作" },
+      h("div", { class: "ch-policy-head" },
+        studioPlatformIconNode(platDef.key, 24),
+        h("div", { class: "ch-policy-title-wrap" },
+          h("strong", {}, `${platDef.name} · ${subDef.label}`),
+          h("span", { class: `ch-policy-status ${activeState.cls}` }, activeState.label))),
+
+      // 启用开关
+      h("div", { class: "ch-policy-group" },
+        h("label", { class: "ch-switch-row" },
+          h("span", {}, "启用该子通道自动同步"),
+          h("input", {
+            type: "checkbox",
+            class: "ch-switch-input",
+            checked: subEnabled,
+            onchange: async (e) => {
+              const checked = e.target.checked;
+              if (chMatch) {
+                chMatch.enabled = checked;
+                await saveStudioPolicy({ channels: { [chMatch.setting_key]: checked } }, `已${checked ? "开启" : "关闭"}「${platDef.name} · ${subDef.label}」`);
+              } else {
+                await saveStudioPolicy({ platform_rules: { [platDef.key]: { channels: { [subDef.key]: checked } } } }, `已${checked ? "开启" : "关闭"}「${platDef.name} · ${subDef.label}」`);
+              }
+            },
+          }))),
+
+      // 拉取范围：全部历史 / 近7天 / 近30天
+      h("div", { class: "ch-policy-group" },
+        h("div", { class: "ch-policy-label" }, "拉取范围"),
+        h("div", { class: "ch-range-pills", role: "radiogroup", "aria-label": "拉取范围" },
+          STUDIO_RANGE_OPTIONS.map((opt) => h("button", {
+            class: "ch-range-pill" + (curRange === opt.key ? " is-active" : ""),
+            type: "button",
+            role: "radio",
+            "aria-checked": String(curRange === opt.key),
+            onclick: () => saveStudioPolicy({
+              collection_policy: { mode: opt.mode, recent_days: opt.days },
+            }, `拉取范围已切为「${opt.label}」`),
+          }, opt.label)))),
+
+      // 单批拉取数量
+      h("div", { class: "ch-policy-group" },
+        h("div", { class: "ch-policy-label-row" },
+          h("span", { class: "ch-policy-label" }, "单批拉取数量"),
+          h("span", { class: "muted num" }, "条/批")),
+        h("div", { class: "ch-limit-row" },
+          batchIn,
+          [10, 20, 40, 80].map((num) => h("button", {
+            class: "btn btn-xs " + (batchLimit === num ? "btn-secondary" : "btn-ghost"),
+            type: "button",
+            onclick: () => saveStudioPolicy({ platform_rules: { [platDef.key]: { limit: num } } }, `${platDef.name} 单批上限已设为 ${num} 条`),
+          }, String(num))))),
+
+      // 高赞热评与子评论 & AI 视觉摘要开关
+      h("div", { class: "ch-policy-group ch-switch-stack" },
+        h("label", { class: "ch-switch-row" },
+          h("span", {}, "拉取高赞热评与子评论"),
+          h("input", {
+            type: "checkbox",
+            class: "ch-switch-input",
+            checked: commentsEnabled,
+            onchange: (e) => saveStudioPolicy({ comments_policy: { enabled: e.target.checked } }, e.target.checked ? "已开启热评与子评论拉取" : "已关闭热评拉取"),
+          })),
+        h("label", { class: "ch-switch-row" },
+          h("span", {}, "AI 视觉摘要"),
+          h("input", {
+            type: "checkbox",
+            class: "ch-switch-input",
+            checked: visionEnabled,
+            onchange: (e) => saveStudioPolicy({ multimodal: { vision_upload_enabled: e.target.checked } }, e.target.checked ? "已开启 AI 视觉摘要" : "已关闭 AI 视觉摘要"),
+          }))),
+
+      // 主操作按钮：立即同步 & 扫码连接 / 续期
+      h("div", { class: "ch-policy-actions" },
+        h("button", {
+          class: "btn btn-primary ch-btn-full",
+          type: "button",
+          onclick: (e) => syncLane(subDef.lane, `${platDef.name} · ${subDef.label}`, e.currentTarget),
+        }, icon("refresh", "ic ic-sm"), "立即同步"),
+        buildPlatformConnectButton(
+          { key: platDef.key, name: platDef.name },
+          activeState,
+          loginPlat,
+          { size: "sm", includeName: true },
+        ),
+        h("button", {
+          class: "btn btn-xs btn-ghost ch-btn-full",
+          type: "button",
+          onclick: (e) => loginPlat(platDef.key, platDef.name, e.currentTarget),
+        }, icon("link", "ic ic-xs"), "扫码连接 / 续期")),
+
+      chMatch && chMatch.health && chMatch.health.last_run_at
+        ? h("div", { class: "ch-policy-foot muted num" }, `最近同步：${fmtTime(chMatch.health.last_run_at)}`)
+        : h("div", { class: "ch-policy-foot muted", id: "ch-live-status" },
+            (store.summary && store.summary.worker && store.summary.worker.busy) ? store.summary.worker.current_task : "后台静默守候"));
+
+    // 可选展开：后台任务队列与本地维护
+    const opsPanel = st.showOps ? h("section", { class: "panel ch-ops-drawer" },
+      h("div", { class: "panel-head" },
+        h("h3", {}, `后台任务队列与本地维护（最近 ${jobs.length} 条）`),
+        h("div", { class: "btn-row" },
+          h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => renderChannelsStudio(root) }, icon("refresh", "ic ic-xs"), "刷新"),
+          h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: async (e) => {
+            const r = await run(e.currentTarget, () => api("/api/jobs/retry", { body: {} }), { ok: (res) => `已重新排队 ${res.retried || 0} 个失败任务` });
+            if (r) await renderChannelsStudio(root);
+          } }, "重试失败"))),
+      h("div", { class: "ch-ops-meta muted num" },
+        `Vault ${stats.vault_mb || 0} MB · 缓存 ${stats.media_mb || 0} MB${lanUrl ? ` · 局域网 ${lanUrl}` : ""}`),
+      h("div", { class: "btn-row", style: { marginBottom: "10px" } },
+        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backfill", { body: { limit: 15 } }), { ok: "已提交批量 AI 脱水补齐任务" }) }, icon("spark", "ic ic-xs"), "补齐存量脱水"),
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backup", { body: {} }), { ok: (r) => `备份已保存：${r.backup_path || ""}` }) }, icon("download", "ic ic-xs"), "备份数据库"),
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: async (e) => {
+          const ok = await confirmDialog({ title: "清理媒体临时缓存？", message: "会清理已完成转写的音视频缓存文件，不会删除永久关键帧与 Markdown 笔记。", confirmLabel: "立即清理" });
+          if (!ok) return;
+          await run(e.currentTarget, () => api("/api/maintenance/purge_media", { body: { keep_days: 0 } }), { ok: "媒体临时缓存已清理" });
+          pollSummary();
+        } }, icon("trash", "ic ic-xs"), "清媒体缓存"),
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/open_local", { body: {} }), { ok: "已打开本地知识库文件夹" }) }, icon("folder", "ic ic-xs"), "打开本地目录"),
+        h("button", { class: "btn btn-xs btn-ghost danger", type: "button", onclick: async () => {
+          const ok = await confirmDialog({ title: "安全关闭知枢后台服务？", message: "后台进程会保存当前状态并退出，关闭后需重新启动桌面程序才能继续使用。", confirmLabel: "确认关闭", danger: true });
+          if (!ok) return;
+          try { await api("/api/shutdown", { body: {} }); $("#overlay-down").hidden = false; } catch (_) { $("#overlay-down").hidden = false; }
+        } }, icon("power", "ic ic-xs"), "安全关闭服务")),
+      jobs.length ? h("div", { class: "job-list" }, jobs.map((j) => h("div", { class: "job-row" },
+        h("span", { class: "muted num" }, `#${j.id}`),
+        badge(j.status === "done" ? "完成" : j.status === "running" ? "执行中" : j.status === "failed" ? "失败" : "排队中", j.status === "done" ? "ok" : j.status === "failed" ? "warn" : "brand"),
+        h("span", { class: "job-kind" }, j.kind),
+        h("span", { class: "job-msg muted" }, j.error ? humanizeApiError(j.error, 500) : (j.finished_at ? `完成于 ${fmtTime(j.finished_at)}` : fmtTime(j.created_at))),
+        j.status === "failed" ? h("button", {
+          class: "btn btn-xs btn-ghost",
+          type: "button",
+          onclick: async (e) => { await run(e.currentTarget, () => api("/api/jobs/retry", { body: { job_id: j.id } }), { ok: `已重试任务 #${j.id}` }); await renderChannelsStudio(root); },
+        }, "重试") : null)))
+        : h("p", { class: "muted" }, "后台任务队列暂无记录。")) : null;
+
+    mount(root, h("div", { class: "ch-studio-wrap" },
+      h("div", { class: "ch-studio" }, leftCol, midCol, rightCol),
+      opsPanel));
   };
 
-  drawChannels();
+  drawStudio();
+  await ensureMiddleData();
 }
 
 function updateChannelStats() {
   const el = $("#ch-live-status");
   if (!el || !store.summary) return;
   const w = store.summary.worker || {};
-  el.textContent = w.busy && w.current_task ? w.current_task : (w.last_sync ? `后台待命 · 上次同步 ${w.last_sync}` : "后台队列空闲待命");
+  el.textContent = w.busy && w.current_task ? w.current_task : (w.last_sync ? `上次同步 ${w.last_sync}` : "后台静默守候");
 }
 
-ENTER.tools = (sub) => {
-  if (sub && TOOLS_TABS.some((t) => t.key === sub)) store.tools.tab = sub;
+ENTER.channels = (sub) => {
+  if (sub && STUDIO_PLATFORMS.some((p) => p.key === sub)) {
+    store.studio.platform = sub;
+    store.studio.sub = studioGetActivePlatformDef().subs[0].key;
+  }
+  return renderChannelsStudio($("#channels-studio-root"));
+};
+
+ENTER.gtd = (sub) => {
+  if (sub && GTD_HUB_TABS.some((t) => t.key === sub)) store.tools.tab = sub;
+  else if (!GTD_HUB_TABS.some((t) => t.key === store.tools.tab)) store.tools.tab = "gtd";
   return loadToolsTab();
 };
 
@@ -4900,7 +5466,7 @@ async function loadSettingsView(panelId) {
     setState.fieldErrors = {};
     setState.loaded = true;
     syncPrefsFromValues(scRes.values);
-    if (!setState.schemaList.some((p) => p.id === setState.activePanel) && setState.schemaList.length) {
+    if (setState.activePanel !== "clipboard_capture" && !setState.schemaList.some((p) => p.id === setState.activePanel) && setState.schemaList.length) {
       setState.activePanel = setState.schemaList[0].id;
     }
   } catch (e) {
@@ -4997,6 +5563,237 @@ async function loadClipboardStatus() {
   } catch (_) { /* 静默 */ }
 }
 
+async function loadClipboardCaptureSettings({ force = false } = {}) {
+  const cc = store.clipboardCapture;
+  if (cc.loading || (cc.loaded && !force)) return;
+  cc.loading = true;
+  try {
+    let data = null;
+    try {
+      data = await api("/api/clipboard/settings");
+    } catch (_) {
+      const stRes = await api("/api/clipboard/status").catch(() => null);
+      if (stRes) {
+        cc.status = stRes;
+        data = stRes.config || {};
+      }
+    }
+    if (isObj(data)) {
+      const cfg = isObj(data.settings) ? data.settings : (isObj(data.config) ? data.config : data);
+      // 采集与剪贴板默认关闭：仅当明确开启且对应开关为 true 时勾选
+      const masterOn = cfg.enabled === true;
+      cc.windows_clipboard = Boolean(
+        cfg.windows_clipboard !== undefined ? cfg.windows_clipboard : (masterOn && cfg.read_windows_clipboard)
+      );
+      cc.tiez_clipboard = Boolean(
+        cfg.tiez_clipboard !== undefined ? cfg.tiez_clipboard : (masterOn && cfg.read_tiez)
+      );
+      cc.sogou_cloud = Boolean(
+        cfg.sogou_cloud !== undefined ? cfg.sogou_cloud : (cfg.read_sogou !== undefined ? cfg.read_sogou : (masterOn && cfg.sogou_only))
+      );
+      cc.ai_auto_ingest = Boolean(
+        cfg.ai_auto_ingest !== undefined ? cfg.ai_auto_ingest : cfg.auto_ingest_links
+      );
+    }
+    cc.loaded = true;
+  } catch (_) {
+    cc.loaded = true;
+  } finally {
+    cc.loading = false;
+    const old = $("#clipboard-capture-card");
+    if (old && old.parentNode) old.replaceWith(buildClipboardCaptureCard());
+  }
+}
+
+async function saveClipboardCaptureSettings(patch) {
+  const cc = store.clipboardCapture;
+  Object.assign(cc, patch || {});
+  const anySourceOn = Boolean(cc.windows_clipboard || cc.tiez_clipboard || cc.sogou_cloud);
+  const body = {
+    enabled: anySourceOn,
+    windows_clipboard: !!cc.windows_clipboard,
+    tiez_clipboard: !!cc.tiez_clipboard,
+    sogou_cloud: !!cc.sogou_cloud,
+    read_windows_clipboard: !!cc.windows_clipboard,
+    read_tiez: !!cc.tiez_clipboard,
+    read_sogou: !!cc.sogou_cloud,
+    sogou_only: !!cc.sogou_cloud && !cc.tiez_clipboard && !cc.windows_clipboard,
+    ai_auto_ingest: !!cc.ai_auto_ingest,
+    auto_ingest_links: !!cc.ai_auto_ingest,
+  };
+  cc.saving = true;
+  try {
+    try {
+      await api("/api/clipboard/settings", { body });
+    } catch (_) {
+      await api("/api/settings", {
+        body: {
+          cloud_mobile: {
+            clipboard_sync: {
+              enabled: body.enabled,
+              read_windows_clipboard: body.read_windows_clipboard,
+              read_tiez: body.read_tiez,
+              sogou_only: body.sogou_only,
+              auto_ingest_links: body.auto_ingest_links,
+            },
+          },
+        },
+      });
+    }
+    toastOk("剪贴板采集设置已保存");
+  } catch (e) {
+    toastError(e);
+  } finally {
+    cc.saving = false;
+    const old = $("#clipboard-capture-card");
+    if (old && old.parentNode) old.replaceWith(buildClipboardCaptureCard());
+  }
+}
+
+async function toggleClipboardAutoIngest(enabled, btn) {
+  const cc = store.clipboardCapture;
+  cc.ai_auto_ingest = !!enabled;
+  const doCall = async () => {
+    try {
+      return await api("/api/clipboard/auto_ingest", {
+        body: {
+          enabled: !!cc.ai_auto_ingest,
+          windows_clipboard: !!cc.windows_clipboard,
+          tiez_clipboard: !!cc.tiez_clipboard,
+          sogou_cloud: !!cc.sogou_cloud,
+        },
+      });
+    } catch (_) {
+      await saveClipboardCaptureSettings({ ai_auto_ingest: !!cc.ai_auto_ingest });
+      return { ok: true };
+    }
+  };
+  const res = btn ? await run(btn, doCall) : await doCall().catch((e) => { toastError(e); return null; });
+  if (res) {
+    toastOk(cc.ai_auto_ingest ? "已开启 AI 自动过滤并直入知识库" : "已关闭 AI 自动过滤直入");
+  }
+  const old = $("#clipboard-capture-card");
+  if (old && old.parentNode) old.replaceWith(buildClipboardCaptureCard());
+}
+
+function buildClipboardCaptureCard() {
+  const cc = store.clipboardCapture;
+  if (!cc.loaded && !cc.loading) setTimeout(() => loadClipboardCaptureSettings(), 0);
+  const anyActive = Boolean(cc.windows_clipboard || cc.tiez_clipboard || cc.sogou_cloud);
+
+  const mkRow = (id, title, desc, checked, onchange) => h("label", { class: "clip-switch-item", for: id },
+    h("div", { class: "clip-switch-text" },
+      h("strong", {}, title),
+      h("span", { class: "muted" }, desc)),
+    h("input", {
+      id,
+      type: "checkbox",
+      class: "ch-switch-input",
+      checked: !!checked,
+      disabled: cc.saving,
+      onchange,
+    }));
+
+  return h("section", { class: "panel clip-capture-card", id: "clipboard-capture-card" },
+    h("div", { class: "panel-head" },
+      h("div", {},
+        h("h3", {}, "采集与剪贴板（默认关闭）"),
+        h("p", { class: "muted" }, "按需开启本机或跨设备剪贴板监听，敏感凭据与日常短文本将自动拦截，不写入数据库。")),
+      h("span", { class: `pill ${anyActive ? "pill-high" : ""}` }, anyActive ? "已开启" : "已关闭")),
+    h("div", { class: "clip-switch-list" },
+      mkRow(
+        "clip-sw-win",
+        "Windows 系统剪贴板",
+        "读取本机 Windows 系统复制的链接与长文摘录",
+        cc.windows_clipboard,
+        (e) => saveClipboardCaptureSettings({ windows_clipboard: e.target.checked }),
+      ),
+      mkRow(
+        "clip-sw-tiez",
+        "TieZ 本机剪贴板",
+        "只读接入 TieZ 历史剪贴板记录库",
+        cc.tiez_clipboard,
+        (e) => saveClipboardCaptureSettings({ tiez_clipboard: e.target.checked }),
+      ),
+      mkRow(
+        "clip-sw-sogou",
+        "搜狗跨设备云剪贴板",
+        "识别并同步手机与电脑间经搜狗同步的知识链接",
+        cc.sogou_cloud,
+        (e) => saveClipboardCaptureSettings({ sogou_cloud: e.target.checked }),
+      ),
+      mkRow(
+        "clip-sw-ai",
+        "由 AI 自动过滤并直入知识库",
+        "自动滤除日常碎词与隐私文本，仅将高价值知识链接直接脱水入库",
+        cc.ai_auto_ingest,
+        (e) => toggleClipboardAutoIngest(e.target.checked),
+      )),
+    h("div", { class: "clip-capture-foot" },
+      h("span", { class: "hint" }, "默认全部关闭；开启后可随时点击右侧按钮立即触发一次 AI 过滤入库。"),
+      h("button", {
+        class: "btn btn-xs btn-secondary",
+        type: "button",
+        onclick: async (e) => {
+          const res = await run(e.currentTarget, () => api("/api/clipboard/auto_ingest", {
+            body: {
+              run_now: true,
+              enabled: true,
+              windows_clipboard: !!cc.windows_clipboard,
+              tiez_clipboard: !!cc.tiez_clipboard,
+              sogou_cloud: !!cc.sogou_cloud,
+            },
+          }));
+          if (res) toastOk(`AI 过滤完成：已直入 ${fmtNum(res.ingested || res.inserted || 0)} 条知识`);
+        },
+      }, icon("bolt", "ic ic-xs"), "立即 AI 过滤入库")));
+}
+
+async function testLlmConnection(btn) {
+  const leg = setState.legacy || {};
+  const baseUrl = String(leg.llm_base_url || "").trim();
+  const model = String(leg.llm_model || "").trim();
+  const apiKey = String(leg._new_api_key || "").trim();
+  if (!baseUrl) {
+    toastWarn("请先填写 Base URL");
+    return;
+  }
+  store.llmConnTest = { testing: true, result: null };
+  renderSettings();
+  try {
+    const res = await run(btn, () => api("/api/ai/test_connection", {
+      body: {
+        provider: leg.llm_provider || "openai_compat",
+        base_url: baseUrl,
+        api_key: apiKey,
+        model,
+      },
+      timeout: 25000,
+    }));
+    if (res) {
+      const ok = res.ok !== false;
+      const latency = res.latency_ms != null ? `（${res.latency_ms} ms）` : "";
+      const usedModel = res.model || model || "默认模型";
+      store.llmConnTest = {
+        testing: false,
+        result: {
+          ok,
+          message: ok
+            ? `连接成功：${usedModel}${latency}`
+            : (res.error || res.message || "连通性测试未通过"),
+        },
+      };
+      if (ok) toastOk(`测试连通成功：${usedModel}${latency}`);
+      else toastWarn(res.error || res.message || "测试连通失败");
+    } else {
+      store.llmConnTest = { testing: false, result: { ok: false, message: "连接失败，请检查 Base URL、API Key 与模型名" } };
+    }
+  } catch (e) {
+    store.llmConnTest = { testing: false, result: { ok: false, message: errText(e) } };
+  }
+  renderSettings();
+}
+
 function buildClipboardBridgeCard() {
   const info = store.clipboard;
   const tz = (info && info.tiez) || {};
@@ -5007,12 +5804,12 @@ function buildClipboardBridgeCard() {
   if (!info) setTimeout(loadClipboardStatus, 0);
   return h("section", { class: "panel", id: "clipboard-bridge-card" },
     h("div", { class: "panel-head" },
-      h("h3", {}, "跨设备剪贴板白嫖桥接 · TieZ & 搜狗输入法"),
+      h("h3", {}, "剪贴板环境诊断 · TieZ 与搜狗输入法"),
       h("div", { class: "btn-row" },
         h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget, { dryRun: true }) }, "试跑分类（不入库）"),
-        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget) }, icon("bolt", "ic ic-xs"), "立即同步到分拣台"))),
+        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => syncClipboardNow(e.currentTarget) }, icon("bolt", "ic ic-xs"), "立即扫描剪贴板"))),
     h("p", { class: "muted" }, statusText),
-    h("p", { class: "hint" }, "桌面端运行期间，后台每 15 秒自动静默轮询 TieZ 与 Windows / 搜狗云剪贴板（无需手动点击）；隐私盾默认开启：验证码、API Key、JWT、密码键值对、身份证/银行卡号仅本地静默拦截，绝不写入数据库或日志；日常短词、命令行与内网地址自动归为忽略，仅精选知识链接与日程进入待分拣。"));
+    h("p", { class: "hint" }, "隐私盾默认开启：验证码、API Key、JWT、密码键值对、身份证与银行卡号仅本地静默拦截，绝不写入数据库或日志。"));
 }
 
 function renderSchemaField(key, spec, fullPath) {
@@ -5133,12 +5930,13 @@ function renderSchemaField(key, spec, fullPath) {
 
 function buildLegacyLlmCard() {
   const leg = setState.legacy || {};
-  return h("section", { class: "panel" },
+  const testState = store.llmConnTest || { testing: false, result: null };
+  return h("section", { class: "panel", id: "llm-compat-card" },
     h("div", { class: "panel-head" },
-      h("h3", {}, "基础大模型接口与密钥"),
+      h("h3", {}, "自定义 OpenAI 兼容 API（Base URL / API Key / 模型名）"),
       h("span", { class: "muted" }, leg.llm_api_key_masked ? `已配置：${leg.llm_api_key_masked}` : "尚未配置 API Key")),
     h("div", { class: "chip-row" },
-      h("span", { class: "muted" }, "快捷预设："),
+      h("span", { class: "muted" }, "常用服务商："),
       Object.entries(LLM_PRESETS).map(([pk, pr]) => h("button", {
         class: "chip chip-btn",
         type: "button",
@@ -5146,8 +5944,9 @@ function buildLegacyLlmCard() {
           leg.llm_provider = pr.provider;
           leg.llm_base_url = pr.base;
           leg.llm_model = pr.model;
+          store.llmConnTest = { testing: false, result: null };
           renderSettings();
-          toastInfo(`已填入「${pr.name}」参数，填写 API Key 后点击保存即可生效`);
+          toastInfo(`已填入「${pr.name}」参数，填写 API Key 后可测试连通或点击保存`);
         },
       }, pr.name))),
     h("div", { class: "form-grid-2" },
@@ -5157,14 +5956,25 @@ function buildLegacyLlmCard() {
           h("option", { value: "openai_compat", selected: leg.llm_provider !== "anthropic" }, "OpenAI 兼容格式"),
           h("option", { value: "anthropic", selected: leg.llm_provider === "anthropic" }, "Anthropic Claude"))),
       h("div", { class: "field" },
-        h("label", { class: "field-label" }, "默认模型名称"),
-        h("input", { class: "input", value: leg.llm_model || "", placeholder: "例如：deepseek-chat / qwen-plus", oninput: (e) => { leg.llm_model = e.target.value; } })),
+        h("label", { class: "field-label", for: "settings-llm-model" }, "模型名"),
+        h("input", { id: "settings-llm-model", class: "input", value: leg.llm_model || "", placeholder: "例如：deepseek-chat / qwen-plus / gpt-4o-mini", oninput: (e) => { leg.llm_model = e.target.value; } })),
       h("div", { class: "field" },
-        h("label", { class: "field-label" }, "API Base URL"),
-        h("input", { class: "input", value: leg.llm_base_url || "", placeholder: "https://api.deepseek.com/v1", oninput: (e) => { leg.llm_base_url = e.target.value; } })),
+        h("label", { class: "field-label", for: "settings-llm-base-url" }, "Base URL"),
+        h("input", { id: "settings-llm-base-url", class: "input", value: leg.llm_base_url || "", placeholder: "https://api.deepseek.com/v1 或自定义兼容网关地址", oninput: (e) => { leg.llm_base_url = e.target.value; } })),
       h("div", { class: "field" },
         h("label", { class: "field-label", for: "settings-llm-api-key" }, "API Key（只写不读，留空保持原密钥）"),
         h("input", { id: "settings-llm-api-key", class: "input", type: "password", autocomplete: "off", value: leg._new_api_key || "", placeholder: leg.llm_api_key_masked || "sk-...", oninput: (e) => { leg._new_api_key = e.target.value; } }))),
+    h("div", { class: "llm-test-bar" },
+      testState.result
+        ? h("span", { class: `llm-test-result ${testState.result.ok ? "is-ok" : "is-err"}` }, testState.result.message)
+        : h("span", { class: "muted" }, "支持任意 OpenAI 兼容服务或本地网关，可随时测试连通性"),
+      h("button", {
+        class: "btn btn-sm btn-secondary",
+        type: "button",
+        id: "btn-llm-test",
+        disabled: !!testState.testing,
+        onclick: (e) => testLlmConnection(e.currentTarget),
+      }, icon("bolt", "ic ic-xs"), testState.testing ? "测试中…" : "测试连通")),
     h("div", { class: "field" },
       h("label", { class: "field-label" }, "个人核心关注方向（影响脱水相关性评估）"),
       h("input", { class: "input", value: leg.focus_topics || "", oninput: (e) => { leg.focus_topics = e.target.value; } })));
@@ -5192,6 +6002,10 @@ function buildLegacySyncCard() {
 async function saveCurrentSettings(btn) {
   setState.fieldErrors = {};
   const panelId = setState.activePanel;
+  if (panelId === "clipboard_capture") {
+    await saveClipboardCaptureSettings({});
+    return;
+  }
   const payload = {};
   if (panelId && setState.draft[panelId] !== undefined) {
     const part = clone(setState.draft[panelId]);
@@ -5377,17 +6191,24 @@ function renderSettings() {
     return;
   }
 
-  const panels = setState.schemaList || [];
+  const panels = (setState.schemaList || []).concat([{ id: "clipboard_capture", label: "采集与剪贴板", virtual: true }]);
   const active = panels.find((p) => p.id === setState.activePanel) || panels[0];
   if (!active) return;
 
-  const nav = h("nav", { class: "set-nav", "aria-label": "六大设置中心" }, panels.map((p, idx) => h("button", {
+  const nav = h("nav", { class: "set-nav", "aria-label": "设置中心" }, panels.map((p, idx) => h("button", {
     class: "set-nav-item" + (p.id === active.id ? " active" : ""),
     type: "button",
     onclick: () => { setState.activePanel = p.id; setState.fieldErrors = {}; renderSettings(); },
   },
     h("span", { class: "set-num num" }, `0${idx + 1}`),
     h("span", {}, p.label))));
+
+  if (active.id === "clipboard_capture") {
+    mount(root, h("div", { class: "set-layout" }, nav, h("div", { class: "set-content" },
+      buildClipboardCaptureCard(),
+      buildClipboardBridgeCard())));
+    return;
+  }
 
   const props = active.properties || {};
   const advSet = SETTINGS_ADVANCED_KEYS[active.id] || new Set();
@@ -5403,10 +6224,13 @@ function renderSettings() {
 
   const bodyCards = [];
   if (active.id === "cloud_mobile") {
+    bodyCards.push(buildClipboardCaptureCard());
     bodyCards.push(buildRelaySettingsCard());
     bodyCards.push(buildPairingCard());
   }
-  if (active.id === "ai_routing") bodyCards.push(buildLegacyLlmCard());
+  if (active.id === "ai_routing") {
+    bodyCards.push(buildLegacyLlmCard());
+  }
   if (active.id === "platform_rules") {
     bodyCards.push(buildV21AutonomyCard());
   }
@@ -5463,20 +6287,20 @@ function buildPaletteCommands(q) {
     group: "视图导航",
     title: `前往「${v.title}」`,
     hint: `#/${k}`,
-    ic: k === "tools" ? "tools" : k,
+    ic: k === "channels" ? "link" : k === "gtd" ? "target" : k,
     run: () => go(k),
   }));
   cmds.push(
     { group: "视图导航", title: "前往「生活实践指南 · 买前把关」", hint: "#/distill/life", ic: "shield", run: () => go("distill", "life") },
     { group: "快捷操作", title: "快速投递链接 / 口令 / 通知", hint: "收件箱", ic: "plus", run: openCaptureDialog },
-    { group: "快捷操作", title: "Mind Sweep · 清空大脑", hint: "GTD", ic: "bolt", run: openMindSweep },
+    { group: "快捷操作", title: "快速清空大脑", hint: "待办", ic: "bolt", run: openMindSweep },
     { group: "快捷操作", title: "重建混合语义检索索引", hint: "语义直搜", ic: "spark", run: () => api("/api/search/reindex", { body: {} }).then((r) => toastOk(`语义索引已更新（扫描 ${(r && r.scanned) || 0} 条，新增 ${(r && r.indexed) || 0} 条）`)).catch(toastError) },
     { group: "快捷操作", title: "切换明暗主题（自动 / 亮色 / 暗色）", hint: Theme.mode, ic: "sun", run: () => { Theme.cycle(); toastInfo(`主题已切换为：${Theme.mode}`); } },
     { group: "快捷操作", title: Density.compact ? "切换为 Bento 卡片网格" : "切换为紧凑高密度列表", hint: "密度", ic: Density.compact ? "grid" : "list", run: () => Density.toggle() },
-    { group: "快捷操作", title: "立即同步全部收藏夹", hint: "渠道", ic: "refresh", run: () => api("/api/channels/sync", { body: {} }).then(() => toastOk("已提交全渠道同步任务")).catch(toastError) },
+    { group: "快捷操作", title: "立即同步全部平台收藏夹", hint: "平台同步", ic: "refresh", run: () => api("/api/channels/sync", { body: {} }).then(() => toastOk("已提交全平台同步任务")).catch(toastError) },
     { group: "快捷操作", title: "云中转 · 立即从云端拉取", hint: "Relay", ic: "cloud", run: () => cloudPull() },
     { group: "快捷操作", title: "云中转 · 推送精选快照到云端", hint: "Relay", ic: "upload", run: () => cloudPush() },
-    { group: "快捷操作", title: "剪贴板白嫖桥接 · 同步 TieZ / 搜狗云剪贴板", hint: "分拣", ic: "bolt", run: () => syncClipboardNow(null) },
+    { group: "快捷操作", title: "前往「设置 · 采集与剪贴板」", hint: "剪贴板", ic: "bolt", run: () => go("settings", "clipboard_capture") },
     { group: "快捷操作", title: "打开聚光新人引导（分步高亮交互导览）", hint: "指引", ic: "spark", run: startGuidedTour },
     { group: "快捷操作", title: "打开新人引导（扫码连接抖音 / B 站）", hint: "扫码", ic: "link", run: openOnboarding },
     { group: "快捷操作", title: "查看永久剔除回收站（恢复已屏蔽条目）", hint: "回收站", ic: "archive", run: openRecycleBin },
@@ -5712,29 +6536,6 @@ function initKeyboard() {
         renderFeed();
         renderFeedContext();
       }
-    } else if (store.view === "triage") {
-      const ts = initTriageState();
-      const list = getFilteredTriageItems();
-      if (!list.length) return;
-      if (key === "j" || key === "k") {
-        e.preventDefault();
-        const delta = key === "j" ? 1 : -1;
-        ts.activeIdx = clamp(ts.activeIdx < 0 ? 0 : ts.activeIdx + delta, 0, list.length - 1);
-        ts.previewKey = list[ts.activeIdx].item_key;
-        renderTriage();
-      } else if (key === "x" && ts.activeIdx >= 0) {
-        e.preventDefault();
-        const it = list[ts.activeIdx];
-        if (it && it.status !== "ingested") setTriageStatus([it.item_key], it.status === "selected" ? "pending" : "selected");
-      } else if (key === "m") {
-        e.preventDefault();
-        pickCategory({ title: "设置批量入库目标分类", category: ts.targetCat, subcategory: ts.targetSub, allowAuto: true }).then((p) => {
-          if (p) { ts.targetCat = p.category; ts.targetSub = p.subcategory; renderTriage(); }
-        });
-      } else if (key === "escape") {
-        ts.activeIdx = -1;
-        renderTriage();
-      }
     }
   });
 }
@@ -5810,9 +6611,9 @@ function initGlobalDialogs() {
       const res = await run(e.submitter, () => api("/api/gtd/quick_add", { body: { input: raw, status: "inbox" } }));
       if (res) {
         $("#dlg-mindsweep").close();
-        toastOk(`已将 ${res.count || 0} 条念头全部倒入 GTD 收集箱`);
+        toastOk(`已将 ${res.count || 0} 条念头倒入待办收集箱`);
         pollBadges();
-        if (store.view === "tools" && store.tools.tab === "gtd") loadToolsTab();
+        if (store.view === "gtd" && store.tools.tab === "gtd") loadToolsTab();
       }
     });
   }
