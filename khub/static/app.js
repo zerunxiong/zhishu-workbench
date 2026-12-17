@@ -623,6 +623,9 @@ const store = {
     riskStatus: null,
     checkpoints: [],
   },
+  v22: {
+    distillTab: "fuxi",
+  },
 };
 function safeJson(s) { try { return JSON.parse(s); } catch (_) { return null; } }
 const recordIndex = new Map(); // record_id -> 最近一次见到的记录，供指令面板与跨视图复用
@@ -2887,6 +2890,9 @@ function renderWorkbench() {
       (note.tools || []).length ? h("div", { class: "wb-block" },
         h("h4", { class: "wb-sub" }, "提及工具与项目"),
         h("div", { class: "chip-row" }, note.tools.map((t) => h("span", { class: "chip", title: t.use || "" }, `${t.name || ""}${t.use ? " · " + t.use : ""}`)))) : null,
+      (rec.extra && rec.extra.video_asset_path && window.ZhishuV22 && typeof window.ZhishuV22.renderOriginalVideoPlayer === "function")
+        ? window.ZhishuV22.renderOriginalVideoPlayer(rec)
+        : null,
       assets.length ? h("div", { class: "wb-block" },
         h("h4", { class: "wb-sub" }, `关键画面与配图（${assets.length}）`),
         h("div", { class: "kf-grid kf-grid-lg", role: "list", "aria-label": "关键画面网格" }, assets.map((a, ai) => h("button", {
@@ -3895,7 +3901,15 @@ function renderSecretary() {
             tr.timestamp ? h("span", { class: "muted num" }, tr.timestamp) : null,
             h("span", {}, tr.text))))) : null));
 
-  mount(root, h("div", { class: "sec-grid" }, leftPane, rightPane));
+  const imSlot = h("div", { class: "v22-im-slot" });
+  mount(root, h("div", { class: "sec-grid" }, leftPane, rightPane), imSlot);
+  if (window.ZhishuV22 && typeof window.ZhishuV22.renderImImportPanel === "function") {
+    window.ZhishuV22.renderImImportPanel(imSlot, {
+      api,
+      toast: (msg, type) => toast(msg, { type: type || "ok" }),
+      onGtdChanged: () => pollBadges(),
+    });
+  }
 }
 
 ENTER.secretary = () => renderSecretary();
@@ -5415,7 +5429,19 @@ function renderSettings() {
 ENTER.settings = (sub) => loadSettingsView(sub || setState.activePanel);
 
 /* ============================== 16. 指令面板 · 快捷键 · 全局弹窗 · 新人引导 ============================== */
-const palState = { items: [], idx: 0 };
+const palState = {
+  items: [],
+  semanticHits: [],
+  semanticLoading: false,
+  semanticQuery: "",
+  searchTimer: null,
+  searchSeq: 0,
+  idx: 0,
+};
+
+function allPaletteItems() {
+  return palState.items.concat(palState.semanticHits);
+}
 
 function buildPaletteCommands(q) {
   const query = (q || "").trim().toLowerCase();
@@ -5428,8 +5454,10 @@ function buildPaletteCommands(q) {
     run: () => go(k),
   }));
   cmds.push(
+    { group: "视图导航", title: "前往「生活实践指南 · 买前把关」", hint: "#/distill/life", ic: "shield", run: () => go("distill", "life") },
     { group: "快捷操作", title: "快速投递链接 / 口令 / 通知", hint: "收件箱", ic: "plus", run: openCaptureDialog },
     { group: "快捷操作", title: "Mind Sweep · 清空大脑", hint: "GTD", ic: "bolt", run: openMindSweep },
+    { group: "快捷操作", title: "重建混合语义检索索引", hint: "语义直搜", ic: "spark", run: () => api("/api/search/reindex", { body: {} }).then((r) => toastOk(`语义索引已更新（扫描 ${(r && r.scanned) || 0} 条，新增 ${(r && r.indexed) || 0} 条）`)).catch(toastError) },
     { group: "快捷操作", title: "切换明暗主题（自动 / 亮色 / 暗色）", hint: Theme.mode, ic: "sun", run: () => { Theme.cycle(); toastInfo(`主题已切换为：${Theme.mode}`); } },
     { group: "快捷操作", title: Density.compact ? "切换为 Bento 卡片网格" : "切换为紧凑高密度列表", hint: "密度", ic: Density.compact ? "grid" : "list", run: () => Density.toggle() },
     { group: "快捷操作", title: "立即同步全部收藏夹", hint: "渠道", ic: "refresh", run: () => api("/api/channels/sync", { body: {} }).then(() => toastOk("已提交全渠道同步任务")).catch(toastError) },
@@ -5466,35 +5494,120 @@ function buildPaletteCommands(q) {
 function renderPaletteList() {
   const box = $("#pal-list");
   if (!box) return;
-  if (!palState.items.length) {
+  const all = allPaletteItems();
+  if (!all.length && !palState.semanticLoading) {
     mount(box, h("div", { class: "pal-empty muted" }, "没有匹配的指令或知识记录"));
     return;
   }
-  palState.idx = clamp(palState.idx, 0, palState.items.length - 1);
-  mount(box, palState.items.map((item, i) => h("button", {
+  palState.idx = all.length ? clamp(palState.idx, 0, all.length - 1) : 0;
+
+  const makeRow = (item, i) => h("button", {
     class: "pal-item" + (i === palState.idx ? " active" : ""),
     type: "button",
     role: "option",
     "aria-selected": String(i === palState.idx),
     onclick: () => executePaletteItem(i),
-    onmouseenter: () => { palState.idx = i; $$("#pal-list .pal-item").forEach((el, j) => el.classList.toggle("active", j === i)); },
+    onmouseenter: () => {
+      palState.idx = i;
+      $$("#pal-list .pal-item").forEach((el, j) => el.classList.toggle("active", j === i));
+    },
   },
     icon(item.ic || "command", "ic ic-sm"),
-    h("div", { class: "pal-item-main" }, h("span", { class: "pal-item-title" }, item.title), h("span", { class: "muted pal-item-grp" }, item.group)),
-    item.hint ? h("span", { class: "muted pal-item-hint num" }, item.hint) : null)));
+    item.isSemanticHit
+      ? h("div", { class: "pal-item-main" },
+          h("div", { class: "pal-item-title-row" },
+            h("span", { class: `pal-hit-badge is-${item.matchMode === "semantic" ? "semantic" : "fuzzy"}` }, item.matchLabel || "模糊命中"),
+            h("span", { class: "pal-item-title" }, item.title)),
+          item.snippet ? h("span", { class: "pal-item-snippet" }, item.snippet) : h("span", { class: "muted pal-item-grp" }, item.group))
+      : h("div", { class: "pal-item-main" }, h("span", { class: "pal-item-title" }, item.title), h("span", { class: "muted pal-item-grp" }, item.group)),
+    item.hint ? h("span", { class: "muted pal-item-hint num" }, item.hint) : null);
+
+  const nodes = [];
+  palState.items.forEach((item, i) => nodes.push(makeRow(item, i)));
+
+  if (palState.semanticLoading || palState.semanticHits.length) {
+    nodes.push(h("div", { class: "pal-section-head", role: "presentation" },
+      h("span", {}, "语义 / 模糊命中馆藏"),
+      h("span", { class: "num" }, palState.semanticLoading ? "检索中…" : `${palState.semanticHits.length} 条`)));
+    const baseIdx = palState.items.length;
+    palState.semanticHits.forEach((hit, j) => nodes.push(makeRow(hit, baseIdx + j)));
+  }
+
+  mount(box, nodes);
 }
 
 function executePaletteItem(i) {
-  const item = palState.items[i];
+  const all = allPaletteItems();
+  const item = all[i];
   const dlg = $("#dlg-palette");
   if (dlg && dlg.open) dlg.close();
   if (item && item.run) item.run();
+}
+
+function schedulePaletteSemanticSearch(rawVal) {
+  if (palState.searchTimer) {
+    clearTimeout(palState.searchTimer);
+    palState.searchTimer = null;
+  }
+  const q = String(rawVal || "").trim();
+  const hasCmdPrefix = /^[>\/#:]/.test(q);
+  if (q.length < 2 || hasCmdPrefix) {
+    palState.searchSeq += 1;
+    palState.semanticHits = [];
+    palState.semanticLoading = false;
+    palState.semanticQuery = "";
+    renderPaletteList();
+    return;
+  }
+  palState.semanticLoading = true;
+  palState.semanticQuery = q;
+  renderPaletteList();
+  const seq = ++palState.searchSeq;
+  palState.searchTimer = setTimeout(async () => {
+    palState.searchTimer = null;
+    try {
+      const res = await api(`/api/search?q=${encodeURIComponent(q)}&limit=12`, { timeout: 10000 });
+      if (seq !== palState.searchSeq) return;
+      const v22 = window.ZhishuV22;
+      if (v22 && typeof v22.buildSemanticPaletteItems === "function") {
+        palState.semanticHits = v22.buildSemanticPaletteItems(res, {
+          onOpenRecord: (rid) => go("workbench", rid),
+        });
+      } else {
+        const list = Array.isArray(res) ? res : (res && (res.items || res.results)) || [];
+        palState.semanticHits = list.map((hit) => ({
+          group: "语义 / 模糊命中馆藏",
+          isSemanticHit: true,
+          matchMode: hit.match_mode === "hybrid" ? "semantic" : "fuzzy",
+          matchLabel: hit.match_mode === "hybrid" ? "语义命中" : "模糊命中",
+          title: cleanDisplayTitle(hit),
+          snippet: String(hit.snippet || hit.one_liner || "").slice(0, 78),
+          hint: platformName(hit.platform),
+          ic: hit.match_mode === "hybrid" ? "spark" : "search",
+          run: () => go("workbench", hit.record_id),
+        }));
+      }
+    } catch (_) {
+      if (seq !== palState.searchSeq) return;
+      palState.semanticHits = [];
+    } finally {
+      if (seq === palState.searchSeq) {
+        palState.semanticLoading = false;
+        renderPaletteList();
+      }
+    }
+  }, 220);
 }
 
 function openPalette() {
   const dlg = $("#dlg-palette");
   const inp = $("#pal-q");
   if (!dlg || !inp) return;
+  if (palState.searchTimer) { clearTimeout(palState.searchTimer); palState.searchTimer = null; }
+  palState.searchSeq += 1;
+  palState.semanticHits = [];
+  palState.semanticLoading = false;
+  palState.semanticQuery = "";
   inp.value = "";
   palState.items = buildPaletteCommands("");
   palState.idx = 0;
@@ -5510,12 +5623,14 @@ function initPalette() {
     palState.items = buildPaletteCommands(inp.value);
     palState.idx = 0;
     renderPaletteList();
+    schedulePaletteSemanticSearch(inp.value);
   });
   bindSafeSubmitKey(inp, () => true, () => executePaletteItem(palState.idx));
   inp.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); palState.idx = (palState.idx + 1) % Math.max(1, palState.items.length); renderPaletteList(); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); palState.idx = (palState.idx - 1 + palState.items.length) % Math.max(1, palState.items.length); renderPaletteList(); }
+    const total = Math.max(1, allPaletteItems().length);
+    if (e.key === "ArrowDown") { e.preventDefault(); palState.idx = (palState.idx + 1) % total; renderPaletteList(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); palState.idx = (palState.idx - 1 + total) % total; renderPaletteList(); }
   });
 }
 
@@ -6084,12 +6199,43 @@ async function loadDistillView() {
   const root = $("#distill-root");
   const headAct = $("#distill-head-actions");
   if (!root) return;
+  const activeTab = (store.v22 && store.v22.distillTab === "life") ? "life" : "fuxi";
   if (headAct) {
     mount(headAct,
       h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: openCruiseBriefingDialog }, icon("calendar", "ic ic-xs"), "今日巡航简报"),
       h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => loadDistillView() }, icon("refresh", "ic ic-xs"), "刷新列表"));
   }
-  const skel = scheduleSkeleton(root, 3);
+
+  const tabBar = h("div", { class: "v22-distill-tabs", role: "tablist", "aria-label": "实践蒸馏模式" },
+    [
+      { key: "fuxi", label: "跨视频伏羲蒸馏", ic: "layers" },
+      { key: "life", label: "生活实践指南（穿搭 · 健身 · 减脂餐 · 选购）", ic: "shield" },
+    ].map((t) => h("button", {
+      type: "button",
+      role: "tab",
+      "aria-selected": String(activeTab === t.key),
+      class: "v22-distill-tab" + (activeTab === t.key ? " is-active" : ""),
+      onclick: () => {
+        if (store.v22.distillTab === t.key) return;
+        store.v22.distillTab = t.key;
+        loadDistillView();
+      },
+    }, icon(t.ic, "ic ic-xs"), t.label)));
+
+  const bodyEl = h("div", { class: "v22-distill-body" });
+  mount(root, tabBar, bodyEl);
+
+  if (activeTab === "life") {
+    if (window.ZhishuV22 && typeof window.ZhishuV22.renderLifeGuidesPanel === "function") {
+      window.ZhishuV22.renderLifeGuidesPanel(bodyEl, {
+        api,
+        toast: (msg, type) => toast(msg, { type: type || "ok" }),
+      });
+    }
+    return;
+  }
+
+  const skel = scheduleSkeleton(bodyEl, 3);
   try {
     const [authRes, bpRes] = await Promise.all([
       api("/api/authors?with_records=1&limit=120"),
@@ -6110,7 +6256,7 @@ async function loadDistillView() {
     store.v21.blueprints = blueprints;
 
     if (window.ZhishuV21 && typeof window.ZhishuV21.renderSectorAuthorDistiller === "function") {
-      window.ZhishuV21.renderSectorAuthorDistiller(root, {
+      window.ZhishuV21.renderSectorAuthorDistiller(bodyEl, {
         authors,
         blueprints,
         activeScope: {},
@@ -6138,10 +6284,13 @@ async function loadDistillView() {
     }
   } catch (e) {
     skel.cancel();
-    mount(root, errorState(e, loadDistillView, "实践蒸馏数据加载失败"));
+    mount(bodyEl, errorState(e, loadDistillView, "实践蒸馏数据加载失败"));
   }
 }
-ENTER.distill = () => loadDistillView();
+ENTER.distill = (sub) => {
+  if (sub === "life" || sub === "fuxi") store.v22.distillTab = sub;
+  loadDistillView();
+};
 
 /* ---- 视图：多维用户画像 ---- */
 function adaptProfileForV21(raw) {
@@ -6268,10 +6417,19 @@ async function loadPortraitView({ refresh = false, useLlm = false } = {}) {
     skel.cancel();
     store.v21.profileRaw = raw;
     const adapted = adaptProfileForV21(raw);
+    const portraitMain = h("div", { class: "v22-portrait-main" });
+    const algoSlot = h("div", { class: "v22-algo-slot" });
+    mount(root, portraitMain, algoSlot);
     if (window.ZhishuV21 && typeof window.ZhishuV21.renderUserPortraitPanel === "function") {
-      window.ZhishuV21.renderUserPortraitPanel(root, adapted, {
+      window.ZhishuV21.renderUserPortraitPanel(portraitMain, adapted, {
         onRefresh: () => loadPortraitView({ refresh: true, useLlm: false }),
         onOpenBlocklist: openRecycleBin,
+      });
+    }
+    if (window.ZhishuV22 && typeof window.ZhishuV22.renderAlgoFlywheelPanel === "function") {
+      window.ZhishuV22.renderAlgoFlywheelPanel(algoSlot, {
+        api,
+        toast: (msg, type) => toast(msg, { type: type || "ok" }),
       });
     }
     if (refresh) toastOk(useLlm && raw.llm_polished ? "已完成 AI 润色并刷新画像" : "用户画像已基于最新馆藏刷新");
