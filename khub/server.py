@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 import hmac
+import mimetypes
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -21,6 +22,7 @@ from pathlib import Path
 
 from . import (
     __version__,
+    algo_flywheel,
     channels,
     clipboard_sync,
     cloud_sync,
@@ -28,11 +30,14 @@ from . import (
     cruise,
     dehydrator,
     distiller,
+    im_bridge,
     licensing,
+    life_guides,
     media_frames,
     pairing,
     pipeline,
     secretary,
+    semantic_search,
     settings_schema,
     taxonomy,
     user_profile,
@@ -766,6 +771,21 @@ class KHubHandler(BaseHTTPRequestHandler):
         if path == "/favicon.ico":
             return self._send_file(ICON_PATH, "image/x-icon")
 
+        if path.startswith("/vault/"):
+            # 仅暴露 VAULT_DIR 内的真实文件；resolve 同时阻止 .. 与符号链接逃逸。
+            try:
+                vault_root = config.VAULT_DIR.resolve()
+                relative = urllib.parse.unquote(path[len("/vault/"):])
+                target = (vault_root / relative).resolve()
+            except (OSError, ValueError):
+                return self._send_json({"error": "无效的 Vault 路径"}, 400)
+            if target == vault_root or vault_root not in target.parents:
+                return self._send_json({"error": "Vault 路径越界"}, 403)
+            mime = "video/mp4" if target.suffix.lower() == ".mp4" else (
+                mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+            )
+            return self._send_file(target, mime)
+
         if path.startswith("/api/assets/"):
             rest = path[len("/api/assets/"):]
             parts = rest.split("/", 1)
@@ -792,6 +812,60 @@ class KHubHandler(BaseHTTPRequestHandler):
 
         st = get_store()
         try:
+
+            # ---- V2.2 方向 A：混合语义模糊检索
+            if path == "/api/search":
+                query = str(q1("q", "") or "")
+                limit = max(1, min(200, int(q1("limit", "20") or 20)))
+                results = semantic_search.hybrid_search(
+                    st,
+                    query,
+                    platform=str(q1("platform", "") or ""),
+                    category=str(q1("category", "") or ""),
+                    limit=limit,
+                    settings=config.load_settings(),
+                )
+                return self._send_json({
+                    "ok": True, "query": query, "items": results, "count": len(results),
+                })
+
+            # ---- V2.2 方向 B：本地只读 IM 会话规则
+            if path == "/api/im/rules":
+                return self._send_json({"ok": True, "items": im_bridge.list_chat_rules(st)})
+
+            # ---- V2.2 方向 C：跨平台算法偏差审计
+            if path == "/api/algo/audit":
+                days = max(1, min(3650, int(q1("days", "30") or 30)))
+                audit = algo_flywheel.audit_algorithm_drift(
+                    st,
+                    user_profile=user_profile.load_cached_user_profile(st),
+                    days=days,
+                )
+                return self._send_json({"ok": True, **audit})
+
+            # ---- V2.2 方向 D：通用生活实践闭环
+            if path == "/api/life/domains":
+                con = life_guides.ensure_life_tables(st)
+                counts = {
+                    str(row["domain"]): int(row["count"])
+                    for row in con.execute(
+                        "SELECT domain, COUNT(*) AS count FROM life_entries GROUP BY domain"
+                    ).fetchall()
+                }
+                domains = []
+                for template in life_guides.list_domain_templates():
+                    count = counts.get(template["domain"], 0)
+                    domains.append({**template, "entry_count": count, "record_count": count})
+                return self._send_json({"ok": True, "domains": domains})
+
+            if path == "/api/life/guide":
+                domain = str(q1("domain", "wardrobe") or "wardrobe")
+                return self._send_json({
+                    "ok": True,
+                    "domain": domain,
+                    "guide": life_guides.get_domain_guide(st, domain),
+                    "entries": life_guides.list_life_entries(st, domain, limit=30),
+                })
 
             if path == "/api/adapters/hotfix/status":
                 from . import adapter_updater
@@ -1149,6 +1223,118 @@ class KHubHandler(BaseHTTPRequestHandler):
         st = get_store()
         try:
             body = self._read_json()
+
+            # ---- V2.2 方向 A：增量重建语义索引
+            if path == "/api/search/reindex":
+                limit = max(1, min(10000, int(body.get("limit") or 100)))
+                stats = semantic_search.index_records(
+                    st, limit=limit, settings=config.load_settings()
+                )
+                return self._send_json({"ok": True, **stats})
+
+            # ---- V2.2 方向 B：解析用户主动导出的微信/QQ 内容并只读入库
+            if path == "/api/im/import":
+                fmt = str(body.get("format") or "").strip().lower()
+                content = body.get("content")
+                try:
+                    if fmt == "weflow_json":
+                        envelopes = im_bridge.parse_weflow_export(content)
+                        source = str(body.get("source") or "").strip()
+                        if source:
+                            # source 参与消息哈希，覆盖来源时必须重新构造信封。
+                            envelopes = [
+                                im_bridge.MessageEnvelope.from_dict({
+                                    **env, "source": source, "msg_hash": "",
+                                }).to_dict()
+                                for env in envelopes
+                            ]
+                    elif fmt == "text":
+                        if not isinstance(content, str):
+                            raise TypeError("format=text 时 content 必须是字符串")
+                        envelopes = im_bridge.parse_wechat_or_qq_text_export(
+                            content,
+                            chat_name=str(body.get("chat_name") or ""),
+                            chat_type=str(body.get("chat_type") or "group"),
+                            source=str(body.get("source") or "wechat_export"),
+                        )
+                    else:
+                        return self._send_json({
+                            "ok": False, "error": "format 仅支持 weflow_json 或 text",
+                        }, 400)
+                    result = im_bridge.ingest_envelopes(
+                        st, envelopes, auto_create_gtd=bool(body.get("auto_create_gtd", False))
+                    )
+                except (TypeError, ValueError) as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, **result})
+
+            if path == "/api/im/rules":
+                try:
+                    im_bridge.set_chat_rule(
+                        st,
+                        str(body.get("chat_id") or ""),
+                        str(body.get("rule") or ""),
+                        chat_name=str(body.get("chat_name") or ""),
+                        chat_type=str(body.get("chat_type") or "group"),
+                    )
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True})
+
+            # ---- V2.2 方向 C：记录只读曝光/筛选观测
+            if path == "/api/algo/observe":
+                platform = str(body.get("platform") or "").strip()
+                if not platform:
+                    return self._send_json({"ok": False, "error": "platform 不能为空"}, 400)
+                try:
+                    oid = algo_flywheel.record_observation(
+                        st,
+                        platform=platform,
+                        topic=str(body.get("topic") or ""),
+                        author=str(body.get("author") or ""),
+                        title=str(body.get("title") or ""),
+                        action=str(body.get("action") or "exposed"),
+                        density_score=int(body.get("density_score") or 0),
+                        reason=str(body.get("reason") or ""),
+                    )
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, "id": oid})
+
+            # ---- V2.2 方向 D：轻量录入、指南构建与买前把关
+            if path == "/api/life/entries":
+                items = body.get("items")
+                if items is None:
+                    item = body.get("item")
+                    items = [] if item is None else [item]
+                try:
+                    result = life_guides.import_lightweight_records(
+                        st, str(body.get("domain") or ""), items
+                    )
+                except (TypeError, ValueError) as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, **result})
+
+            if path == "/api/life/guide/build":
+                try:
+                    guide = life_guides.build_domain_guide(
+                        st,
+                        str(body.get("domain") or ""),
+                        user_goal=str(body.get("user_goal") or ""),
+                        settings=config.load_settings(),
+                    )
+                except (TypeError, ValueError) as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, "guide": guide})
+
+            if path == "/api/life/evaluate":
+                try:
+                    verdict = life_guides.evaluate_candidate(
+                        st, str(body.get("domain") or ""), body.get("candidate")
+                    )
+                except (TypeError, ValueError) as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, **verdict})
 
             if path == "/api/open_external":
                 url = str(body.get("url") or "").strip()
