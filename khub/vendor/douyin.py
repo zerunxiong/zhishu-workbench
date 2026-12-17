@@ -193,6 +193,52 @@ class Browser:
             return [p]
         return ["msedge", "chrome", "chromium"]
 
+    def _state_file(self) -> Path:
+        return BROWSER_DIR / "douyin_state.json"
+
+    def save_storage_state(self):
+        """将当前已登录态导出为无锁 JSON 快照，供后台静默任务在目录被占用时无缝复用。"""
+        if not self.ctx:
+            return
+        try:
+            if self.logged_in():
+                BROWSER_DIR.mkdir(parents=True, exist_ok=True)
+                self.ctx.storage_state(path=str(self._state_file()))
+        except Exception:
+            pass
+
+    def _start_ephemeral_from_state(self, ch: str, headless: bool) -> bool:
+        sf = self._state_file()
+        if not sf.exists() or not headless:
+            return False
+        try:
+            launch_kw = dict(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"],
+                ignore_default_args=["--enable-automation"],
+            )
+            if ch != "chromium":
+                launch_kw["channel"] = ch
+            self._browser = self.pw.chromium.launch(**launch_kw)
+            self.ctx = self._browser.new_context(
+                storage_state=str(sf),
+                viewport={"width": 1280, "height": 860},
+                locale="zh-CN",
+            )
+            self.ctx.add_init_script(
+                "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
+            self.page = self.ctx.new_page()
+            self._headless = True
+            return True
+        except Exception:
+            try:
+                if getattr(self, "_browser", None):
+                    self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+            return False
+
     def start(self, headless=None):
         if headless is None:
             if self.ctx:
@@ -207,6 +253,7 @@ class Browser:
         except ImportError:
             raise DouyinError("缺少 playwright 组件：请检查内置运行环境")
         self.pw = sync_playwright().start()
+        self._browser = None
         errors = []
         for ch in self._channels():
             prof_dir = BROWSER_DIR / ch
@@ -227,24 +274,32 @@ class Browser:
                     "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
                 self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
                 self._headless = bool(headless)
+                self.save_storage_state()
                 return
             except Exception as e:
                 err_line = str(e).splitlines()[0][:160]
                 errors.append(f"{ch}: {err_line}")
-                # 若已有已登录配置目录被打开的浏览器窗口占用，严禁静默降级到未登录的其它浏览器目录
+                # 若已有已登录目录被其它窗口占用：优先用无锁 storage_state 快照无缝启动，绝不切到空白浏览器
                 if has_existing_profile and self.channel == "auto":
+                    if headless and self._start_ephemeral_from_state(ch, True):
+                        return
                     self.close()
                     raise DouyinError("抖音专用浏览器窗口仍在运行，请先关闭弹出的抖音浏览器窗口后重试")
         self.close()
         raise DouyinError("找不到可用的浏览器（Edge/Chrome/Chromium）：\n" + "\n".join(errors))
 
     def close(self):
-        for fn in (lambda: self.ctx and self.ctx.close(), lambda: self.pw and self.pw.stop()):
+        self.save_storage_state()
+        for fn in (
+            lambda: self.ctx and self.ctx.close(),
+            lambda: getattr(self, "_browser", None) and self._browser.close(),
+            lambda: self.pw and self.pw.stop(),
+        ):
             try:
                 fn()
             except Exception:
                 pass
-        self.pw = self.ctx = self.page = None
+        self.pw = self.ctx = self.page = self._browser = None
         self._headless = False
 
     # ---- 登录

@@ -169,8 +169,8 @@ def list_douyin_dm_conversations(headless: bool = True, log=print) -> list[dict]
         b = dy.Browser("auto", log=log)
         try:
             b.start(headless=headless)
-            b.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
-            b.page.wait_for_timeout(2500)
+            b.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=60000)
+            b.page.wait_for_timeout(2800)
             hit = b.page.evaluate(_JS_OPEN_MSG)
             if not hit:
                 b.page.wait_for_timeout(2000)
@@ -178,12 +178,16 @@ def list_douyin_dm_conversations(headless: bool = True, log=print) -> list[dict]
             convs = []
             if hit:
                 b.page.mouse.move(hit["x"], hit["y"])
-                b.page.wait_for_timeout(1500)
+                b.page.wait_for_timeout(1200)
                 convs = b.page.evaluate(_JS_CONV_LIST) or []
                 if not convs:
                     b.page.mouse.click(hit["x"], hit["y"])
-                    b.page.wait_for_timeout(2500)
-                    convs = b.page.evaluate(_JS_CONV_LIST) or []
+                    # 抖音私信抽屉常先显示“私信加载中...”，轮询等待最多 12 秒直到会话行渲染出来
+                    for _ in range(24):
+                        b.page.wait_for_timeout(500)
+                        convs = b.page.evaluate(_JS_CONV_LIST) or []
+                        if convs:
+                            break
             box["items"] = [
                 {
                     "index": c.get("i", idx),
