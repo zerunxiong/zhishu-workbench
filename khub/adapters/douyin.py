@@ -161,6 +161,7 @@ class DouyinAdapter(Adapter):
                 "source_channel": source_channel,
                 "dm_sender": str(d.get("dm_sender") or ""),
                 "dm_note": str(d.get("dm_note") or ""),
+                "raw_caption": str(d.get("desc") or d.get("title") or ""),
                 "collected_at": _iso_timestamp(d.get("collected_at")) or datetime.now().astimezone().isoformat(timespec="seconds"),
                 "published_at": _iso_timestamp(d.get("published_at") or d.get("create_time")),
             },
