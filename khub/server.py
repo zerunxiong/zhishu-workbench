@@ -438,19 +438,44 @@ def _execute_job(st: Store, job: dict):
             res = pipeline.backfill_dehydrate(store=st, limit=int(payload.get("limit") or 15), log=app_log)
             st.finish_job(jid, "done", result=res)
         elif kind == "login_douyin":
-            ok = dy_ad.interactive_login(log=app_log)
-            if ok:
+            dy_ad.close_browser()
+            box: dict = {"ok": False, "err": None}
+
+            def _run_dy():
+                try:
+                    box["ok"] = bool(dy_ad.interactive_login(log=app_log))
+                except Exception as exc:
+                    box["err"] = exc
+
+            lt = threading.Thread(target=_run_dy, daemon=True, name="khub-login-douyin")
+            lt.start()
+            lt.join()
+            if box["err"] is not None:
+                raise box["err"]
+            if box["ok"]:
                 st.update_channel_health("douyin_collection", "ok", "抖音扫码登录成功")
                 st.update_channel_health("douyin_like", "ok", "抖音扫码登录成功")
                 st.update_channel_health("douyin_dm", "ok", "抖音扫码登录成功")
-            st.finish_job(jid, "done", result={"ok": ok})
+            st.finish_job(jid, "done", result={"ok": box["ok"]})
         elif kind == "login_bilibili":
             vbili.drop_browser()
-            ck = vbili.cookie_header(log=app_log, interactive=True)
-            if ck:
+            box_b: dict = {"ck": "", "err": None}
+
+            def _run_bili():
+                try:
+                    box_b["ck"] = vbili.interactive_login(log=app_log) or ""
+                except Exception as exc:
+                    box_b["err"] = exc
+
+            lt = threading.Thread(target=_run_bili, daemon=True, name="khub-login-bilibili")
+            lt.start()
+            lt.join()
+            if box_b["err"] is not None:
+                raise box_b["err"]
+            if box_b["ck"]:
                 st.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
                 st.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
-            st.finish_job(jid, "done", result={"ok": bool(ck)})
+            st.finish_job(jid, "done", result={"ok": bool(box_b["ck"])})
         elif kind in ("login_x", "login_fb", "login_xhs", "login_zhihu"):
             fn_map = {
                 "login_x": x_ad.interactive_login_x,

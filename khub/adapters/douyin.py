@@ -61,8 +61,8 @@ def get_browser(log=print, headless: bool = True):
         return _browser
 
 
-def interactive_login(log=print) -> bool:
-    """供「渠道与管家」面板在 Worker 同一线程内触发可见窗口扫码登录（避免 Playwright 跨线程冲突）。"""
+def close_browser():
+    """在当前线程安全关闭缓存的抖音浏览器实例，释放目录锁与 Playwright 事件循环。"""
     global _browser
     with _browser_lock:
         if _browser is not None:
@@ -71,18 +71,49 @@ def interactive_login(log=print) -> bool:
             except Exception:
                 pass
             _browser = None
-        _browser = dy.Browser("auto", log=log)
-        _browser.start(headless=False)
-        b = _browser
-    ok = b.ensure_login(timeout=240, interactive=True)
-    # 扫码完成后关闭可见窗口释放目录锁，后续后台静默同步自动切回无头模式
-    with _browser_lock:
+
+
+def interactive_login(log=print, timeout: int = 240) -> bool:
+    """在独立线程内打开可见浏览器扫码/续期：对比初始 Cookie 变化，绝不因过期旧 Cookie 提前关窗。"""
+    b = dy.Browser("auto", log=log)
+    try:
+        b.start(headless=False)
+        try:
+            b.page.bring_to_front()
+        except Exception:
+            pass
+        b.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
+        b.page.wait_for_timeout(1500)
+        markers = ("sessionid", "sessionid_ss", "sid_tt")
+
+        def _snap() -> dict[str, str]:
+            out: dict[str, str] = {}
+            try:
+                for c in b.ctx.cookies("https://www.douyin.com"):
+                    n = c.get("name") or ""
+                    v = c.get("value") or ""
+                    if n in markers and v:
+                        out[n] = v
+            except Exception:
+                pass
+            return out
+
+        initial = _snap()
+        deadline = time.time() + max(10, int(timeout))
+        while time.time() < deadline:
+            if b.page.is_closed():
+                return bool(_snap())
+            cur = _snap()
+            if cur and any(cur.get(k) != initial.get(k) for k in cur):
+                b.page.wait_for_timeout(1500)
+                return True
+            b.page.wait_for_timeout(1500)
+        return bool(_snap())
+    finally:
         try:
             b.close()
         except Exception:
             pass
-        _browser = None
-    return bool(ok)
 
 
 def check_logged_in(log=print) -> bool:

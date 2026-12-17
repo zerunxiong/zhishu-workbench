@@ -141,6 +141,48 @@ class BiliBrowser:
         return "; ".join(parts)
 
 
+def interactive_login(log=print, timeout: int = 240) -> str:
+    """在独立线程内打开可见 B 站浏览器扫码/续期：对比初始 Cookie 变化，绝不因过期旧 Cookie 提前关窗。"""
+    b = BiliBrowser("auto", log=log)
+    try:
+        b.start(headless=False)
+        try:
+            b.page.bring_to_front()
+        except Exception:
+            pass
+        b.page.goto(_HOME, wait_until="domcontentloaded", timeout=60000)
+        b.page.wait_for_timeout(1500)
+
+        def _snap() -> dict[str, str]:
+            out: dict[str, str] = {}
+            try:
+                for c in b.ctx.cookies("https://www.bilibili.com"):
+                    n = c.get("name") or ""
+                    v = c.get("value") or ""
+                    if n in _LOGIN_MARKERS and v:
+                        out[n] = v
+            except Exception:
+                pass
+            return out
+
+        initial = _snap()
+        deadline = time.time() + max(10, int(timeout))
+        while time.time() < deadline:
+            if b.page.is_closed():
+                return b.cookie_header()
+            cur = _snap()
+            if cur and any(cur.get(k) != initial.get(k) for k in cur):
+                b.page.wait_for_timeout(1500)
+                return b.cookie_header()
+            b.page.wait_for_timeout(1500)
+        return b.cookie_header()
+    finally:
+        try:
+            b.close()
+        except Exception:
+            pass
+
+
 # ---- 模块级单例（与 douyin 适配器同款：懒启动 + 死 loop 自愈）
 _browser: BiliBrowser | None = None
 _lock = threading.Lock()
