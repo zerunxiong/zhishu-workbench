@@ -15,6 +15,7 @@ import traceback
 import hmac
 import urllib.parse
 import urllib.request
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -44,6 +45,7 @@ from .adapters import social_login
 from .adapters import x_twitter as x_ad
 from .adapters import youtube_enhanced as yt_enh
 from .risk_guard import RiskGuard
+from .schema import Record
 from .store import Store
 from .triage import TriageStore
 from .vendor import bili as vbili
@@ -211,7 +213,36 @@ def _enrich_record_dict(rd: dict) -> dict:
         or rd.get("created_at")
         or ""
     )
+    rd["short_title"] = str(
+        extra.get("short_title")
+        or dehydrator.clean_editorial_title(rd.get("title") or "", rd.get("one_liner") or "")
+        or rd.get("title")
+        or ""
+    ).strip()
+    rd["raw_caption"] = str(extra.get("raw_caption") or extra.get("raw_title") or rd.get("title") or "").strip()
+    rd["tldr_one_liner"] = str(
+        extra.get("tldr_one_liner") or rd.get("one_liner") or rd.get("summary") or ""
+    ).strip()
+    rd["content_genre"] = str(extra.get("content_genre") or dehydrator.detect_content_genre(rd))
+    rd["secretary_suggestions"] = list(
+        extra.get("secretary_suggestions") or workbench.build_secretary_suggestions(rd)
+    )
     return rd
+
+
+def _record_detail_payload(st: Store, rec: Record) -> dict:
+    record_data = _enrich_record_dict(rec.to_dict(include_transcript=True))
+    return {
+        "record": record_data,
+        "steps": st.list_action_steps(rec.record_id),
+        "deliverables": st.list_deliverables(rec.record_id),
+        "discussions": st.list_discussions(rec.record_id),
+        "related_kb": workbench.find_related_kb_records(st, rec, limit=5),
+        **{
+            key: record_data[key]
+            for key in ("short_title", "raw_caption", "tldr_one_liner", "secretary_suggestions")
+        },
+    }
 
 
 def _build_cloud_client(settings: dict | None = None, overrides: dict | None = None) -> cloud_sync.CloudSyncClient:
@@ -881,18 +912,13 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "count": len(items),
                 })
 
-            if path == "/api/record":
+            if path in ("/api/record", "/api/workbench/detail"):
                 rid = q1("id", "")
+                rid = rid or q1("record_id", "")
                 rec = st.get(rid, with_segments=True)
                 if not rec:
                     return self._send_json({"error": "记录不存在"}, 404)
-                return self._send_json({
-                    "record": _enrich_record_dict(rec.to_dict(include_transcript=True)),
-                    "steps": st.list_action_steps(rid),
-                    "deliverables": st.list_deliverables(rid),
-                    "discussions": st.list_discussions(rid),
-                    "related_kb": workbench.find_related_kb_records(st, rec, limit=5),
-                })
+                return self._send_json(_record_detail_payload(st, rec))
 
             if path == "/api/steps":
                 return self._send_json({
@@ -907,6 +933,12 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/topics":
                 return self._send_json(weaver.build_topic_clusters(st))
 
+            if path == "/api/channels/dm_conversations":
+                refresh = q1("refresh", "0") in ("1", "true", "yes")
+                return self._send_json(channels.get_douyin_dm_conversations(
+                    refresh=refresh, settings=config.load_settings(), log=app_log,
+                ))
+
             if path == "/api/channels":
                 s = config.load_settings()
                 ch_cfg = s.get("channels") or {}
@@ -919,28 +951,13 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "enabled": bool(ch_cfg.get(m["setting_key"], False)),
                         "health": h,
                     })
-                dy_states = [((health.get(k) or {}).get("state") or "ready") for k in ("douyin_collection", "douyin_like", "douyin_dm")]
-                bili_states = [((health.get(k) or {}).get("state") or "ready") for k in ("bilibili_toview", "bilibili_favorites")]
                 has_bili_cookie = bool((s.get("bilibili_cookie") or "").strip())
-                dy_logged = ("ok" in dy_states) and ("login_required" not in dy_states)
-                bili_logged = has_bili_cookie and ("login_required" not in bili_states)
                 return self._send_json({
                     "channels": items,
                     "wewe_rss_alive": _check_wewe_rss(),
                     "has_bili_cookie": has_bili_cookie,
                     "onboarding_done": bool(s.get("onboarding_done", False)),
-                    "platform_status": {
-                        "douyin": {
-                            "logged_in": dy_logged,
-                            "needs_login": "login_required" in dy_states,
-                            "label": "已连接" if dy_logged else ("登录已过期，请扫码" if "login_required" in dy_states else "待扫码连接"),
-                        },
-                        "bilibili": {
-                            "logged_in": bili_logged,
-                            "needs_login": ("login_required" in bili_states) or (not has_bili_cookie),
-                            "label": "已连接" if bili_logged else ("登录已过期，请扫码" if "login_required" in bili_states else "待扫码连接"),
-                        },
-                    },
+                    "platform_status": channels.build_platform_statuses(s, health),
                 })
 
             if path == "/api/jobs":
@@ -1132,6 +1149,29 @@ class KHubHandler(BaseHTTPRequestHandler):
         st = get_store()
         try:
             body = self._read_json()
+
+            if path == "/api/open_external":
+                url = str(body.get("url") or "").strip()
+                try:
+                    parsed_url = urllib.parse.urlsplit(url)
+                except ValueError:
+                    parsed_url = None
+                if (
+                    parsed_url is None
+                    or parsed_url.scheme.lower() not in ("http", "https")
+                    or not parsed_url.hostname
+                    or re.search(r"[\x00-\x20\x7f]", url)
+                ):
+                    return self._send_json({"ok": False, "error": "仅允许有效的 http:// 或 https:// 链接"}, 400)
+                webbrowser.open(url)
+                return self._send_json({"ok": True, "url": url})
+
+            if path == "/api/channels/dm_rules":
+                try:
+                    result = channels.save_douyin_dm_rules(body.get("rules"))
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json(result)
 
             if path == "/api/ingest":
                 raw_in = (body.get("input") or "").strip()

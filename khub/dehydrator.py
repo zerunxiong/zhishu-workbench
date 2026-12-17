@@ -6,6 +6,7 @@
 4) 同时保护「纵向深度」与「横向宽度」（跨界高密好内容自动归入 breadth 视野池，绝不误杀）
 """
 import json
+import re
 
 from . import config
 from .schema import CONTENT_TYPES, Record
@@ -28,6 +29,8 @@ DEHYDRATE_SYSTEM = """你是一位极其严苛的「个人认知策展人与信�
    - `tutorial_method`：实操教程、学习/工作方法论、训练步骤、技能指南
    - `tool_project`：软件工具、AI 产品、开源项目、网站资源评测推荐
    - `insight_cross`：跨学科新知（历史/心理/科学/审美/商业案例）、宏观趋势启发
+   同时输出细粒度 `content_genre`：`tool`（软件工具）、`tutorial`（教程实操）、`opinion`（观点科普）、
+   `news`（资讯热点）、`experience`（经验实测）、`cinema`（影视剪辑/故事审美）、`opensource`（GitHub/开源项目）。
 3. 【区分深度与宽度 `horizon_dim`】（二选一）：
    - `depth`：贴合用户长期深耕方向的内容
    - `breadth`：虽然不在用户主业方向内，但视角独特、拓展认知边界的跨领域优质内容
@@ -53,6 +56,7 @@ DEHYDRATE_SYSTEM = """你是一位极其严苛的「个人认知策展人与信�
   "horizon_dim": "depth",
   "clean_title": "去除标题党后的清晰标题（22字以内）",
   "one_liner": "一句话榨干核心结论（35字以内，让人10秒看懂核心价值）",
+  "tldr_one_liner": "1~2句人话导读：这是什么内容、讲了什么事、对用户有什么用",
   "category": "简短主题分类（如 AI编程 / 认知心理 / 英语词汇 / 效率工具 / 商业洞察 / 健康训练）",
   "tags": ["核心标签1", "核心标签2", "核心标签3"],
   "summary": "100~180字的高密度脱水摘要（只留干货论据与结论，删掉一切客套废话）",
@@ -77,6 +81,114 @@ DEHYDRATE_USER = """来源平台：{platform}
 {body}
 
 {context_sections}"""
+
+
+_MARKETING_TAIL_RE = re.compile(
+    r"(?:\s+|\s*[-—–_|丨~～:：,，。！!]\s*)"
+    r"(?:记得|快来|赶紧|千万|一定)?(?:要|去|来)?"
+    r"(?:点赞关注|关注点赞|点赞收藏|点关注|点个关注|关注我|点赞|收藏|评论|转发|"
+    r"不要错过|不看后悔|必看|主页有惊喜|橱窗有同款|链接在评论区).*$",
+    re.I,
+)
+
+
+def clean_editorial_title(raw_title: str, one_liner: str = "", max_len: int = 26) -> str:
+    """剥离平台话题、提及与营销尾巴，保留可直接展示的短标题。"""
+    limit = max(1, int(max_len or 26))
+
+    def clean(value: str) -> str:
+        text = re.sub(r"https?://\S+", " ", str(value or ""), flags=re.I)
+        text = re.sub(r"#[^#\s]+#?", " ", text)
+        text = re.sub(r"@[\w\u4e00-\u9fff.-]+", " ", text)
+        text = re.sub(r"\s+", " ", text).strip()
+        if re.fullmatch(
+            r"(?:记得|快来|赶紧|千万|一定)?(?:要|去|来)?"
+            r"(?:点赞关注|关注点赞|点赞收藏|点关注|点个关注|关注我|点赞|收藏|评论|转发|不要错过|不看后悔|必看)",
+            text, re.I,
+        ):
+            return ""
+        previous = None
+        while text and text != previous:
+            previous = text
+            text = _MARKETING_TAIL_RE.sub("", text).strip(" \t-—–_|丨~～:：,，。！!")
+        return text
+
+    title = clean(raw_title)
+    summary_title = clean(one_liner)
+    if not title or (len(title) > limit and summary_title):
+        title = summary_title
+    if not title:
+        return ""
+    if len(title) <= limit:
+        return title
+    # 优先在天然语义边界截断，避免硬切出一个营销式半句。
+    pieces = [p.strip() for p in re.split(r"[，。；！？!?;：:｜|]", title) if p.strip()]
+    for piece in pieces:
+        if 4 <= len(piece) <= limit:
+            return piece
+    return title[:limit].rstrip(" \t-—–_|丨~～:：,，。！!")
+
+
+def detect_content_genre(rec: Record) -> str:
+    """在既有四类主分类之上，识别秘书建议真正需要的七种细粒度体裁。"""
+    value = lambda key, default="": rec.get(key, default) if isinstance(rec, dict) else getattr(rec, key, default)
+    extra = value("extra", {}) or {}
+    declared = str(extra.get("content_genre") or "").strip().lower()
+    if declared in {"tool", "tutorial", "opinion", "news", "experience", "cinema", "opensource"}:
+        return declared
+    text = " ".join([
+        str(value("title") or ""),
+        str(value("summary") or ""),
+        str(value("source_url") or ""),
+        str(value("transcript") or "")[:2500],
+    ]).casefold()
+    if re.search(r"github|开源|open[\s_-]?source|代码仓库|源码|仓库地址|repo\b|star\s*榜", text, re.I):
+        return "opensource"
+    if re.search(r"影视|电影|影片|混剪|剪辑|剧情|人性|镜头|构图|配乐|bgm|故事审美|短剧|导演", text, re.I):
+        return "cinema"
+    if value("content_type") == "tutorial_method" or re.search(
+        r"教程|实操|手把手|步骤|怎么装|怎么搭|如何|入门|训练|方法|sop|清单", text, re.I
+    ):
+        return "tutorial"
+    if re.search(r"新闻|资讯|热点|快讯|发布|宣布|最新进展|行业动态", text, re.I):
+        return "news"
+    if re.search(r"实测|体验|经验|踩坑|避坑|复盘|亲测|我用|我的经历", text, re.I):
+        return "experience"
+    if value("content_type") == "tool_project" or re.search(
+        r"软件|工具|插件|app|网站|产品|效率神器", text, re.I
+    ):
+        return "tool"
+    return "opinion"
+
+
+def _finalize_editorial_metadata(rec: Record, *, clean_title: str = "", tldr: str = "") -> Record:
+    """AI 与离线路径共用同一落盘契约，且永不丢失平台原始文案。"""
+    extra = rec.extra if isinstance(rec.extra, dict) else {}
+    rec.extra = extra
+    original = str(extra.get("raw_caption") or extra.get("raw_title") or rec.title or "").strip()
+    if original:
+        extra["raw_caption"] = original
+        extra["raw_title"] = original
+    short_title = clean_editorial_title(clean_title or rec.title, rec.one_liner)
+    if short_title:
+        rec.title = short_title
+        extra["short_title"] = short_title
+
+    basis = str(tldr or rec.one_liner or rec.summary or "").strip()
+    if not basis:
+        basis = str((rec.transcript or "").strip())[:180]
+    sentences = [p.strip() for p in re.split(r"(?<=[。！？!?])", basis) if p.strip()]
+    basis = "".join(sentences[:2]).strip() or "已保存原始内容，等待补充可读导读。"
+    if basis[-1:] not in "。！？!?":
+        basis += "。"
+    extra["tldr_one_liner"] = basis[:240]
+
+    # 延迟导入避免脱水器与执行引擎形成模块级依赖环。
+    from .workbench import build_secretary_suggestions
+
+    extra["content_genre"] = detect_content_genre(rec)
+    extra["secretary_suggestions"] = build_secretary_suggestions(rec)
+    return rec
 
 
 def _vision_summary(rec: Record) -> str:
@@ -131,7 +243,7 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
         rec.density_tier = "low"
         rec.noise_reason = rec.extra.get("error") or "纯音乐、无对白或正文过短，无实质信息"
         rec.one_liner = rec.noise_reason
-        return rec
+        return _finalize_editorial_metadata(rec)
 
     cfg = config.llm_runtime_cfg(s)
     if not cfg.get("api_key") or not cfg.get("base_url") or not cfg.get("model"):
@@ -190,9 +302,12 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
     rec.noise_reason = str(data.get("noise_reason") or "").strip()
     rec.content_type = ctype
     rec.horizon_dim = hdim
-    if data.get("clean_title") and (not rec.title or len(rec.title) > 45 or "#" in rec.title):
+    genre = str(data.get("content_genre") or "").strip().lower()
+    if genre in {"tool", "tutorial", "opinion", "news", "experience", "cinema", "opensource"}:
+        rec.extra["content_genre"] = genre
+    clean_title = str(data.get("clean_title") or "").strip()
+    if clean_title and clean_title != rec.title:
         rec.extra["raw_title"] = rec.title
-        rec.title = str(data["clean_title"]).strip()
     rec.one_liner = str(data.get("one_liner") or "").strip()
     rec.category = str(data.get("category") or rec.category or "未分类").strip()
     rec.tags = [str(t).strip() for t in (data.get("tags") or []) if str(t).strip()][:6]
@@ -222,7 +337,9 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
         "tokens": used_tokens,
     }
     rec.extra.pop("dehydrate_error", None)
-    return rec
+    return _finalize_editorial_metadata(
+        rec, clean_title=clean_title, tldr=str(data.get("tldr_one_liner") or "").strip(),
+    )
 
 
 def _apply_heuristic(rec: Record) -> Record:
@@ -264,4 +381,4 @@ def _apply_heuristic(rec: Record) -> Record:
         rec.one_liner = "已保留画面分镜；视觉理解暂不可用，内容待补充"
     if has_visual:
         rec.noise_reason = ""
-    return rec
+    return _finalize_editorial_metadata(rec)

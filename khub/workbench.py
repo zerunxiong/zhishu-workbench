@@ -109,6 +109,95 @@ def find_related_kb_records(store: Store, rec: Record, limit: int = 4) -> list[d
     return related
 
 
+def _rec_value(rec: Record | dict, key: str, default=""):
+    return rec.get(key, default) if isinstance(rec, dict) else getattr(rec, key, default)
+
+
+def build_secretary_suggestions(rec: Record, profile: dict | None = None) -> list[dict]:
+    """按细粒度体裁生成真正可点击执行的秘书胶囊，而非泛化聊天提示。"""
+    from .dehydrator import detect_content_genre
+
+    genre = detect_content_genre(rec)
+    title = str(_rec_value(rec, "title", "这条内容") or "这条内容")
+    specs = {
+        "cinema": [
+            ("cinema_humanity", "讲透了哪个人性道理？", "结合剧情与人物选择，拆解这条影视内容讲透了哪个人性道理，并指出适用边界。", False),
+            ("cinema_aesthetics", "有哪些惊艳画面/构图与好听 BGM？", "找出值得回看的惊艳画面、构图与 BGM，按时间或镜头说明审美价值。", False),
+            ("cinema_rhythm", "拆解金句与剪辑节奏", "拆解这条内容的金句、情绪曲线与剪辑节奏，给出可复用的表达结构。", False),
+        ],
+        "opensource": [
+            ("opensource_fit", "结合我的画像适不适合我？", f"结合我的用户画像、长期方向和既有馆藏，评估开源项目《{title}》是否适合我，并给出明确理由。", False),
+            ("opensource_windows", "我这台 Windows 电脑怎么试跑？", f"查证《{title}》官网或 GitHub 仓库的最新安装说明，给出 Windows 上的最小试跑步骤与验收方法。", True),
+            ("opensource_risks", "有哪些部署坑或隐私/硬件风险？", f"联网核查《{title}》的版本要求、部署坑、隐私数据流向与硬件门槛，区分已证实风险与待验证项。", True),
+        ],
+        "tutorial": [
+            ("tutorial_minimum", "给我今天 10 分钟可执行最小清单", "把这份教程压缩成今天 10 分钟内能完成的最小行动清单，每步都有产出和验收标准。", False),
+            ("tutorial_stack", "软硬件工具怎么搭配？", "结合教程目标与我现有设备，给出软硬件工具搭配、免费替代和最小成本组合。", True),
+            ("tutorial_pitfalls", "最容易踩的 3 个坑", "提炼实操中最容易踩的 3 个坑，说明触发条件、预防方法和出错后的恢复动作。", True),
+        ],
+    }
+    generic = [
+        ("generic_value", "这对我有什么实际帮助？", "结合我的画像和现实场景，说明这条内容能解决什么问题，以及今天可以怎样小成本验证。", False),
+        ("generic_counterexamples", "有哪些真实反例与避坑？", "核查这条内容的真实反例、失败条件和常见误区，不编造材料中不存在的案例。", True),
+        ("generic_kb_synthesis", "结合我的馆藏能拼出什么方案？", "检索我的相关馆藏，把这条内容与已有知识拼成一套可执行方案，并标明各结论来源。", False),
+    ]
+    rows = [dict(id=i, label=label, prompt=prompt, auto_web=auto) for i, label, prompt, auto in specs.get(genre, generic)]
+    if profile:
+        focus = str(profile.get("focus_topics") or "").strip()
+        if not focus:
+            categories = ((profile.get("topic_spectrum") or {}).get("categories") or [])[:2]
+            focus = "、".join(str(c.get("category") or "") for c in categories if c.get("category"))
+        if focus:
+            for row in rows:
+                row["prompt"] += f"\n我的长期关注方向：{focus[:180]}。"
+    return rows
+
+
+_AUTO_WEB_CUES = (
+    "最新", "价格", "多少钱", "官网", "github", "版本", "怎么装", "如何安装", "评测",
+    "查一下", "核实", "查证", "搜一下", "真的吗", "对比", "口碑", "兼容性", "发布",
+)
+
+
+def should_use_web(user_message: str, with_web: bool = False) -> bool:
+    """联网由问题语义自动触发；旧客户端的 with_web 仍作为显式联网请求兼容。"""
+    message = str(user_message or "").casefold()
+    return bool(with_web) or any(cue in message for cue in _AUTO_WEB_CUES)
+
+
+def build_user_profile_summary(store: Store) -> str:
+    """提取讨论所需的关键画像，避免把整份画像和敏感原始记录全部塞给模型。"""
+    from . import user_profile
+
+    try:
+        profile = user_profile.load_cached_user_profile(store)
+        if profile is None:
+            profile = user_profile.build_user_profile(store, use_llm=False)
+            user_profile.save_user_profile(store, profile)
+    except Exception:
+        return "画像暂不可用；请仅依据当前内容与用户明确问题回答。"
+
+    lines = []
+    facets = (profile.get("identity_facets") or [])[:3]
+    if facets:
+        lines.append("用户特征：" + "；".join(
+            f"{f.get('label', '')}（{str(f.get('summary') or '')[:90]}）" for f in facets
+        ))
+    categories = ((profile.get("topic_spectrum") or {}).get("categories") or [])[:3]
+    if categories:
+        lines.append("长期关注：" + "、".join(str(c.get("category") or "") for c in categories if c.get("category")))
+    themes = ((profile.get("intent_and_action") or {}).get("intent_themes") or [])[:3]
+    if themes:
+        lines.append("常见目的：" + "、".join(str(t.get("theme") or "") for t in themes if t.get("theme")))
+    action = profile.get("intent_and_action") or {}
+    if action.get("steps_total"):
+        lines.append(
+            f"执行情况：共 {action.get('steps_total', 0)} 步，已完成 {action.get('steps_done', 0)} 步；"
+            "建议优先给低摩擦、可验收的小行动。"
+        )
+    return "\n".join(lines)[:1600] or "馆藏画像尚在冷启动；先依据当前问题给出可执行建议。"
+
+
 ACTION_PROMPTS = {
     "verify": {
         "title_prefix": "核查与思辨",
@@ -341,7 +430,7 @@ def synthesize_topic_records(
 
 
 def discuss_record(store: Store, record_id: str, user_message: str, with_web: bool = False) -> dict:
-    """围绕单条内容展开有记忆的思辨讨论，支持随时要求联网查证或从回复中抽行动项。"""
+    """围绕单条内容展开有记忆的思辨讨论，由后端按问题语义自动联网。"""
     rec = store.get(record_id, with_segments=False)
     if not rec:
         raise ValueError(f"记录不存在：{record_id}")
@@ -357,8 +446,13 @@ def discuss_record(store: Store, record_id: str, user_message: str, with_web: bo
     history = store.list_discussions(record_id, limit=16)
 
     web_note = ""
-    if with_web or any(w in msg for w in ("查一下", "核实", "搜一下", "真的吗", "最新", "对比")):
+    web_hits = []
+    auto_web = should_use_web(msg, with_web=with_web)
+    used_web = False
+    if auto_web:
         hits = search_web_evidence(f"{rec.title[:30]} {msg[:30]}", max_results=4)
+        web_hits = hits
+        used_web = True
         if hits:
             web_note = "\n\n【实时网页检索线索】\n" + "\n".join(
                 f"- {h['title']}：{h['snippet']} ({h['url']})" for h in hits
@@ -366,12 +460,14 @@ def discuss_record(store: Store, record_id: str, user_message: str, with_web: bo
 
     delivs = store.list_deliverables(record_id, limit=2)
     deliv_ctx = "\n".join(f"- 已有成果《{d['title']}》：{d['markdown'][:500]}…" for d in delivs)
+    profile_ctx = build_user_profile_summary(store)
 
     sys_prompt = f"""你是用户在「知枢工作台」里的私人认知拍档与执行幕僚。
 当前正在研讨的内容：
 - 标题：《{rec.title}》（来源：{rec.platform}，作者：{rec.author}）
 - 一句话核心：{rec.one_liner}
 - 摘要：{rec.summary}
+- 用户画像关键摘要：{profile_ctx}
 - 已生成成果：{deliv_ctx or '暂无'}
 - 原文字稿参考：{(rec.transcript or '')[:5500]}{web_note}
 
@@ -388,4 +484,10 @@ def discuss_record(store: Store, record_id: str, user_message: str, with_web: bo
     saved = store.add_discussion(record_id, "assistant", reply_text.strip())
     if rec.workbench_state == "none":
         store.set_workbench_state(record_id, "active")
-    return {"reply": saved, "history": store.list_discussions(record_id, limit=40)}
+    return {
+        "reply": saved,
+        "history": store.list_discussions(record_id, limit=40),
+        "used_web": used_web,
+        "auto_web": auto_web,
+        "web_sources": web_hits,
+    }

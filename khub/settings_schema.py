@@ -53,6 +53,8 @@ route = obj(category_id=field("string", "", minLength=1), keywords=words, subcat
 route["required"] = ["category_id", "keywords"]
 
 platforms = {}
+dm_rule = choice("manual", "auto", "ignore")
+session_rules = field("object", {}, additionalProperties=dm_rule)
 for _key, _channels in {
     "douyin": ["collection", "like", "dm"],
     "bilibili": ["favorites", "toview"],
@@ -74,7 +76,10 @@ for _key, _channels in {
             collection_destination=choice("main", "preview"),
             like_destination=choice("preview", "main"),
             dm_whitelist=words,
+            dm_rules=session_rules,
         )
+    if _key == "wechat":
+        fields.update(wechat_session_rules=session_rules)
     if _key == "bilibili":
         fields.update(favorites_whitelist=words)
     platforms[_key] = obj(**fields)
@@ -90,9 +95,12 @@ CUSTOM_SETTINGS_SCHEMA = dict(
     platform_rules=obj(**platforms),
     media_frames=obj(
         enabled=flag(),
+        adaptive=flag(),
+        min_frames=integer(1, 1, 9),
         max_frames=integer(5, 3, 8),
+        adaptive_max_frames=integer(9, 1, 9),
         prefer_slides_over_faces=flag(),
-        dedupe_hamming=integer(8, 0, 64),
+        dedupe_hamming=integer(10, 0, 64),
         min_interval_sec=integer(5, 1, 3600),
         image_quality=integer(85, 1, 100),
         keep_original_media_days=integer(0, 0, 3650),
@@ -214,6 +222,13 @@ def validate_settings_patch(patch: dict) -> tuple[dict, list[str]]:
                 errors.append(f"{path}: missing required fields")
                 return invalid
             result = {}
+            dynamic_spec = spec.get("additionalProperties")
+            if isinstance(dynamic_spec, dict) and not spec.get("properties"):
+                for k, v in value.items():
+                    item = clean(v, dynamic_spec, f"{path}.{k}")
+                    if item is not invalid:
+                        result[str(k)] = item
+                return result
             for k, v in value.items():
                 if k not in spec["properties"]:
                     errors.append(f"{path}.{k}: unknown field")

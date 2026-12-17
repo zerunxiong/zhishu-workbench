@@ -105,6 +105,12 @@ class Record:
 
     def to_dict(self, include_transcript: bool = True) -> dict:
         d = asdict(self)
+        extra = self.extra if isinstance(self.extra, dict) else {}
+        d["short_title"] = str(extra.get("short_title") or self.title or "").strip()
+        d["raw_caption"] = str(extra.get("raw_caption") or extra.get("raw_title") or self.title or "").strip()
+        d["tldr_one_liner"] = str(extra.get("tldr_one_liner") or self.one_liner or self.summary or "").strip()
+        d["content_genre"] = str(extra.get("content_genre") or "").strip()
+        d["secretary_suggestions"] = list(extra.get("secretary_suggestions") or [])
         if not include_transcript:
             d["transcript_preview"] = (self.transcript or "")[:240]
             d["transcript_chars"] = len(self.transcript or "")

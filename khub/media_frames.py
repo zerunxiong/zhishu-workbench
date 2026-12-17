@@ -185,17 +185,21 @@ def extract_video_keyframes(
     video_path: str | Path,
     record_id: str,
     *,
-    max_frames: int = 5,
+    adaptive: bool = True,
+    min_frames: int = 1,
+    max_frames: int = 9,
     target_timestamps: list[float] | None = None,
     min_interval_sec: float = 3.0,
-    dedupe_hamming: int = 8,
+    dedupe_hamming: int = 10,
     prefer_slides_over_faces: bool = True,
     max_width: int = 1280,
     quality: int = 82,
     assets_root: Path | None = None,
 ) -> list[dict]:
-    if max_frames <= 0:
+    if int(max_frames) <= 0:
         return []
+    max_frames = max(1, min(9, int(max_frames)))
+    min_frames = max(1, min(max_frames, int(min_frames)))
     folder = safe_asset_dir(record_id, assets_root=assets_root)
     for use_av in (True, False):
         try:
@@ -206,6 +210,7 @@ def extract_video_keyframes(
                 candidates = []
                 fallback_candidates = []
                 previous = None
+                previous_hist = None
                 for sample in samples:
                     result = read(sample)
                     if result is None:
@@ -216,25 +221,44 @@ def extract_video_keyframes(
                         continue
                     thumb = cv2.resize(frame, (320, max(1, round(320 * h / w))), interpolation=cv2.INTER_AREA)
                     gray = cv2.cvtColor(thumb, cv2.COLOR_BGR2GRAY)
-                    change = 0 if previous is None else cv2.absdiff(previous, gray).mean() / 255
+                    pixel_change = 0.0 if previous is None else float(cv2.absdiff(previous, gray).mean() / 255)
+                    hist = cv2.calcHist([gray], [0], None, [32], [0, 256])
+                    cv2.normalize(hist, hist)
+                    hist_change = (
+                        0.0 if previous_hist is None
+                        else float(cv2.compareHist(previous_hist, hist, cv2.HISTCMP_BHATTACHARYYA))
+                    )
+                    change = 0.65 * pixel_change + 0.35 * hist_change
                     previous = gray
+                    previous_hist = hist
                     sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
                     edges = cv2.Canny(gray, 60, 150).mean() / 255
                     info = math.log1p(sharp) + (12 * edges if prefer_slides_over_faces else 0)
                     tiny = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
                     dhash = int.from_bytes(np.packbits(tiny[:, 1:] > tiny[:, :-1]).tobytes(), "big")
-                    entry = (sample in anchors, info + 6 * change, -ts, sample, dhash, sharp, info)
+                    entry = (
+                        sample in anchors, info + 6 * change, -ts, sample, dhash, sharp, info,
+                        change, hist_change, float(edges),
+                    )
                     if sharp >= 12:
                         candidates.append(entry)
                     else:
                         fallback_candidates.append(entry)
 
                 pool = candidates if candidates else fallback_candidates
+                effective_interval = (
+                    min(min_interval_sec, max(0.5, duration / max_frames))
+                    if adaptive else min_interval_sec
+                )
                 selected = []
                 for candidate in sorted(pool, reverse=True):
                     if any(
-                        abs(candidate[2] - other[2]) < min_interval_sec
-                        or (candidate[4] ^ other[4]).bit_count() <= dedupe_hamming
+                        abs(candidate[2] - other[2]) < effective_interval
+                        or (
+                            (candidate[4] ^ other[4]).bit_count() <= dedupe_hamming
+                            and candidate[7] < 0.045
+                            and candidate[8] < 0.08
+                        )
                         for other in selected
                     ):
                         continue
@@ -242,8 +266,24 @@ def extract_video_keyframes(
                     if len(selected) == max_frames:
                         break
 
+                if adaptive and len(selected) > min_frames:
+                    # 先数真正发生过视觉转场的时刻，再用边缘/文字复杂度补足 PPT、
+                    # 代码和板书等同背景换页的场景。纯口播的小幅面部变化不会刷出九张图。
+                    chronological = sorted(pool, key=lambda c: c[3])
+                    scene_changes = sum(
+                        1 for c in chronological[1:]
+                        if c[7] >= 0.055 or (c[7] >= 0.018 and (c[8] >= 0.025 or c[9] >= 0.025))
+                    )
+                    complex_scenes = sum(1 for c in chronological if c[5] >= 25 and c[9] >= 0.025)
+                    desired = 1 + scene_changes + (1 if scene_changes and complex_scenes >= 2 else 0)
+                    if scene_changes >= 3:
+                        desired = max(desired, math.ceil(len(selected) * 0.75))
+                    desired = max(min_frames, min(len(selected), min(max_frames, desired)))
+                    desired = max(desired, min(len(selected), len(anchors), max_frames))
+                    selected = sorted(selected, reverse=True)[:desired]
+
                 output = []
-                for _, _, _, sample, _, sharp, info in sorted(selected, key=lambda c: c[3]):
+                for _, _, _, sample, _, sharp, info, change, hist_change, edges in sorted(selected, key=lambda c: c[3]):
                     res = read(sample)
                     if res is None:
                         continue
@@ -253,7 +293,10 @@ def extract_video_keyframes(
                     stem = f"frame_{index:02}_{minutes:02}m{seconds:02}s"
                     image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                     item = _save(image, folder, stem, index, max_width, quality)
-                    output.append(dict(item, ts=ts, ts_label=_label(ts), sharpness=sharp, info_score=float(info)))
+                    output.append(dict(
+                        item, ts=ts, ts_label=_label(ts), sharpness=sharp, info_score=float(info),
+                        scene_change=float(change), histogram_change=float(hist_change), edge_density=edges,
+                    ))
                 return output
         except (ImportError, OSError, ValueError, IndexError):
             if not use_av:
@@ -314,8 +357,9 @@ def build_storyboard_grid(
     cols: int = 3,
     cell_width: int = 480,
     quality: int = 82,
+    max_frames: int = 6,
 ) -> dict | None:
-    """把最多六张画面拼成一张带时间戳的分镜图，供视觉模型一次读懂全片。"""
+    """生成带时间戳分镜图；默认兼容旧六格，流水线传 max_frames=9 启用 3×3。"""
     if cols <= 0 or cell_width <= 0:
         raise ValueError("cols and cell_width must be positive")
 
@@ -336,7 +380,7 @@ def build_storyboard_grid(
             except (TypeError, ValueError, OverflowError):
                 label = ""
         selected.append((path, label or f"#{item.get('index') or position}"))
-        if len(selected) == 6:
+        if len(selected) == max(1, min(9, int(max_frames))):
             break
     if not selected:
         return None
