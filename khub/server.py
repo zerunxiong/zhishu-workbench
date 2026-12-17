@@ -41,6 +41,7 @@ from . import (
     settings_schema,
     taxonomy,
     user_profile,
+    vision,
     weaver,
     workbench,
 )
@@ -233,6 +234,133 @@ def _enrich_record_dict(rd: dict) -> dict:
         extra.get("secretary_suggestions") or workbench.build_secretary_suggestions(rd)
     )
     return rd
+
+
+_PLATFORM_ALIASES = {
+    "xhs": ("xiaohongshu", "xhs"),
+    "xiaohongshu": ("xiaohongshu", "xhs"),
+    "douyin": ("douyin",),
+    "bilibili": ("bilibili",),
+    "zhihu": ("zhihu",),
+    "x": ("x",),
+    "facebook": ("facebook", "fb"),
+    "fb": ("facebook", "fb"),
+}
+
+
+def _normalise_channel_sub(platform: str, sub: str) -> str:
+    value = str(sub or "").strip().lower()
+    aliases = {
+        "collection": "favorites", "fav": "favorites", "favorite": "favorites",
+        "likes": "like", "liked": "like",
+        "private": "dm", "message": "dm", "messages": "dm",
+        "watchlater": "toview", "watch_later": "toview", "later": "toview",
+        "saved": "favorites", "bookmarks": "favorites",
+    }
+    value = aliases.get(value, value)
+    prefixes = _PLATFORM_ALIASES.get(platform, (platform,))
+    for prefix in prefixes:
+        marker = prefix + "_"
+        if value.startswith(marker):
+            value = value[len(marker):]
+            value = aliases.get(value, value)
+            break
+    return value
+
+
+def _channel_sub_candidates(platform: str, sub: str) -> set[str]:
+    canonical = _normalise_channel_sub(platform, sub)
+    candidates = {canonical} if canonical else set()
+    if canonical == "favorites":
+        candidates.update({"collection", "fav", "saved", "bookmarks"})
+    elif canonical == "like":
+        candidates.add("likes")
+    elif canonical == "toview":
+        candidates.update({"watchlater", "watch_later"})
+    expanded = set(candidates)
+    for prefix in _PLATFORM_ALIASES.get(platform, (platform,)):
+        expanded.update(prefix + "_" + value for value in candidates)
+    return expanded
+
+
+def _matches_channel_sub(rec: Record, platform: str, sub: str) -> bool:
+    if not sub:
+        return True
+    candidates = _channel_sub_candidates(platform, sub)
+    values = [rec.source]
+    for key in ("sub_channel", "source_channel", "channel"):
+        values.append(str((rec.extra or {}).get(key) or ""))
+    for raw in values:
+        value = str(raw or "").strip().lower()
+        if not value:
+            continue
+        pieces = [piece for piece in re.split(r"[:/]", value) if piece]
+        if value in candidates or any(piece in candidates for piece in pieces):
+            return True
+    return False
+
+
+def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int = 24) -> dict:
+    platform = str(platform or "").strip().lower()
+    if platform not in _PLATFORM_ALIASES:
+        raise ValueError(f"不支持的平台：{platform or '（空）'}")
+    canonical_sub = _normalise_channel_sub(platform, sub)
+    platforms = _PLATFORM_ALIASES[platform]
+    placeholders = ",".join("?" for _ in platforms)
+    rows = st.con.execute(
+        f"SELECT * FROM records WHERE platform IN ({placeholders}) "
+        "ORDER BY COALESCE(NULLIF(created_at, ''), updated_at) DESC LIMIT ?",
+        [*platforms, 1000],
+    ).fetchall()
+    items = []
+    for row in rows:
+        rec = st._row_to_record(row, False)
+        if not _matches_channel_sub(rec, platform, canonical_sub):
+            continue
+        extra = rec.extra or {}
+        keyframes = list(extra.get("keyframes") or [])
+        cover = str(
+            extra.get("cover") or extra.get("cover_url") or extra.get("thumbnail")
+            or extra.get("thumb") or ""
+        )
+        if not cover and rec.images:
+            cover = str(rec.images[0])
+        if not cover and keyframes:
+            first = keyframes[0] if isinstance(keyframes[0], dict) else {}
+            cover = str(first.get("api_url") or first.get("rel_vault_path") or first.get("abs_path") or "")
+        items.append({
+            "record_id": rec.record_id,
+            "title": rec.title,
+            "tldr_one_liner": str(extra.get("tldr_one_liner") or rec.one_liner or rec.summary or ""),
+            "cover": cover,
+            "keyframes": keyframes,
+            "author": rec.author,
+            "density_score": rec.density_score,
+            "is_read": bool(row["is_read"]),
+            "source_url": rec.source_url,
+            "created_at": rec.created_at,
+        })
+        if len(items) >= limit:
+            break
+    payload = {
+        "ok": True,
+        "platform": platform,
+        "sub": canonical_sub,
+        "items": items,
+        "records": items,
+        "count": len(items),
+    }
+    if canonical_sub == "dm":
+        try:
+            conversations = channels.get_douyin_dm_conversations(
+                refresh=False, settings=config.load_settings(), log=lambda _msg: None,
+            )
+            payload["dm_conversations"] = list(
+                conversations.get("items") or conversations.get("conversations") or []
+            ) if isinstance(conversations, dict) else list(conversations or [])
+        except Exception:
+            payload["dm_conversations"] = []
+    return payload
 
 
 def _record_detail_payload(st: Store, rec: Record) -> dict:
@@ -535,6 +663,205 @@ def _execute_job(st: Store, job: dict):
             _worker_state["current_task"] = ""
 
 
+_DEFAULT_CLIPBOARD_SETTINGS = {
+    "enabled": False,
+    "auto_ai_ingest": True,
+    "sources": {"windows": False, "tiez": False, "sogou": False},
+}
+
+
+def _bool_setting(value, default=False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return bool(default)
+
+
+def _clipboard_settings(settings: dict | None = None) -> dict:
+    s = settings if settings is not None else config.load_settings()
+    raw = s.get("clipboard_sync") if isinstance(s.get("clipboard_sync"), dict) else {}
+    legacy = ((s.get("cloud_mobile") or {}).get("clipboard_sync") or {})
+    result = {
+        **_DEFAULT_CLIPBOARD_SETTINGS,
+        **raw,
+        "sources": {
+            **_DEFAULT_CLIPBOARD_SETTINGS["sources"],
+            **(raw.get("sources") if isinstance(raw.get("sources"), dict) else {}),
+        },
+    }
+    result["enabled"] = _bool_setting(result.get("enabled"), False)
+    result["auto_ai_ingest"] = _bool_setting(result.get("auto_ai_ingest"), True)
+    result["sources"] = {
+        key: _bool_setting(result["sources"].get(key), False)
+        for key in ("windows", "tiez", "sogou")
+    }
+    # 数据库路径等高级选项继续复用旧配置，但不要隐式打开任何新来源。
+    for key in ("tiez_db_path", "ignored_domains"):
+        if key not in result and key in legacy:
+            result[key] = legacy[key]
+    return result
+
+
+def _clipboard_settings_payload(settings: dict | None = None) -> dict:
+    cfg = _clipboard_settings(settings)
+    return {"ok": True, "clipboard_sync": cfg, "settings": cfg, **cfg}
+
+
+def _normalise_clipboard_source(value: str) -> str:
+    source = str(value or "windows").strip().lower()
+    if source in ("system", "windows_clipboard", "win"):
+        return "windows"
+    if source in ("tie_z", "tiezclipboard"):
+        return "tiez"
+    if source in ("sogoucloud", "sogoucloud.exe", "sogou_cloud"):
+        return "sogou"
+    return source
+
+
+def _clipboard_raw_source(raw: dict, explicit: str = "") -> str:
+    if explicit:
+        return _normalise_clipboard_source(explicit)
+    if str(raw.get("source_app") or "").strip().lower() == "sogoucloud.exe":
+        return "sogou"
+    return _normalise_clipboard_source(str(raw.get("adapter") or "windows"))
+
+
+def _auto_ingest_clipboard(
+    st: Store,
+    payload: dict | None = None,
+    *,
+    settings: dict | None = None,
+    tiez_adapter=None,
+    win_adapter=None,
+    last_win_seq: int | None = None,
+) -> tuple[dict, int | None]:
+    """过滤剪贴板并把知识链接/群通知直接送入统一收件口，不写分拣台。"""
+    payload = payload or {}
+    s = settings if settings is not None else config.load_settings()
+    cfg = _clipboard_settings(s)
+    stats = {
+        "ok": True,
+        "enabled": cfg["enabled"],
+        "auto_ai_ingest": cfg["auto_ai_ingest"],
+        "scanned": 0,
+        "ingested": 0,
+        "discarded_ephemeral": 0,
+        "discarded_sensitive": 0,
+        "skipped_disabled": 0,
+        "skipped_duplicate": 0,
+        "errors": [],
+        "results": [],
+        "windows_seq": last_win_seq,
+    }
+    if not cfg["enabled"]:
+        stats["message"] = "剪贴板同步未开启"
+        return stats, last_win_seq
+    if not cfg["auto_ai_ingest"]:
+        stats["message"] = "AI 自动直入未开启"
+        return stats, last_win_seq
+
+    raw_items: list[tuple[dict, str]] = []
+    supplied_text = payload.get("text") if "text" in payload else payload.get("content")
+    if supplied_text is not None:
+        raw_items.append(({
+            "adapter": _normalise_clipboard_source(str(payload.get("source") or "windows")),
+            "content": str(supplied_text or ""),
+            "content_type": str(payload.get("content_type") or "text"),
+            "source_app": str(payload.get("source_app") or ""),
+            "timestamp_ms": int(time.time() * 1000),
+        }, str(payload.get("source") or "")))
+    elif isinstance(payload.get("items"), list):
+        for item in payload["items"]:
+            if isinstance(item, dict):
+                raw_items.append((item, str(item.get("source") or "")))
+    else:
+        sources = cfg["sources"]
+        if sources["tiez"] or sources["sogou"]:
+            try:
+                adapter = tiez_adapter or clipboard_sync.TieZClipboardAdapter(cfg.get("tiez_db_path") or None)
+                since_ms = int(s.get("clipboard_last_tiez_ts_ms") or 0)
+                for item in adapter.read_recent(
+                    since_ms=since_ms,
+                    limit=max(1, min(300, int(payload.get("limit") or 80))),
+                    sogou_only=False,
+                ):
+                    raw_items.append((item, ""))
+            except Exception as exc:
+                stats["errors"].append(f"TieZ 读取失败：{type(exc).__name__}")
+        if sources["windows"] or sources["sogou"]:
+            try:
+                adapter = win_adapter or clipboard_sync.WindowsSystemClipboardAdapter()
+                current = adapter.read_current()
+                if current:
+                    sequence = current.get("seq")
+                    if sequence is not None:
+                        stats["windows_seq"] = int(sequence)
+                    if sequence is None or last_win_seq is None or int(sequence) != int(last_win_seq):
+                        raw_items.append((current, ""))
+            except Exception as exc:
+                stats["errors"].append(f"Windows 剪贴板读取失败：{type(exc).__name__}")
+
+    latest_tiez_ms = int(s.get("clipboard_last_tiez_ts_ms") or 0)
+    seen = set()
+    for raw, explicit_source in raw_items:
+        stats["scanned"] += 1
+        source = _clipboard_raw_source(raw, explicit_source)
+        if source not in cfg["sources"] or not cfg["sources"].get(source):
+            stats["skipped_disabled"] += 1
+            continue
+        text = str(raw.get("content") or "").strip()
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest in seen:
+            stats["skipped_duplicate"] += 1
+            continue
+        seen.add(digest)
+        if raw.get("adapter") == "tiez":
+            latest_tiez_ms = max(latest_tiez_ms, int(raw.get("timestamp_ms") or 0))
+        classified = clipboard_sync.classify_clipboard_item(
+            text,
+            content_type=str(raw.get("content_type") or "text"),
+            source_app=str(raw.get("source_app") or ""),
+            ignored_domains=list(cfg.get("ignored_domains") or []),
+        )
+        decision = classified.get("decision")
+        if decision == "blocked_sensitive":
+            stats["discarded_sensitive"] += 1
+            continue
+        if decision not in ("knowledge_link", "schedule_notice"):
+            stats["discarded_ephemeral"] += 1
+            continue
+        try:
+            # 不在日志中转发原始剪贴板；敏感内容已在上方直接丢弃。
+            ingested = pipeline.ingest_smart(
+                text,
+                store=st,
+                source=f"clipboard_{source}",
+                log=lambda _msg: None,
+            )
+            failed = list(ingested.get("failed") or [])
+            accepted = bool(ingested.get("ok")) or ingested.get("track") in ("notice", "xianyu")
+            if failed or not accepted:
+                stats["errors"].append("一条内容未能入库")
+                continue
+            stats["ingested"] += 1
+            if len(stats["results"]) < 20:
+                stats["results"].append({"source": source, "decision": decision, "result": ingested})
+        except Exception as exc:
+            stats["errors"].append(f"自动入库失败：{type(exc).__name__}")
+
+    if latest_tiez_ms > int(s.get("clipboard_last_tiez_ts_ms") or 0):
+        config.save_settings({"clipboard_last_tiez_ts_ms": latest_tiez_ms})
+    stats["ok"] = not stats["errors"]
+    stats["message"] = (
+        f"已直接入库 {stats['ingested']} 条；丢弃日常复制 {stats['discarded_ephemeral']} 条、"
+        f"敏感文本 {stats['discarded_sensitive']} 条"
+    )
+    return stats, stats["windows_seq"]
+
+
 def run_clipboard_auto_tick(
     st: Store | None = None,
     *,
@@ -545,6 +872,14 @@ def run_clipboard_auto_tick(
 ) -> tuple[dict | None, int | None]:
     """后台静默轮询一次 TieZ / Windows(搜狗) 剪贴板，过滤隐私后入分拣台。"""
     s = config.load_settings()
+    if "clipboard_sync" in s:
+        return _auto_ingest_clipboard(
+            st or get_store(),
+            settings=s,
+            tiez_adapter=tiez_adapter,
+            win_adapter=win_adapter,
+            last_win_seq=last_win_seq,
+        )
     cm = s.get("cloud_mobile") if isinstance(s.get("cloud_mobile"), dict) else {}
     clip_cfg = cm.get("clipboard_sync") if isinstance(cm.get("clipboard_sync"), dict) else {}
     if not bool(clip_cfg.get("enabled", True)):
@@ -1051,6 +1386,18 @@ class KHubHandler(BaseHTTPRequestHandler):
                     refresh=refresh, settings=config.load_settings(), log=app_log,
                 ))
 
+            if path == "/api/channels/preview":
+                try:
+                    preview = _channel_preview_payload(
+                        st,
+                        str(q1("platform", "") or ""),
+                        str(q1("sub", "") or ""),
+                        limit=max(1, min(100, int(q1("limit", "24") or 24))),
+                    )
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json(preview)
+
             if path == "/api/channels":
                 s = config.load_settings()
                 ch_cfg = s.get("channels") or {}
@@ -1170,6 +1517,9 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "ignored_domains": list(clip_cfg.get("ignored_domains") or []),
                     },
                 })
+
+            if path == "/api/clipboard/settings":
+                return self._send_json(_clipboard_settings_payload(config.load_settings()))
 
             if path == "/api/records/blocked":
                 limit = max(1, min(500, int(q1("limit", "100") or 100)))
@@ -1736,6 +2086,15 @@ class KHubHandler(BaseHTTPRequestHandler):
                 saved = config.save_settings(body)
                 return self._send_json({"ok": True, "settings": settings_schema.export_settings_bundle(saved, include_secrets=False)["settings"]})
 
+            if path == "/api/ai/test_connection":
+                # 探测函数只返回脱敏状态；这里不记录请求体，也不回显 api_key。
+                result = vision.probe_openai_compatible(
+                    str(body.get("base_url") or ""),
+                    str(body.get("api_key") or ""),
+                    str(body.get("model") or ""),
+                )
+                return self._send_json(result)
+
             if path == "/api/settings/export":
                 s = config.load_settings()
                 bundle = settings_schema.export_settings_bundle(s, include_secrets=bool(body.get("include_secrets", False)))
@@ -1923,6 +2282,46 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if not dry_run and res.get("latest_ts_ms", 0) > int(s.get("clipboard_last_tiez_ts_ms") or 0):
                     config.save_settings({"clipboard_last_tiez_ts_ms": int(res["latest_ts_ms"])})
                 return self._send_json({"ok": True, **res})
+
+            if path == "/api/clipboard/settings":
+                incoming = body.get("clipboard_sync")
+                if incoming is None:
+                    incoming = body.get("settings")
+                if incoming is None:
+                    incoming = body
+                if not isinstance(incoming, dict):
+                    return self._send_json({"ok": False, "error": "clipboard_sync 必须是对象"}, 400)
+                current = _clipboard_settings(config.load_settings())
+                try:
+                    for key in ("enabled", "auto_ai_ingest"):
+                        if key in incoming:
+                            if type(incoming[key]) is not bool:
+                                raise ValueError(f"{key} 必须是布尔值")
+                            current[key] = incoming[key]
+                    if "sources" in incoming:
+                        if not isinstance(incoming["sources"], dict):
+                            raise ValueError("sources 必须是对象")
+                        unknown = set(incoming["sources"]) - {"windows", "tiez", "sogou"}
+                        if unknown:
+                            raise ValueError("未知剪贴板来源：" + ", ".join(sorted(unknown)))
+                        for key, value in incoming["sources"].items():
+                            if type(value) is not bool:
+                                raise ValueError(f"sources.{key} 必须是布尔值")
+                            current["sources"][key] = value
+                    if "tiez_db_path" in incoming:
+                        current["tiez_db_path"] = str(incoming["tiez_db_path"] or "")
+                    if "ignored_domains" in incoming:
+                        if not isinstance(incoming["ignored_domains"], list):
+                            raise ValueError("ignored_domains 必须是数组")
+                        current["ignored_domains"] = [str(x) for x in incoming["ignored_domains"]]
+                except ValueError as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                saved = config.save_settings({"clipboard_sync": current})
+                return self._send_json(_clipboard_settings_payload(saved))
+
+            if path == "/api/clipboard/auto_ingest":
+                result, _sequence = _auto_ingest_clipboard(st, body)
+                return self._send_json(result)
 
             if path == "/api/clipboard/classify":
                 s = config.load_settings()

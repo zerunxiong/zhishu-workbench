@@ -15,6 +15,49 @@ DONE_STATUS = ("text", "transcribed")
 SKIP_STATUS = DONE_STATUS + ("no_content",)
 
 
+def detect_bgm_lyrics_transcript(text: str) -> dict:
+    """识别以 ♪/♫ 标记的背景音乐歌词，避免歌词被误当作知识正文。
+
+    占比按非空行计算；任意一行只要含音符就计为一行歌词。返回值同时
+    保留几个直观的统计字段，便于调用方记录判定依据与排查误报。
+    """
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    music_lines = [line for line in lines if "♪" in line or "♫" in line]
+    total = len(lines)
+    count = len(music_lines)
+    ratio = (count / total) if total else 0.0
+    detected = bool(total and (count >= 4 or ratio >= 0.25))
+    if count >= 4:
+        reason = f"含 ♪/♫ 的歌词行达到 {count} 行（阈值 4 行）"
+    elif detected:
+        reason = f"含 ♪/♫ 的歌词行占比 {ratio:.1%}（阈值 25%）"
+    else:
+        reason = "未达到背景音乐歌词判定阈值"
+    return {
+        "is_bgm_lyrics": detected,
+        "detected": detected,
+        "total_lines": total,
+        "music_line_count": count,
+        "music_note_lines": count,
+        "music_line_ratio": round(ratio, 6),
+        "ratio": round(ratio, 6),
+        "reason": reason,
+    }
+
+
+def _visual_screen_text(visual: dict) -> str:
+    """合并视觉模型与本地 OCR 的可审计画面文字，去除重复片段。"""
+    parts = []
+    for key in ("summary", "key_points", "steps", "conclusions", "ocr_texts"):
+        value = (visual or {}).get(key)
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            text = str(item or "").strip()
+            if text and text not in parts:
+                parts.append(text)
+    return "\n".join(parts).strip()
+
+
 def _mk_segments(items) -> list[Segment]:
     out = []
     for x in items or []:
@@ -434,10 +477,27 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
 
     rec.text_source = text_source or rec.status
 
+    # BGM 歌词只能作为原始证据留存，绝不能充当正文骗过“正文充足”判断。
+    bgm_detection = detect_bgm_lyrics_transcript(rec.transcript)
+    is_bgm_lyrics = bool(bgm_detection["is_bgm_lyrics"])
+    if is_bgm_lyrics:
+        rec.extra["transcript_is_bgm_lyrics"] = True
+        rec.extra["bgm_lyrics_raw"] = rec.transcript
+        rec.extra["bgm_lyrics_detection"] = bgm_detection
+        rec.extra.setdefault(
+            "raw_caption",
+            str((fr.extra or {}).get("raw_caption") or (fr.extra or {}).get("raw_title") or fr.title or ""),
+        )
+        rec.transcript = ""
+        segs = []
+        rec.status = "no_content"
+        rec.text_source = "bgm_lyrics_quarantined"
+        rec.noise_reason = ""
+
     # 2) 先抽帧/存图并拼分镜，再脱水：画面证据绝不能晚于内容判断。
     assets_root = _vault_assets_root()
     mf_cfg = s.get("media_frames") or {}
-    if mf_cfg.get("enabled", True) and rec.media_type == "video" and rec.media_path:
+    if (is_bgm_lyrics or mf_cfg.get("enabled", True)) and rec.media_type == "video" and rec.media_path:
         mp = Path(rec.media_path)
         if mp.is_file():
             try:
@@ -446,21 +506,22 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
                 if not anchors and segs:
                     step_n = max(1, len(segs) // 5)
                     anchors = [float(segs[i].start) for i in range(0, len(segs), step_n)]
-                adaptive = bool(mf_cfg.get("adaptive", True))
+                adaptive = True if is_bgm_lyrics else bool(mf_cfg.get("adaptive", True))
                 frame_limit = (
-                    int(mf_cfg.get("adaptive_max_frames") or 9)
+                    9 if is_bgm_lyrics else int(mf_cfg.get("adaptive_max_frames") or 9)
                     if adaptive else int(mf_cfg.get("max_frames") or 5)
                 )
+                min_frames = 5 if is_bgm_lyrics else int(mf_cfg.get("min_frames") or 1)
                 frames = media_frames.extract_video_keyframes(
                     mp,
                     rec.record_id,
                     adaptive=adaptive,
-                    min_frames=int(mf_cfg.get("min_frames") or 1),
+                    min_frames=min_frames,
                     max_frames=frame_limit,
                     target_timestamps=anchors or None,
                     min_interval_sec=float(mf_cfg.get("min_interval_sec") or 3.0),
                     dedupe_hamming=int(mf_cfg.get("dedupe_hamming", 10)),
-                    prefer_slides_over_faces=bool(mf_cfg.get("prefer_slides_over_faces", True)),
+                    prefer_slides_over_faces=True if is_bgm_lyrics else bool(mf_cfg.get("prefer_slides_over_faces", True)),
                     quality=int(mf_cfg.get("image_quality") or 82),
                     assets_root=assets_root,
                 )
@@ -506,7 +567,7 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
             log(f"[khub] 分镜拼图跳过：{exc}")
 
     board = rec.extra.get("storyboard") or {}
-    if board.get("path") and len((rec.transcript or "").strip()) < 40:
+    if board.get("path") and (is_bgm_lyrics or len((rec.transcript or "").strip()) < 40):
         fallback_paths = [
             Path(item["abs_path"]) for item in storyboard_items
             if isinstance(item, dict) and item.get("abs_path")
@@ -518,10 +579,14 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
             user_intent=latest_intent,
             settings=s,
             ocr_fallback_paths=fallback_paths,
+            force=is_bgm_lyrics,
         )
         board["vision_summary"] = str(visual.get("summary") or "")
         board["vision"] = visual
         rec.extra["storyboard"] = board
+        screen_text = _visual_screen_text(visual)
+        if is_bgm_lyrics or screen_text:
+            rec.extra["visual_screen_text"] = screen_text
         evidence = dict(rec.extra.get("evidence") or {})
         evidence["completeness"] = visual.get("completeness") or "partial_no_vision"
         rec.extra["evidence"] = evidence
