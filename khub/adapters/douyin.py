@@ -237,11 +237,18 @@ class DouyinAdapter(Adapter):
 
 # ---- 列表与私信同步
 _JS_OPEN_MSG = """() => {
-  for (const el of document.querySelectorAll('div,span,a')) {
-    const t = (el.innerText||'').trim();
-    if (t === '消息' && el.offsetParent !== null) {
+  const direct = document.querySelector('[data-e2e="im-entry"], [data-e2e="im-icon"], [class*="im-entry"], a[href*="/im"]');
+  if (direct) {
+    const r = direct.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) return {x: r.x + r.width/2, y: r.y + r.height/2};
+  }
+  for (const el of document.querySelectorAll('div,span,a,li,button')) {
+    const t = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+    if ((t === '消息' || t === '私信' || /^消息\\s*\\d*\\+?$/.test(t) || /^私信\\s*\\d*\\+?$/.test(t)) && el.offsetParent !== null) {
       const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) return {x: r.x + r.width/2, y: r.y + r.height/2};
+      if (r.width > 0 && r.height > 0 && r.width < 180 && r.height < 90) {
+        return {x: r.x + r.width/2, y: r.y + r.height/2};
+      }
     }
   }
   return null;
@@ -249,11 +256,15 @@ _JS_OPEN_MSG = """() => {
 
 _JS_CONV_LIST = """() => {
   const out = [];
-  document.querySelectorAll('[data-e2e="conversation-item"]').forEach((el, i) => {
-    const tEl = el.querySelector('[class*="onversationItemtitle"]');
-    const title = tEl ? (tEl.innerText||'').trim().split('\\n')[0] : (el.innerText||'').split('\\n')[0];
+  const items = document.querySelectorAll('[data-e2e="conversation-item"], [class*="conversation-item"], [class*="ConversationItem"]');
+  items.forEach((el, i) => {
+    const tEl = el.querySelector('[class*="onversationItemtitle"], [class*="title"], [class*="name"]');
+    const title = (tEl ? (tEl.innerText || '') : (el.innerText || '')).trim().split('\\n')[0].trim();
+    if (!title) return;
+    const img = el.querySelector('img');
+    const avatar = img ? (img.currentSrc || img.src || '') : '';
     const r = el.getBoundingClientRect();
-    out.push({i, title, x: Math.round(r.x + r.width/2), y: Math.round(r.y + 20)});
+    out.push({i, title, avatar, x: Math.round(r.x + r.width/2), y: Math.round(r.y + Math.min(24, Math.max(10, r.height/2)))});
   });
   return out;
 }"""

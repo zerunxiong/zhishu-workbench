@@ -1097,7 +1097,8 @@ const Density = {
   init() {
     const saved = lsGet("khub_density");
     this.set(saved ? saved === "compact" : false, { persist: false });
-    $("#btn-density").addEventListener("click", () => this.toggle());
+    const dBtn = $("#btn-density");
+    if (dBtn) dBtn.addEventListener("click", () => this.toggle());
     $$("#view-seg button").forEach((b) => b.addEventListener("click", () => transition(() => this.set(b.dataset.densitySet === "compact"))));
   },
 };
@@ -1976,8 +1977,15 @@ function buildFeedCard(rec, idx) {
   const isDemo = isDemoRecord(rec);
   const origUrl = safeUrl(rec.source_url);
   const title = cleanDisplayTitle(rec, rec.record_id);
-  const conclusion = rec.tldr_one_liner || (extra && extra.tldr_one_liner) || rec.one_liner || rec.summary || "";
-  const points = (rec.key_points || []).slice(0, 2);
+  const _titleNorm = title.trim();
+  const conclusion = [
+    rec.tldr_one_liner,
+    extra && extra.tldr_one_liner,
+    rec.one_liner,
+    rec.summary,
+    (rec.key_points || [])[0],
+  ].map((s) => String(s || "").trim()).find((s) => s && s !== _titleNorm) || "";
+  const points = (rec.key_points || []).filter((p) => String(p || "").trim() !== conclusion).slice(0, 2);
   const intentText = extractIntentString(rec);
   const dyBadge = douyinSubBadgeText(rec);
   const exactDateLabel = rec.platform === "douyin"
@@ -2104,7 +2112,7 @@ function buildFeedCard(rec, idx) {
         h("button", {
           class: "icon-btn icon-btn-sm icon-ban-btn",
           type: "button",
-          title: "剔除且不再收录（永久屏蔽，5 秒内可撤销）",
+          title: "剔除且不再收录",
           "aria-label": "剔除且不再收录",
           onclick: () => blockRecordPermanent(rec, { sourceEl: card }),
         }, icon("ban", "ic ic-sm")),
@@ -2874,7 +2882,7 @@ function renderWorkbench() {
           h("button", {
             class: "icon-btn icon-btn-xs icon-ban-btn",
             type: "button",
-            title: "剔除且不再收录（永久屏蔽，5 秒内可撤销）",
+            title: "剔除且不再收录",
             "aria-label": "剔除且不再收录",
             onclick: () => blockRecordPermanent(rec, { fromWorkbench: true }),
           }, icon("ban", "ic ic-xs")),

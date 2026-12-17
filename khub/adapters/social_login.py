@@ -157,21 +157,53 @@ def interactive_login_zhihu(timeout: int = 240, log=print) -> bool:
 
 
 def list_douyin_dm_conversations(headless: bool = True, log=print) -> list[dict]:
-    from .douyin import _JS_CONV_LIST, _JS_OPEN_MSG, get_browser
+    """在独立隔离线程拉取抖音私信会话列表（含头像），避免与后台 Worker 线程的 Playwright 事件循环冲突。"""
+    import threading
+    from ..vendor import douyin as dy
+    from .douyin import _JS_CONV_LIST, _JS_OPEN_MSG, close_browser
 
-    b = get_browser(log=log, headless=headless)
-    b.ensure_login(interactive=not headless)
-    b.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
-    b.page.wait_for_timeout(1500)
-    hit = b.page.evaluate(_JS_OPEN_MSG)
-    if hit:
-        b.page.mouse.click(hit["x"], hit["y"])
-        b.page.wait_for_timeout(1500)
-    convs = b.page.evaluate(_JS_CONV_LIST) or []
-    return [
-        {"index": c.get("i", idx), "title": c.get("title") or f"会话 {idx + 1}", "x": c.get("x"), "y": c.get("y")}
-        for idx, c in enumerate(convs)
-    ]
+    close_browser()
+    box: dict = {"items": [], "err": None}
+
+    def _run():
+        b = dy.Browser("auto", log=log)
+        try:
+            b.start(headless=headless)
+            b.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
+            b.page.wait_for_timeout(2500)
+            hit = b.page.evaluate(_JS_OPEN_MSG)
+            if not hit:
+                b.page.wait_for_timeout(2000)
+                hit = b.page.evaluate(_JS_OPEN_MSG)
+            if hit:
+                b.page.mouse.move(hit["x"], hit["y"])
+                b.page.mouse.click(hit["x"], hit["y"])
+                b.page.wait_for_timeout(3000)
+            convs = b.page.evaluate(_JS_CONV_LIST) or []
+            box["items"] = [
+                {
+                    "index": c.get("i", idx),
+                    "title": c.get("title") or f"会话 {idx + 1}",
+                    "avatar": c.get("avatar") or "",
+                    "x": c.get("x"),
+                    "y": c.get("y"),
+                }
+                for idx, c in enumerate(convs)
+            ]
+        except Exception as exc:
+            box["err"] = exc
+        finally:
+            try:
+                b.close()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_run, daemon=True, name="khub-douyin-dm-list")
+    t.start()
+    t.join(timeout=45)
+    if box["err"] is not None:
+        raise box["err"]
+    return box["items"]
 
 
 def fetch_douyin_dm_preview(

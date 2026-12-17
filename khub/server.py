@@ -713,7 +713,7 @@ def _build_health_alerts(st: Store, s: dict, ws: dict) -> list[dict]:
         alerts.append({
             "kind": "channel",
             "level": "info",
-            "message": f"{'、'.join(expired_names[:2])} 登录态已过期，后台已静默暂停（不弹窗打扰）",
+            "message": f"{'、'.join(expired_names[:2])} 登录已过期",
             "action_label": "去扫码重连",
             "action_target": "channels",
         })
