@@ -2037,8 +2037,8 @@ function buildFeedCard(rec, idx) {
     h("h3", { class: "card-title" },
       h("button", { class: "card-title-btn", type: "button", onclick: () => go("workbench", rec.record_id) }, title)),
 
-    // 4. 高亮结论条（第二主角）
-    conclusion ? h("div", { class: "card-quote" }, conclusion) : null,
+    // 4. 高亮结论条（第二主角；与标题完全重复时不啰嗦重复显示）
+    (conclusion && conclusion.trim() !== title.trim()) ? h("div", { class: "card-quote" }, conclusion) : null,
 
     // 5. 真实视频关键帧 / 永久图库网格（点击弹出灯箱）
     assets.length ? h("div", { class: "kf-grid", role: "list", "aria-label": "关键帧与配图" },

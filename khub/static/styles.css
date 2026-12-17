@@ -1349,11 +1349,11 @@ html[data-sidebar-boot="collapsed"] .tax { display: none; }
 }
 .card-foot-main, .card-foot-ops { display: flex; align-items: center; gap: 5px; }
 
-/* 紧凑高密度列表模式 */
+/* 宽卡横向列表模式：舒展宽排，直接展示关键帧图集与核心要点，可随时切换多列卡片网格 */
 html[data-density="compact"] .feed {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 html[data-density="compact"] .card {
   width: 100%;
@@ -1363,32 +1363,47 @@ html[data-density="compact"] .card {
   grid-template-areas:
     "prov ops"
     "title ops"
-    "quote ops";
-  gap: 4px 14px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
+    "quote quote"
+    "media media"
+    "points points";
+  gap: 8px 16px;
+  padding: 16px 20px;
+  border-radius: var(--radius-lg);
 }
 html[data-density="compact"] .card-prov { grid-area: prov; }
 html[data-density="compact"] .card-cats { display: none; }
-html[data-density="compact"] .card-title { grid-area: title; font-size: 14px; }
-html[data-density="compact"] .card-title-btn { -webkit-line-clamp: 1; }
+html[data-density="compact"] .card-title { grid-area: title; font-size: 16px; }
+html[data-density="compact"] .card-title-btn { -webkit-line-clamp: 2; }
 html[data-density="compact"] .card-quote {
   grid-area: quote;
-  padding: 0;
-  border-left: none;
-  background: transparent;
-  -webkit-line-clamp: 1;
-  font-size: 12px;
+  padding: 6px 12px;
+  font-size: 13px;
+  -webkit-line-clamp: 2;
 }
-html[data-density="compact"] .kf-strip,
 html[data-density="compact"] .kf-grid,
-html[data-density="compact"] .card-points { display: none; }
+html[data-density="compact"] .kf-strip {
+  grid-area: media;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  max-width: 100%;
+  gap: 8px;
+}
+html[data-density="compact"] .kf-thumb {
+  height: 92px;
+}
+html[data-density="compact"] .card-points {
+  grid-area: points;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
 html[data-density="compact"] .card-foot {
   grid-area: ops;
   border-top: none;
   padding-top: 0;
   margin-top: 0;
-  align-self: center;
+  align-self: start;
 }
 
 /* 折叠低密噪音区 */
@@ -1594,6 +1609,21 @@ html[data-theme="dark"] .zs-kcard:hover,
 html[data-theme="dark"] .v21-sub-card:hover {
   background: rgba(26, 35, 54, 0.82);
   border-color: rgba(96, 165, 250, 0.34);
+}
+/* 平台登录卡片网格：放宽最小列宽 + 按钮不挤压不裁字 */
+.plat-auth-grid {
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)) !important;
+  gap: 12px !important;
+}
+.plat-auth-card {
+  gap: 12px !important;
+  padding: 14px 16px !important;
+}
+.plat-auth-card .btn {
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+  min-width: 82px;
+  padding: 0 12px !important;
 }
 @media (hover: hover) and (pointer: fine) {
   .card-foot-ops { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
