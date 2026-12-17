@@ -61,7 +61,15 @@ def _has_any_cookie(ctx, domain: str, names: tuple[str, ...]) -> bool:
     return bool(_cookie_snapshot(ctx, domain, names))
 
 
-def _login_poll(user_dir: Path, url: str, cookie_names: tuple[str, ...], *, timeout: int = 240, log=print) -> bool:
+def _login_poll(
+    user_dir: Path,
+    url: str,
+    cookie_names: tuple[str, ...],
+    *,
+    timeout: int = 240,
+    dom_check_js: str = "",
+    log=print,
+) -> bool:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -86,17 +94,25 @@ def _login_poll(user_dir: Path, url: str, cookie_names: tuple[str, ...], *, time
             raise RuntimeError(f"找不到可用浏览器（Edge/Chrome/Chromium）：{last_err}")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(1500)
-        # 记录页面初始访客/旧会话 Cookie，避免小红书等站点的访客 web_session 导致刚打开就自动关闭窗口
+        page.wait_for_timeout(2000)
         initial = _cookie_snapshot(ctx, url, cookie_names)
         deadline = time.time() + max(5, int(timeout))
         while time.time() < deadline:
             if page.is_closed():
                 return _has_any_cookie(ctx, url, cookie_names)
-            cur = _cookie_snapshot(ctx, url, cookie_names)
-            if cur and any(cur.get(k) != initial.get(k) for k in cur):
-                time.sleep(1.5)
-                return True
+            if dom_check_js:
+                try:
+                    logged_in_dom = bool(page.evaluate(dom_check_js))
+                except Exception:
+                    logged_in_dom = False
+                if logged_in_dom and _has_any_cookie(ctx, url, cookie_names):
+                    time.sleep(1.5)
+                    return True
+            else:
+                cur = _cookie_snapshot(ctx, url, cookie_names)
+                if cur and any(cur.get(k) != initial.get(k) for k in cur):
+                    time.sleep(1.5)
+                    return True
             page.wait_for_timeout(1500)
         return _has_any_cookie(ctx, url, cookie_names)
     except Exception as exc:
@@ -110,12 +126,22 @@ def _login_poll(user_dir: Path, url: str, cookie_names: tuple[str, ...], *, time
                 pass
 
 
+_XHS_LOGGED_IN_JS = """() => {
+    const hasLoginModal = !!document.querySelector('.login-container, .login-modal, [class*="login-modal"]');
+    if (hasLoginModal) return false;
+    const profileLink = document.querySelector('a[href*="/user/profile/"]');
+    const loginBtn = Array.from(document.querySelectorAll('button, a')).some(el => (el.innerText || '').trim() === '登录');
+    return !!profileLink && !loginBtn;
+}"""
+
+
 def interactive_login_xhs(timeout: int = 240, log=print) -> bool:
     return _login_poll(
         config.SOCIAL_BROWSER_DIR,
         "https://www.xiaohongshu.com/",
         ("web_session",),
         timeout=timeout,
+        dom_check_js=_XHS_LOGGED_IN_JS,
         log=log,
     )
 
