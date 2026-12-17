@@ -61,7 +61,7 @@ const FEED_MODES = [
   { key: "vocab", label: "专项词库" },
 ];
 const SOURCE_OPTIONS = [
-  ["all", "全部来源与子通道"], ["src:douyin_collection", "抖音 · 收藏"], ["src:douyin_like", "抖音 · 喜欢（红心）"],
+  ["all", "全部来源与子通道"], ["src:douyin_collection", "抖音 · 收藏"], ["src:douyin_like", "抖音 · 喜欢"],
   ["src:douyin_dm", "抖音 · 分享给自己（私信）"], ["douyin", "抖音 · 全部"], ["src:bilibili_toview", "B站 · 稍后再看"],
   ["src:bilibili_favorites", "B站 · 收藏夹"], ["bilibili", "B站 · 全部"], ["wechat", "微信公众号"], ["xiaohongshu", "小红书"],
   ["zhihu", "知乎"], ["youtube", "YouTube"], ["x", "X"], ["facebook", "Facebook"], ["web", "网页长文"],
@@ -3285,7 +3285,7 @@ ENTER.workbench = (sub) => loadWorkbench(sub || store.wb.id);
 /* ============================== 11. 搬运分拣台（两段式三栏工作台） ============================== */
 const TRIAGE_REFRESH_LANES = [
   { lane: "douyin_collection", label: "抖音 · 收藏夹", platform: "douyin" },
-  { lane: "douyin_like", label: "抖音 · 红心喜欢", platform: "douyin" },
+  { lane: "douyin_like", label: "抖音 · 喜欢", platform: "douyin" },
   { lane: "douyin_dm", label: "抖音 · 分享给自己（私信）", platform: "douyin" },
   { lane: "bilibili_favorites", label: "B站 · 收藏夹全集", platform: "bilibili" },
   { lane: "xhs_favorites", label: "小红书 · 收藏", platform: "xiaohongshu" },
@@ -4576,7 +4576,7 @@ async function loadDmConversations({ force = false } = {}) {
         contact,
         rule,
         count: Number(it.count ?? it.message_count ?? it.item_count ?? 0) || 0,
-        preview: String(it.preview || it.last_message || it.snippet || it.subtitle || "").trim(),
+        preview: String(it.preview || it.last_msg || it.last_message || it.snippet || it.subtitle || "").trim(),
         avatar: String(it.avatar || it.avatar_url || it.head_img || it.icon || "").trim(),
         updated_at: it.updated_at || it.last_time || "",
       };
@@ -4703,7 +4703,7 @@ const STUDIO_PLATFORMS = [
     name: "抖音",
     subs: [
       { key: "collection", label: "收藏夹", lane: "douyin_collection", settingKey: "douyin_collection" },
-      { key: "like", label: "红心喜欢", lane: "douyin_like", settingKey: "douyin_like" },
+      { key: "like", label: "喜欢", lane: "douyin_like", settingKey: "douyin_like" },
       { key: "dm", label: "私信", lane: "douyin_dm", settingKey: "douyin_dm" },
     ],
   },
@@ -5119,7 +5119,7 @@ async function renderChannelsStudio(root) {
             : h("div", { class: "ch-mid-empty" },
                 h("p", { class: "muted" }, activeState.state === "connected"
                   ? `「${platDef.name} · ${subDef.label}」暂无可预览条目，可点击右侧「立即同步」拉取最新内容。`
-                  : `尚未连接 ${platDef.name}，点击右侧「扫码连接 / 续期」后即可自动同步并预览内容。`)));
+                  : `尚未连接 ${platDef.name}，点击右侧连接按钮后即可自动同步并预览内容。`)));
     }
 
     const midCol = h("section", { class: "ch-studio-mid ch-glass", "aria-label": "子通道与内容预览" },
@@ -5223,7 +5223,7 @@ async function renderChannelsStudio(root) {
             onchange: (e) => saveStudioPolicy({ multimodal: { vision_upload_enabled: e.target.checked } }, e.target.checked ? "已开启 AI 视觉摘要" : "已关闭 AI 视觉摘要"),
           }))),
 
-      // 主操作按钮：立即同步 & 扫码连接 / 续期
+      // 主操作按钮：立即同步 & 状态动作按钮
       h("div", { class: "ch-policy-actions" },
         h("button", {
           class: "btn btn-primary ch-btn-full",
@@ -5235,12 +5235,7 @@ async function renderChannelsStudio(root) {
           activeState,
           loginPlat,
           { size: "sm", includeName: true },
-        ),
-        h("button", {
-          class: "btn btn-xs btn-ghost ch-btn-full",
-          type: "button",
-          onclick: (e) => loginPlat(platDef.key, platDef.name, e.currentTarget),
-        }, icon("link", "ic ic-xs"), "扫码连接 / 续期")),
+        )),
 
       chMatch && chMatch.health && chMatch.health.last_run_at
         ? h("div", { class: "ch-policy-foot muted num" }, `最近同步：${fmtTime(chMatch.health.last_run_at)}`)
@@ -5320,7 +5315,7 @@ ENTER.gtd = (sub) => {
 const FIELD_LABELS = {
   // taxonomy
   auto_classify: "入库时自动按分类树离线归类",
-  preview_unmatched_likes: "未命中核心分类的抖音红心优先划入娱乐预览隔离",
+  preview_unmatched_likes: "未命中核心分类的抖音喜欢优先划入娱乐预览隔离",
   entertainment_keywords: "娱乐降噪关键词（命中即自动隔离）",
   keyword_rules: "自定义关键词定向路由规则",
   categories: "受控一级 / 二级分类目录",
@@ -5330,10 +5325,10 @@ const FIELD_LABELS = {
   proxy: "网络代理策略",
   channels: "启用的子通道",
   collection_destination: "收藏夹默认去向",
-  like_destination: "红心喜欢默认去向",
+  like_destination: "喜欢默认去向",
   dm_whitelist: "私信会话白名单（留空自动识别）",
   favorites_whitelist: "收藏夹名称白名单（留空同步全部）",
-  collection: "收藏夹", like: "喜欢 / 红心", dm: "私信 / 分享给自己",
+  collection: "收藏夹", like: "喜欢", dm: "私信 / 分享给自己",
   favorites: "收藏夹", toview: "稍后再看", following: "关注动态",
   mp: "公众号", rss: "RSS 订阅", watchlater: "Watch Later",
   bookmarks: "书签", saved: "Saved 收藏", feed: "动态流",
@@ -6715,7 +6710,7 @@ function douyinSubBadgeText(rec) {
     return who ? `私信 · ${who}` : "抖音私信";
   }
   if (sub === "douyin_collection") return "收藏夹";
-  if (sub === "douyin_like") return "红心喜欢";
+  if (sub === "douyin_like") return "喜欢";
   return "";
 }
 

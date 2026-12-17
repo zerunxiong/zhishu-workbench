@@ -415,7 +415,7 @@ def _run_triage_refresh(ts: TriageStore, payload: dict, log=None) -> dict:
         return {"lane": lane, "count": len(items)}
     if lane == "douyin_like":
         items = social_login.sync_douyin_like_preview(limit=limit, raw_items=payload.get("raw_items"), log=log)
-        ts.upsert_container("douyin_like:default", "douyin", "like", "抖音红心预览", item_count=len(items))
+        ts.upsert_container("douyin_like:default", "douyin", "like", "抖音喜欢预览", item_count=len(items))
         ts.upsert_items("douyin_like:default", items)
         return {"lane": lane, "count": len(items)}
     if lane == "bilibili_favorites":
@@ -1382,9 +1382,16 @@ class KHubHandler(BaseHTTPRequestHandler):
 
             if path == "/api/channels/dm_conversations":
                 refresh = q1("refresh", "0") in ("1", "true", "yes")
-                return self._send_json(channels.get_douyin_dm_conversations(
+                res = channels.get_douyin_dm_conversations(
                     refresh=refresh, settings=config.load_settings(), log=app_log,
-                ))
+                )
+                live_items = [x for x in (res.get("items") or []) if isinstance(x, dict) and not x.get("configured_only")]
+                if live_items and not res.get("degraded"):
+                    try:
+                        st.set_channel_health("douyin_dm", "ok", f"已读取 {len(live_items)} 个私信联系人")
+                    except Exception:
+                        pass
+                return self._send_json(res)
 
             if path == "/api/channels/preview":
                 try:

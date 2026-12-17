@@ -209,9 +209,11 @@ class Browser:
         self.pw = sync_playwright().start()
         errors = []
         for ch in self._channels():
+            prof_dir = BROWSER_DIR / ch
+            has_existing_profile = (prof_dir / "Default" / "Network" / "Cookies").exists() or (prof_dir / "Default" / "Cookies").exists()
             try:
                 kw = dict(
-                    user_data_dir=str(BROWSER_DIR / ch),
+                    user_data_dir=str(prof_dir),
                     headless=bool(headless),
                     viewport={"width": 1280, "height": 860},
                     locale="zh-CN",
@@ -227,7 +229,12 @@ class Browser:
                 self._headless = bool(headless)
                 return
             except Exception as e:
-                errors.append(f"{ch}: {str(e).splitlines()[0][:120]}")
+                err_line = str(e).splitlines()[0][:160]
+                errors.append(f"{ch}: {err_line}")
+                # 若已有已登录配置目录被打开的浏览器窗口占用，严禁静默降级到未登录的其它浏览器目录
+                if has_existing_profile and self.channel == "auto":
+                    self.close()
+                    raise DouyinError("抖音专用浏览器窗口仍在运行，请先关闭弹出的抖音浏览器窗口后重试")
         self.close()
         raise DouyinError("找不到可用的浏览器（Edge/Chrome/Chromium）：\n" + "\n".join(errors))
 

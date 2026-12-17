@@ -27,7 +27,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 CHANNEL_META = [
     {"key": "douyin_collection", "title": "抖音 · 收藏夹", "group": "douyin", "setting_key": "douyin_collection",
      "desc": "手机刷抖音点星标收藏，后台静默读取并脱水"},
-    {"key": "douyin_like", "title": "抖音 · 喜欢（红心）", "group": "douyin", "setting_key": "douyin_like",
+    {"key": "douyin_like", "title": "抖音 · 喜欢", "group": "douyin", "setting_key": "douyin_like",
      "desc": "同步点赞过的抖音视频与图文"},
     {"key": "douyin_dm", "title": "抖音 · 分享给自己（私信）", "group": "douyin", "setting_key": "douyin_dm",
      "desc": "在抖音内转发给自己的置顶会话即自动收录"},

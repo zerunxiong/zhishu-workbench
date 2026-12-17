@@ -175,16 +175,21 @@ def list_douyin_dm_conversations(headless: bool = True, log=print) -> list[dict]
             if not hit:
                 b.page.wait_for_timeout(2000)
                 hit = b.page.evaluate(_JS_OPEN_MSG)
+            convs = []
             if hit:
                 b.page.mouse.move(hit["x"], hit["y"])
-                b.page.mouse.click(hit["x"], hit["y"])
-                b.page.wait_for_timeout(3000)
-            convs = b.page.evaluate(_JS_CONV_LIST) or []
+                b.page.wait_for_timeout(1500)
+                convs = b.page.evaluate(_JS_CONV_LIST) or []
+                if not convs:
+                    b.page.mouse.click(hit["x"], hit["y"])
+                    b.page.wait_for_timeout(2500)
+                    convs = b.page.evaluate(_JS_CONV_LIST) or []
             box["items"] = [
                 {
                     "index": c.get("i", idx),
                     "title": c.get("title") or f"会话 {idx + 1}",
                     "avatar": c.get("avatar") or "",
+                    "last_msg": c.get("last_msg") or "",
                     "x": c.get("x"),
                     "y": c.get("y"),
                 }

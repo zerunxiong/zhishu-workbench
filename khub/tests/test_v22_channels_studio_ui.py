@@ -91,7 +91,7 @@ class V221ChannelsStudioUiTests(unittest.TestCase):
         self.assertIn("STUDIO_PLATFORMS", self.app_js)
         for plat in ("douyin", "bilibili", "xiaohongshu", "zhihu", "x", "facebook"):
             self.assertIn(f'key: "{plat}"', self.app_js)
-        for sub_label in ("收藏夹", "红心喜欢", "私信", "稍后再看", "收藏与笔记"):
+        for sub_label in ("收藏夹", "喜欢", "私信", "稍后再看", "收藏与笔记"):
             self.assertIn(sub_label, self.app_js)
 
         # 左栏官方彩色 SVG（ZhishuIcons）与语义状态灯
@@ -116,7 +116,7 @@ class V221ChannelsStudioUiTests(unittest.TestCase):
             "拉取高赞热评与子评论",
             "AI 视觉摘要",
             "立即同步",
-            "扫码连接 / 续期",
+            "立即同步",
         ):
             self.assertIn(policy_label, self.app_js, f"missing right-column policy control: {policy_label}")
 

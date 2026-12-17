@@ -237,34 +237,109 @@ class DouyinAdapter(Adapter):
 
 # ---- 列表与私信同步
 _JS_OPEN_MSG = """() => {
-  const direct = document.querySelector('[data-e2e="im-entry"], [data-e2e="im-icon"], [class*="im-entry"], a[href*="/im"]');
-  if (direct) {
-    const r = direct.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) return {x: r.x + r.width/2, y: r.y + r.height/2};
-  }
-  for (const el of document.querySelectorAll('div,span,a,li,button')) {
-    const t = (el.innerText || '').trim().replace(/\\s+/g, ' ');
-    if ((t === '消息' || t === '私信' || /^消息\\s*\\d*\\+?$/.test(t) || /^私信\\s*\\d*\\+?$/.test(t)) && el.offsetParent !== null) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && r.width < 180 && r.height < 90) {
+  const sels = [
+    '[data-e2e="im-entry"]',
+    '[data-e2e="im-icon"]',
+    '[class*="im-entry"]',
+    '[aria-label*="私信"]',
+    '[aria-label*="消息"]',
+    'a[href*="/im"]'
+  ];
+  for (const s of sels) {
+    const direct = document.querySelector(s);
+    if (direct) {
+      const r = direct.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.top < 140) {
         return {x: r.x + r.width/2, y: r.y + r.height/2};
       }
     }
   }
-  return null;
+  let best = null;
+  for (const el of document.querySelectorAll('header div, header span, header a, header li, header button, div, span, a, li, button')) {
+    if (el.offsetParent === null) continue;
+    const t = (el.innerText || '').trim().replace(/\\s+/g, ' ');
+    if (!t || t.length > 16) continue;
+    if (/^(?:\\d+\\+?\\s*)?(消息|私信)(?:\\s*\\d+\\+?)?$/.test(t)) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.width < 180 && r.height < 100 && r.top < 140) {
+        if (!best || r.width * r.height < best.area) {
+          best = {x: r.x + r.width/2, y: r.y + r.height/2, area: r.width * r.height};
+        }
+      }
+    }
+  }
+  return best ? {x: best.x, y: best.y} : null;
 }"""
 
 _JS_CONV_LIST = """() => {
   const out = [];
-  const items = document.querySelectorAll('[data-e2e="conversation-item"], [class*="conversation-item"], [class*="ConversationItem"]');
-  items.forEach((el, i) => {
-    const tEl = el.querySelector('[class*="onversationItemtitle"], [class*="title"], [class*="name"]');
-    const title = (tEl ? (tEl.innerText || '') : (el.innerText || '')).trim().split('\\n')[0].trim();
-    if (!title) return;
+  const seen = new Set();
+  const pushRow = (el, titleRaw, avatar, lastMsg) => {
+    const title = (titleRaw || '').trim();
+    if (!title || title.length > 60) return;
+    if (/^(消息|搜索|去设置|通知|投稿|充钻石|客户端|壁纸|全部|精选|推荐)$/.test(title)) return;
+    if (seen.has(title)) return;
+    seen.add(title);
+    const r = el.getBoundingClientRect();
+    out.push({
+      i: out.length,
+      title,
+      avatar: avatar || '',
+      last_msg: (lastMsg || '').trim().slice(0, 80),
+      x: Math.round(r.x + r.width / 2),
+      y: Math.round(r.y + Math.min(28, Math.max(12, r.height / 2)))
+    });
+  };
+
+  // 1) 优先匹配显式会话节点
+  const explicit = document.querySelectorAll('[data-e2e="conversation-item"], [class*="conversation-item"], [class*="ConversationItem"], [class*="conv-item"], [class*="im-list-item"]');
+  explicit.forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 120 || r.height < 36) return;
+    const tEl = el.querySelector('[class*="onversationItemtitle"], [class*="title"], [class*="name"], [class*="nick"]');
+    const lines = (el.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean);
+    const title = tEl ? (tEl.innerText || '').trim().split('\\n')[0].trim() : (lines[0] || '');
+    const lastMsg = lines.find((l) => l !== title && !/^\\d+\\+?$/.test(l) && !/^(刚刚|\\d+分钟前|\\d+小时前|\\d{1,2}:\\d{2}|昨天)$/.test(l)) || '';
     const img = el.querySelector('img');
     const avatar = img ? (img.currentSrc || img.src || '') : '';
+    pushRow(el, title, avatar, lastMsg);
+  });
+  if (out.length > 0) return out;
+
+  // 2) 结构兜底：定位右侧“消息 (99+)”抽屉面板内的“圆形头像 + 昵称”行
+  let drawer = null;
+  for (const el of document.querySelectorAll('div, section, aside')) {
     const r = el.getBoundingClientRect();
-    out.push({i, title, avatar, x: Math.round(r.x + r.width/2), y: Math.round(r.y + Math.min(24, Math.max(10, r.height/2)))});
+    if (r.width >= 240 && r.width <= 520 && r.height >= 300 && r.left >= window.innerWidth * 0.4) {
+      const txt = (el.innerText || '').slice(0, 160);
+      if (txt.includes('消息') && (txt.includes('搜索') || el.querySelector('input'))) {
+        if (!drawer || r.width * r.height < drawer.area) {
+          drawer = {el, area: r.width * r.height};
+        }
+      }
+    }
+  }
+  const root = drawer ? drawer.el : document;
+  const imgs = root.querySelectorAll('img');
+  imgs.forEach((img) => {
+    const ir = img.getBoundingClientRect();
+    if (ir.width < 26 || ir.width > 68 || ir.height < 26 || ir.height > 68) return;
+    if (Math.abs(ir.width - ir.height) > 12) return;
+    let row = img.parentElement;
+    for (let d = 0; d < 5 && row && row !== root; d++) {
+      const rr = row.getBoundingClientRect();
+      if (rr.width >= 180 && rr.width <= 480 && rr.height >= 44 && rr.height <= 110) {
+        const lines = (row.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean);
+        if (lines.length >= 1) {
+          const title = lines.find((l) => !/^\\d+\\+?$/.test(l) && !/^(刚刚|\\d+分钟前|\\d+小时前|\\d{1,2}:\\d{2}|昨天)$/.test(l)) || lines[0];
+          const lastMsg = lines.find((l) => l !== title && !/^\\d+\\+?$/.test(l) && !/^(刚刚|\\d+分钟前|\\d+小时前|\\d{1,2}:\\d{2}|昨天)$/.test(l)) || '';
+          const avatar = img.currentSrc || img.src || '';
+          pushRow(row, title, avatar, lastMsg);
+          break;
+        }
+      }
+      row = row.parentElement;
+    }
   });
   return out;
 }"""
