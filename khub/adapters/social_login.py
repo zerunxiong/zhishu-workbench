@@ -44,14 +44,21 @@ def _preview(
     return row
 
 
-def _has_any_cookie(ctx, domain: str, names: tuple[str, ...]) -> bool:
+def _cookie_snapshot(ctx, domain: str, names: tuple[str, ...]) -> dict[str, str]:
+    out: dict[str, str] = {}
     try:
         for ck in ctx.cookies(domain):
-            if ck.get("name") in names and ck.get("value"):
-                return True
+            name = ck.get("name") or ""
+            val = ck.get("value") or ""
+            if name in names and val:
+                out[name] = val
     except Exception:
         pass
-    return False
+    return out
+
+
+def _has_any_cookie(ctx, domain: str, names: tuple[str, ...]) -> bool:
+    return bool(_cookie_snapshot(ctx, domain, names))
 
 
 def _login_poll(user_dir: Path, url: str, cookie_names: tuple[str, ...], *, timeout: int = 240, log=print) -> bool:
@@ -79,13 +86,17 @@ def _login_poll(user_dir: Path, url: str, cookie_names: tuple[str, ...], *, time
             raise RuntimeError(f"找不到可用浏览器（Edge/Chrome/Chromium）：{last_err}")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(1500)
+        # 记录页面初始访客/旧会话 Cookie，避免小红书等站点的访客 web_session 导致刚打开就自动关闭窗口
+        initial = _cookie_snapshot(ctx, url, cookie_names)
         deadline = time.time() + max(5, int(timeout))
         while time.time() < deadline:
-            if _has_any_cookie(ctx, url, cookie_names):
-                time.sleep(1.0)
-                return True
             if page.is_closed():
                 return _has_any_cookie(ctx, url, cookie_names)
+            cur = _cookie_snapshot(ctx, url, cookie_names)
+            if cur and any(cur.get(k) != initial.get(k) for k in cur):
+                time.sleep(1.5)
+                return True
             page.wait_for_timeout(1500)
         return _has_any_cookie(ctx, url, cookie_names)
     except Exception as exc:
