@@ -1597,6 +1597,10 @@ function recordAssets(rec) {
   };
   (rec.keyframes || (rec.extra && rec.extra.keyframes) || []).forEach((k) => pushAsset(k, "keyframe"));
   (rec.vault_images || (rec.extra && rec.extra.vault_images) || []).forEach((v) => pushAsset(v, "image"));
+  const coverUrl = (rec.extra && rec.extra.cover) || rec.cover || "";
+  if (!out.length && coverUrl) {
+    pushAsset({ url: coverUrl, caption: "封面" }, "cover");
+  }
   return out;
 }
 
@@ -2045,7 +2049,7 @@ function buildFeedCard(rec, idx) {
         title: a.ts_label ? `关键帧 ${a.ts_label}（点击查看大图）` : "点击查看大图",
         onclick: () => openLightbox(rec, ai),
       },
-        h("img", { src: a.url, alt: a.caption || `${title} 画面 ${ai + 1}`, loading: "lazy", decoding: "async" }),
+        h("img", { src: a.url, alt: a.caption || `${title} 画面 ${ai + 1}`, loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }),
         a.ts_label ? h("span", { class: "kf-ts num" }, a.ts_label) : null))) : null,
 
     // 6. 关键要点（最多 2 条）

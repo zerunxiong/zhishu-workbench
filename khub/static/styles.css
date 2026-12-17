@@ -1518,6 +1518,83 @@ html[data-density="compact"] .card-foot {
   animation: zhishu-breathe 2.8s ease-in-out infinite;
   color: var(--brand);
 }
+
+/* ============================== 回归液态磨砂玻璃质感（Apple Liquid Glass） ============================== */
+body {
+  background:
+    radial-gradient(920px 540px at 8% -6%, rgba(59, 130, 246, 0.12), transparent 60%),
+    radial-gradient(760px 520px at 94% 4%, rgba(139, 92, 246, 0.10), transparent 58%),
+    radial-gradient(680px 460px at 52% 100%, rgba(14, 165, 233, 0.08), transparent 62%),
+    #f2f5fb;
+  background-attachment: fixed;
+}
+html[data-theme="dark"] body {
+  background:
+    radial-gradient(920px 540px at 8% -6%, rgba(59, 130, 246, 0.18), transparent 60%),
+    radial-gradient(760px 520px at 94% 4%, rgba(139, 92, 246, 0.14), transparent 58%),
+    radial-gradient(680px 460px at 52% 100%, rgba(16, 185, 129, 0.08), transparent 62%),
+    #0b101b;
+  background-attachment: fixed;
+}
+.sidebar,
+.topbar {
+  background: rgba(255, 255, 255, 0.68) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+html[data-theme="dark"] .sidebar,
+html[data-theme="dark"] .topbar {
+  background: rgba(17, 24, 39, 0.66) !important;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+.card,
+.panel,
+.tile,
+.qi,
+.v21-hl-main,
+.v21-sub-card,
+.zs-kcard,
+.v22-card,
+.dlg-card,
+.pal {
+  background: rgba(255, 255, 255, 0.74);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 6px 24px -8px rgba(15, 23, 42, 0.08),
+    0 1px 3px rgba(15, 23, 42, 0.04);
+}
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .panel,
+html[data-theme="dark"] .tile,
+html[data-theme="dark"] .qi,
+html[data-theme="dark"] .v21-hl-main,
+html[data-theme="dark"] .v21-sub-card,
+html[data-theme="dark"] .zs-kcard,
+html[data-theme="dark"] .v22-card,
+html[data-theme="dark"] .dlg-card,
+html[data-theme="dark"] .pal {
+  background: rgba(20, 27, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 10px 30px -10px rgba(0, 0, 0, 0.45);
+}
+.card:hover,
+.zs-kcard:hover,
+.v21-sub-card:hover {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(59, 130, 246, 0.28);
+}
+html[data-theme="dark"] .card:hover,
+html[data-theme="dark"] .zs-kcard:hover,
+html[data-theme="dark"] .v21-sub-card:hover {
+  background: rgba(26, 35, 54, 0.82);
+  border-color: rgba(96, 165, 250, 0.34);
+}
 @media (hover: hover) and (pointer: fine) {
   .card-foot-ops { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
   .card:hover .card-foot-ops,
