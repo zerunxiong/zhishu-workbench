@@ -186,11 +186,18 @@ def interactive_login_x(timeout: int = 240, log=print) -> bool:
     pw = sync_playwright().start()
     ctx = None
     try:
-        ctx = pw.chromium.launch_persistent_context(
-            str(user_dir),
-            headless=False,
-            viewport={"width": 1280, "height": 840},
-        )
+        last_err = None
+        for ch in ("msedge", "chrome", "chromium"):
+            try:
+                kw = {"headless": False, "viewport": {"width": 1280, "height": 840}}
+                if ch != "chromium":
+                    kw["channel"] = ch
+                ctx = pw.chromium.launch_persistent_context(str(user_dir), **kw)
+                break
+            except Exception as e:
+                last_err = e
+        if ctx is None:
+            raise RuntimeError(f"找不到可用浏览器（Edge/Chrome/Chromium）：{last_err}")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto("https://x.com/i/flow/login", wait_until="domcontentloaded", timeout=60000)
         deadline = time.time() + max(5, int(timeout))

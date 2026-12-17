@@ -415,18 +415,27 @@ def _execute_job(st: Store, job: dict):
                 st.update_channel_health("bilibili_toview", "ok", "B站扫码登录成功")
                 st.update_channel_health("bilibili_favorites", "ok", "B站扫码登录成功")
             st.finish_job(jid, "done", result={"ok": bool(ck)})
-        elif kind == "login_x":
-            ok = x_ad.interactive_login_x(log=app_log)
-            st.finish_job(jid, "done", result={"ok": ok})
-        elif kind == "login_fb":
-            ok = fb_ad.interactive_login_fb(log=app_log)
-            st.finish_job(jid, "done", result={"ok": ok})
-        elif kind == "login_xhs":
-            ok = social_login.interactive_login_xhs(log=app_log)
-            st.finish_job(jid, "done", result={"ok": ok})
-        elif kind == "login_zhihu":
-            ok = social_login.interactive_login_zhihu(log=app_log)
-            st.finish_job(jid, "done", result={"ok": ok})
+        elif kind in ("login_x", "login_fb", "login_xhs", "login_zhihu"):
+            fn_map = {
+                "login_x": x_ad.interactive_login_x,
+                "login_fb": fb_ad.interactive_login_fb,
+                "login_xhs": social_login.interactive_login_xhs,
+                "login_zhihu": social_login.interactive_login_zhihu,
+            }
+            box: dict = {"ok": False, "err": None}
+
+            def _run_login():
+                try:
+                    box["ok"] = bool(fn_map[kind](log=app_log))
+                except Exception as exc:
+                    box["err"] = exc
+
+            lt = threading.Thread(target=_run_login, daemon=True, name=f"khub-{kind}")
+            lt.start()
+            lt.join()
+            if box["err"] is not None:
+                raise box["err"]
+            st.finish_job(jid, "done", result={"ok": box["ok"]})
         elif kind == "triage_refresh":
             res = _run_triage_refresh(get_triage_store(), payload, log=app_log)
             st.finish_job(jid, "done", result=res)
