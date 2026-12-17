@@ -32,9 +32,15 @@ def embed_texts(texts, *, settings=None, http_post=None):
 def _text(row):
     vals=[row["title"] or "",row["one_liner"] or "",row["summary"] or "",row["key_points_json"] or "",row["tags_json"] or ""]
     try:
-        ex=json.loads(row["extra_json"] or "{}"); vals += [str(ex.get("user_intent",{}).get("latest",ex.get("user_intent", ""))),str(ex.get("??????", ""))]
+        ex=json.loads(row["extra_json"] or "{}")
+        ui=ex.get("user_intent") or {}
+        vals.append(str(ui.get("latest", ui) if isinstance(ui, dict) else ui))
+        vals.append(str(ex.get("short_title") or ""))
+        for ct in (ex.get("comments_threads") or ex.get("comment_threads") or [])[:5]:
+            if isinstance(ct, dict):
+                vals.append(str(ct.get("text") or ""))
     except Exception: pass
-    return " ".join(vals)
+    return " ".join(v for v in vals if v)
 
 def _hash(s): return hashlib.sha256(s.encode("utf-8")).hexdigest()
 def _tokens(s):
