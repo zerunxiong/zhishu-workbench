@@ -2113,6 +2113,7 @@ html[data-density="compact"] .card-foot {
   height: 100%;
   margin: 0;
 }
+dialog.kf-lightbox:not([open]),
 .kf-lightbox[hidden] { display: none !important; }
 .kf-lightbox-inner,
 .kf-lightbox-stage {
