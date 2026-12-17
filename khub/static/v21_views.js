@@ -92,6 +92,113 @@
     return h("span", { class: "zs-icon-dot", "aria-hidden": "true" });
   }
 
+  function makeSvgIcon(symbolId, cls) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", cls || "ic ic-sm");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#" + symbolId);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  /* ============================== 精炼标题清洗铁律 ============================== */
+  const MARKETING_PHRASE_SRC =
+    "(?:强烈)?建议(?:大家)?(?:直接|先)?收藏|赶紧收藏|记得收藏|先收藏(?:起来)?|收藏(?:起来|备用)|" +
+    "点赞收藏(?:关注)?|一键三连|关注不迷路|先赞后看|转发给需要的人|码住慢慢看|赶紧码住|" +
+    "千万别错过|绝对不能错过|一定不要错过|千万不要错过|一定别错过|别划走|千万别划走|" +
+    "看到最后(?:有惊喜|才懂|有彩蛋)?|评论区(?:见|扣|留言|领取)[^\\s，,。！？!?]*|" +
+    "点击下方[^\\s，,。！？!?]*|保姆级教程建议收藏|建议反复观看|干货满满|手慢无|冲就完了";
+  const MARKETING_CHECK_RE = new RegExp(MARKETING_PHRASE_SRC);
+  const MARKETING_STRIP_RE = new RegExp("[，,、；;！!。.~～\\s]*(?:" + MARKETING_PHRASE_SRC + ")[！!。.~～…]*", "g");
+
+  function stripTitleNoise(str) {
+    return String(str || "")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/#[^\s#]+#?/g, " ")
+      .replace(/@[^\s@]+/g, " ")
+      .replace(MARKETING_STRIP_RE, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[\s，,。\.、：:；;！!？?—\-|~～·•]+/, "")
+      .replace(/[\s，,、：:；;—\-|~～·•]+$/, "")
+      .trim();
+  }
+
+  function extractCoreSentence(cleaned, maxLen) {
+    const limit = maxLen || 28;
+    const text = String(cleaned || "").trim();
+    if (!text) return "";
+
+    const rawParts = text
+      .split(/[。！？!?；;\n|｜]+/)
+      .map((s) => s.replace(/^[\s，,、：:—\-]+|[\s，,、：:—\-]+$/g, "").trim())
+      .filter(Boolean);
+
+    let core = rawParts[0] || text;
+    if (core.length < 8 && rawParts.length > 1) {
+      core = core + "：" + rawParts[1];
+    }
+    core = core.replace(/[。；;，,、：:]+$/, "").trim();
+
+    if (core.length <= limit) return core;
+
+    // 优先在自然停顿处截断，避免生硬切词
+    const sliceWindow = core.slice(0, limit);
+    const lastBreak = Math.max(
+      sliceWindow.lastIndexOf("，"),
+      sliceWindow.lastIndexOf(","),
+      sliceWindow.lastIndexOf("："),
+      sliceWindow.lastIndexOf(":"),
+      sliceWindow.lastIndexOf("—"),
+      sliceWindow.lastIndexOf(" ")
+    );
+    if (lastBreak >= 14) {
+      return sliceWindow.slice(0, lastBreak).trimEnd();
+    }
+    return core.slice(0, limit - 1).trimEnd() + "…";
+  }
+
+  function cleanEditorialTitle(rawTitle, oneLiner) {
+    const raw = String(rawTitle || "").replace(/\s+/g, " ").trim();
+    const liner = String(oneLiner || "").replace(/\s+/g, " ").trim();
+
+    // 1. 优先保留已满足精炼短标题标准的输入（≤ 24 字，不含 #/@ 与营销尾巴）
+    if (raw.length >= 2 && raw.length <= 24 && !/[#@]/.test(raw) && !MARKETING_CHECK_RE.test(raw)) {
+      return raw;
+    }
+    if (liner.length >= 2 && liner.length <= 24 && !/[#@]/.test(liner) && !MARKETING_CHECK_RE.test(liner)) {
+      return liner;
+    }
+
+    // 2. 彻底剥离 #话题、@提及 与营销口水尾巴，提取第一句核心主句（≤ 28 字）
+    const cleanedRaw = stripTitleNoise(raw);
+    if (cleanedRaw.length >= 2) {
+      return extractCoreSentence(cleanedRaw, 28);
+    }
+
+    const cleanedLiner = stripTitleNoise(liner);
+    if (cleanedLiner.length >= 2) {
+      return extractCoreSentence(cleanedLiner, 28);
+    }
+
+    const fallback = (raw || liner).trim();
+    if (!fallback) return "";
+    return fallback.length <= 28 ? fallback : fallback.slice(0, 27).trimEnd() + "…";
+  }
+
+  function getEditorialTitle(rec, fallback) {
+    if (!rec) return fallback || "未命名记录";
+    const ex = getRecordExtra(rec);
+    const aiShort = String(rec.short_title || ex.short_title || rec.ai_title || ex.ai_title || "").trim();
+    if (aiShort.length >= 2 && aiShort.length <= 24 && !/[#@]/.test(aiShort) && !MARKETING_CHECK_RE.test(aiShort)) {
+      return aiShort;
+    }
+    const cleaned = cleanEditorialTitle(rec.title || aiShort, rec.one_liner || rec.summary || "");
+    return cleaned || fallback || "未命名记录";
+  }
+
   function normPlatform(platform) {
     const icons = getIcons();
     if (icons && typeof icons.normalizePlatform === "function") return icons.normalizePlatform(platform);
@@ -344,6 +451,7 @@
     const leadLink = safeUrl(lead.source_url);
     const leadConclusion = lead.one_liner || lead.summary || (Array.isArray(lead.key_points) && lead.key_points[0]) || "高信息密度精选内容，点击直达工作台展开深度核查与 SOP 拆解。";
 
+    const leadTitle = getEditorialTitle(lead, "未命名头条");
     const leadCard = h("article", { class: "zs-lead-card" },
       h("div", { class: "zs-lead-top" },
         h("span", { class: "zs-lead-kicker", text: "01 · 头号新闻" }),
@@ -360,8 +468,9 @@
         h("time", { class: "zs-date-text num", text: fmtExactDate(getRecordDateStr(lead)) }),
       ),
       h("h2", {
-        class: "zs-lead-title",
-        text: lead.title || "未命名头条",
+        class: "zs-lead-title v21-hl-title",
+        text: leadTitle,
+        title: lead.title || leadTitle,
         onClick: () => cbs.onOpenWorkbench ? cbs.onOpenWorkbench(lead) : cbs.onOpenDetail && cbs.onOpenDetail(lead),
       }),
       leadIntent
@@ -420,11 +529,14 @@
         cbs.onBlock
           ? h("button", {
               type: "button",
-              class: "zs-btn zs-btn-subtle-danger",
-              title: "永久拉黑该条内容，后续同步不再重复收录",
-              text: "剔除且不再收录",
-              onClick: () => cbs.onBlock(lead),
-            })
+              class: "icon-ban-btn",
+              "aria-label": "剔除且不再收录",
+              title: "剔除且不再收录（永不复录）",
+              onClick: (e) => {
+                e.stopPropagation();
+                cbs.onBlock(lead);
+              },
+            }, makeSvgIcon("i-ban", "ic ic-sm"))
           : null,
       ),
     );
@@ -437,6 +549,7 @@
       secondaries.length
         ? secondaries.map((rec, i) => {
             const intent = getRecordIntent(rec);
+            const secTitle = getEditorialTitle(rec, "未命名记录");
             return h("article", {
               class: "zs-sec-card",
               onClick: () => cbs.onOpenWorkbench ? cbs.onOpenWorkbench(rec) : cbs.onOpenDetail && cbs.onOpenDetail(rec),
@@ -448,7 +561,7 @@
                 h("span", { class: "zs-density-pill num", text: String(getDensityScore(rec)) }),
                 h("time", { class: "zs-date-text num", text: fmtShortDate(getRecordDateStr(rec)) }),
               ),
-              h("h3", { class: "zs-sec-title", text: rec.title || "未命名记录" }),
+              h("h3", { class: "zs-sec-title v21-sub-title", text: secTitle, title: rec.title || secTitle }),
               intent
                 ? h("div", { class: "zs-intent-chip", text: "目的：" + intent })
                 : null,
@@ -503,12 +616,16 @@
     const link = safeUrl(record.source_url);
     const pKey = normPlatform(record.platform);
 
+    const ex = getRecordExtra(record);
+    const isRead = Boolean(record.is_read || record.read || ex._is_read);
+    const cardTitle = getEditorialTitle(record, "未命名知识卡片");
+
     let confirmBlock = false;
     const blockBtn = h("button", {
       type: "button",
-      class: "zs-btn zs-btn-xs zs-btn-subtle-danger",
-      title: "将此内容移入永久屏蔽回收站，后续同步永不复录",
-      text: "剔除且不再收录",
+      class: "icon-ban-btn",
+      "aria-label": "剔除且不再收录",
+      title: "剔除且不再收录（永不复录）",
       onClick: (e) => {
         e.stopPropagation();
         if (cbs.instantBlock || confirmBlock) {
@@ -517,19 +634,26 @@
           return;
         }
         confirmBlock = true;
-        blockBtn.textContent = "确认永久剔除？";
+        blockBtn.replaceChildren(makeSvgIcon("i-ban", "ic ic-xs"), document.createTextNode("确认"));
         blockBtn.classList.add("is-confirm");
+        blockBtn.setAttribute("aria-label", "确认永久剔除");
+        blockBtn.setAttribute("title", "再次点击确认永久剔除（永不复录）");
         setTimeout(() => {
           if (!card.classList.contains("is-blocking")) {
             confirmBlock = false;
-            blockBtn.textContent = "剔除且不再收录";
+            blockBtn.replaceChildren(makeSvgIcon("i-ban", "ic ic-sm"));
             blockBtn.classList.remove("is-confirm");
+            blockBtn.setAttribute("aria-label", "剔除且不再收录");
+            blockBtn.setAttribute("title", "剔除且不再收录（永不复录）");
           }
         }, 3200);
       },
-    });
+    }, makeSvgIcon("i-ban", "ic ic-sm"));
 
-    const card = h("article", { class: "zs-kcard", dataset: { platform: pKey, recordId: record.record_id || "" } },
+    const card = h("article", {
+      class: "zs-kcard " + (isRead ? "is-read" : "is-unread"),
+      dataset: { platform: pKey, recordId: record.record_id || "" },
+    },
       intent
         ? h("div", { class: "zs-intent-banner zs-intent-compact" },
             h("span", { class: "zs-intent-label", text: "分享目的" }),
@@ -538,6 +662,7 @@
         : null,
       h("div", { class: "zs-kcard-head" },
         h("div", { class: "zs-kcard-source" },
+          !isRead ? h("span", { class: "unread-dot", title: "未读", "aria-label": "未读" }) : null,
           makePlatformIcon(pKey, 18),
           h("span", { class: "zs-kcard-plat", text: platformName(pKey) }),
           h("span", { class: "zs-channel-tag", text: getChannelBadgeText(record) }),
@@ -554,8 +679,9 @@
         ),
       ),
       h("h3", {
-        class: "zs-kcard-title",
-        text: record.title || "未命名知识卡片",
+        class: "zs-kcard-title v21-card-title",
+        text: cardTitle,
+        title: record.title || cardTitle,
         onClick: () => cbs.onOpenDetail ? cbs.onOpenDetail(record) : cbs.onOpenWorkbench && cbs.onOpenWorkbench(record),
       }),
       (record.one_liner || record.summary)
@@ -2019,6 +2145,7 @@
   }
 
   const api = {
+    cleanEditorialTitle: cleanEditorialTitle,
     renderHeadlineFrontPage: renderHeadlineFrontPage,
     renderPlatformPartitionBar: renderPlatformPartitionBar,
     renderKnowledgeCard: renderKnowledgeCard,
