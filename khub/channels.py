@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -41,6 +42,162 @@ CHANNEL_META = [
     {"key": "folder_watch", "title": "本地投递箱 · data/inbox", "group": "local", "setting_key": "folder_watch",
      "desc": "放入视频、音频、截图或含链接的 txt 即自动消化"},
 ]
+
+
+_DM_CACHE_LOCK = threading.Lock()
+_DM_CONVERSATION_CACHE = {"items": [], "loaded_at": 0.0}
+_DM_RULES = {"auto", "manual", "ignore"}
+_DM_RULE_LABELS = {"auto": "长期自动拉取", "manual": "仅手动", "ignore": "永久忽略"}
+
+
+def _douyin_dm_settings(settings: dict | None = None) -> tuple[dict, dict, list[str]]:
+    s = settings if settings is not None else config.load_settings()
+    douyin = ((s.get("platform_rules") or {}).get("douyin") or {})
+    rules = {
+        str(title).strip(): str(rule)
+        for title, rule in (douyin.get("dm_rules") or {}).items()
+        if str(title).strip() and str(rule) in _DM_RULES
+    }
+    whitelist = [str(x).strip() for x in (douyin.get("dm_whitelist") or []) if str(x).strip()]
+    return s, rules, whitelist
+
+
+def get_douyin_dm_conversations(*, refresh: bool = False, settings: dict | None = None, log=print) -> dict:
+    """读取/刷新私信会话缓存；浏览器失败时仍返回用户已经配置的联系人。"""
+    s, rules, whitelist = _douyin_dm_settings(settings)
+    configured_title = str((s.get("channels") or {}).get("douyin_dm_title") or "").strip()
+    cached = False
+    degraded = False
+    error = ""
+    with _DM_CACHE_LOCK:
+        has_cache = bool(_DM_CONVERSATION_CACHE["loaded_at"])
+        conversations = [dict(x) for x in _DM_CONVERSATION_CACHE["items"]]
+    if refresh or not has_cache:
+        try:
+            from .adapters import social_login
+
+            conversations = list(social_login.list_douyin_dm_conversations(headless=True, log=log) or [])
+            with _DM_CACHE_LOCK:
+                _DM_CONVERSATION_CACHE.update(items=[dict(x) for x in conversations], loaded_at=time.time())
+        except Exception as exc:
+            degraded = True
+            error = f"{type(exc).__name__}: {exc}"[:240]
+            log(f"[khub] 私信会话读取降级：{error}")
+    else:
+        cached = True
+
+    by_title = {}
+    for idx, item in enumerate(conversations):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("name") or "").strip()
+        if not title:
+            continue
+        by_title[title] = {**item, "title": title, "index": item.get("index", item.get("i", idx))}
+    for title in [*rules, *whitelist, configured_title]:
+        if title and title not in by_title:
+            by_title[title] = {"title": title, "index": None, "configured_only": True}
+
+    items = []
+    for title, item in by_title.items():
+        rule = rules.get(title) or ("auto" if title in whitelist else "manual")
+        items.append({
+            **item,
+            "rule": rule,
+            "rule_label": _DM_RULE_LABELS[rule],
+            "auto": rule == "auto",
+        })
+    return {
+        "ok": True,
+        "items": items,
+        "conversations": items,
+        "rules": rules,
+        "cached": cached,
+        "degraded": degraded,
+        "error": error,
+    }
+
+
+def save_douyin_dm_rules(raw_rules: dict) -> dict:
+    """保存三态规则，并同步旧版自动白名单；微信会话规则键为 V2.2 预留。"""
+    if not isinstance(raw_rules, dict):
+        raise ValueError("rules 必须是 {会话标题: auto|manual|ignore} 对象")
+    clean = {}
+    for raw_title, raw_rule in raw_rules.items():
+        title = str(raw_title).strip()
+        rule = str(raw_rule).strip().lower()
+        if not title:
+            raise ValueError("会话标题不能为空")
+        if rule not in _DM_RULES:
+            raise ValueError(f"无效私信规则：{rule}")
+        clean[title[:200]] = rule
+    whitelist = [title for title, rule in clean.items() if rule == "auto"]
+    saved = config.save_settings({
+        "platform_rules": {"douyin": {"dm_rules": clean, "dm_whitelist": whitelist}},
+    })
+    douyin = saved["platform_rules"]["douyin"]
+    return {
+        "ok": True,
+        "rules": douyin["dm_rules"],
+        "dm_whitelist": douyin["dm_whitelist"],
+        "wechat_session_rules": ((saved.get("platform_rules") or {}).get("wechat") or {}).get("wechat_session_rules", {}),
+    }
+
+
+def _has_browser_session(root: Path) -> bool:
+    """只检查持久化 Cookie 文件，绝不启动浏览器或访问网络。"""
+    try:
+        if not root.is_dir():
+            return False
+        checked = 0
+        for candidate in root.rglob("Cookies"):
+            checked += 1
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return True
+            if checked >= 32:
+                break
+    except (OSError, RuntimeError):
+        return False
+    return False
+
+
+def build_platform_statuses(settings: dict, health: dict) -> dict:
+    """六平台统一的 connected / expired / disconnected 实时非阻塞状态。"""
+    s = settings or {}
+    h = health or {}
+    definitions = {
+        "douyin": {
+            "roots": [config.DATA_DIR / "browser", config.DATA_DIR / "browser_douyin"],
+            "health": ["douyin_collection", "douyin_like", "douyin_dm"], "cookie": "",
+        },
+        "bilibili": {
+            "roots": [config.BILI_BROWSER_DIR], "health": ["bilibili_toview", "bilibili_favorites"],
+            "cookie": s.get("bilibili_cookie") or "",
+        },
+        "xiaohongshu": {
+            "roots": [config.SOCIAL_BROWSER_DIR], "health": ["xhs_favorites", "xiaohongshu"],
+            "cookie": s.get("xiaohongshu_cookie") or "",
+        },
+        "zhihu": {
+            "roots": [config.ZHIHU_BROWSER_DIR], "health": ["zhihu_favorites", "zhihu"],
+            "cookie": s.get("zhihu_cookie") or "",
+        },
+        "x": {"roots": [config.X_BROWSER_DIR], "health": ["x", "x_bookmarks"], "cookie": ""},
+        "facebook": {"roots": [config.FB_BROWSER_DIR], "health": ["facebook", "fb_saved"], "cookie": ""},
+    }
+    output = {}
+    for platform, spec in definitions.items():
+        states = [str((h.get(key) or {}).get("state") or "") for key in spec["health"]]
+        expired = any(state in ("login_required", "expired", "disconnected") for state in states)
+        logged_in = not expired and (bool(str(spec["cookie"]).strip()) or any(_has_browser_session(root) for root in spec["roots"]))
+        state = "expired" if expired else ("connected" if logged_in else "disconnected")
+        output[platform] = {
+            "logged_in": state == "connected",
+            "state": state,
+            "needs_login": state != "connected",
+            "label": "已连接" if state == "connected" else ("登录已过期，请扫码" if state == "expired" else "待扫码连接"),
+        }
+    return output
 
 
 def _bili_api_get(url: str, cookie: str) -> dict:

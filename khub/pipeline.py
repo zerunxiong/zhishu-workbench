@@ -344,13 +344,20 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
                 if not anchors and segs:
                     step_n = max(1, len(segs) // 5)
                     anchors = [float(segs[i].start) for i in range(0, len(segs), step_n)]
+                adaptive = bool(mf_cfg.get("adaptive", True))
+                frame_limit = (
+                    int(mf_cfg.get("adaptive_max_frames") or 9)
+                    if adaptive else int(mf_cfg.get("max_frames") or 5)
+                )
                 frames = media_frames.extract_video_keyframes(
                     mp,
                     rec.record_id,
-                    max_frames=int(mf_cfg.get("max_frames") or 5),
+                    adaptive=adaptive,
+                    min_frames=int(mf_cfg.get("min_frames") or 1),
+                    max_frames=frame_limit,
                     target_timestamps=anchors or None,
                     min_interval_sec=float(mf_cfg.get("min_interval_sec") or 3.0),
-                    dedupe_hamming=int(mf_cfg.get("dedupe_hamming") or 8),
+                    dedupe_hamming=int(mf_cfg.get("dedupe_hamming", 10)),
                     prefer_slides_over_faces=bool(mf_cfg.get("prefer_slides_over_faces", True)),
                     quality=int(mf_cfg.get("image_quality") or 82),
                     assets_root=assets_root,
@@ -389,6 +396,7 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
                 storyboard_items,
                 storyboard_path,
                 quality=int(mf_cfg.get("image_quality") or 82),
+                max_frames=9,
             )
             if board:
                 rec.extra["storyboard"] = board
