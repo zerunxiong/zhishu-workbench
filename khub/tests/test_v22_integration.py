@@ -336,6 +336,16 @@ class V22IntegrationTests(unittest.TestCase):
         self.assertIn(code, (403, 404))
         self.assertNotIn(b"SQLite format 3", body)
 
+        code, headers, css_body = self._get("/static/v22_views.css", raw=True)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get_content_type(), "text/css")
+        self.assertGreater(len(css_body), 100)
+
+        code, headers, js_body = self._get("/static/v22_views.js", raw=True)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get_content_type(), "application/javascript")
+        self.assertIn(b"ZhishuV22", js_body)
+
     def test_loopback_and_lan_authentication_for_v22_routes(self):
         # 回环桌面模式：V2.2 GET/POST 均强制校验 X-Zhishu-Token。
         code, _ = self._get("/api/search?q=test", token=None)

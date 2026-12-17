@@ -758,6 +758,8 @@ class KHubHandler(BaseHTTPRequestHandler):
             return self._send_file(STATIC_DIR / "tour.css", "text/css; charset=utf-8")
         if path == "/static/v21_views.css":
             return self._send_file(STATIC_DIR / "v21_views.css", "text/css; charset=utf-8")
+        if path == "/static/v22_views.css":
+            return self._send_file(STATIC_DIR / "v22_views.css", "text/css; charset=utf-8")
         if path == "/static/app.js":
             return self._send_file(STATIC_DIR / "app.js", "application/javascript; charset=utf-8")
         if path == "/static/brand_icons.js":
@@ -766,6 +768,8 @@ class KHubHandler(BaseHTTPRequestHandler):
             return self._send_file(STATIC_DIR / "tour.js", "application/javascript; charset=utf-8")
         if path == "/static/v21_views.js":
             return self._send_file(STATIC_DIR / "v21_views.js", "application/javascript; charset=utf-8")
+        if path == "/static/v22_views.js":
+            return self._send_file(STATIC_DIR / "v22_views.js", "application/javascript; charset=utf-8")
         if path == "/static/brand-icon.svg":
             return self._send_file(STATIC_DIR / "brand-icon.svg", "image/svg+xml; charset=utf-8")
         if path == "/favicon.ico":
