@@ -1164,7 +1164,7 @@ function setBadge(id, n) {
   if (!el) return;
   const v = Number(n) || 0;
   el.hidden = v <= 0;
-  el.textContent = v > 99 ? "99+" : String(v);
+  el.textContent = String(v);
 }
 
 let summaryInFlight = null;
@@ -3106,6 +3106,7 @@ function renderWorkbench() {
   const rawSaved = lsGet("khub_wb_ratio", "50");
   const parsedSaved = rawSaved === null || rawSaved === "" ? 50 : Number(rawSaved);
   let ratio = Number.isFinite(parsedSaved) ? clamp(parsedSaved, 0, 100) : 50;
+  let dragging = false;
 
   const applyRatio = (value, { persist = false } = {}) => {
     const v = Number(value);
@@ -3122,7 +3123,7 @@ function renderWorkbench() {
     ratio = next;
     splitEl.classList.toggle("wb-collapse-left", ratio === 0);
     splitEl.classList.toggle("wb-collapse-right", ratio === 100);
-    splitter.classList.toggle("is-snapped", snapped);
+    splitter.classList.toggle("is-snapped", Boolean(dragging && snapped));
     if (ratio > 0 && ratio < 100) {
       splitEl.style.setProperty("--wb-left-fr", `${ratio}fr`);
       splitEl.style.setProperty("--wb-right-fr", `${100 - ratio}fr`);
@@ -3133,7 +3134,6 @@ function renderWorkbench() {
   };
   applyRatio(ratio);
 
-  let dragging = false;
   let prevRatio = ratio;
   let activePointerId = null;
   const onWinPointerMove = (e) => {
@@ -3164,6 +3164,7 @@ function renderWorkbench() {
     }
     if (cancelled) applyRatio(prevRatio);
     else lsSet("khub_wb_ratio", String(ratio));
+    splitter.classList.remove("is-snapped");
   };
 
   splitter.addEventListener("pointerdown", (e) => {

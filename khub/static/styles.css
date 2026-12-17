@@ -478,7 +478,8 @@ html[data-sidebar-boot="collapsed"] .tax { display: none; }
 
 .cmdk {
   flex: 1;
-  max-width: 440px;
+  min-width: 240px;
+  max-width: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1352,9 +1353,11 @@ html[data-sidebar-boot="collapsed"] .tax { display: none; }
 html[data-density="compact"] .feed {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 html[data-density="compact"] .card {
+  width: 100%;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
@@ -1485,14 +1488,14 @@ html[data-density="compact"] .card-foot {
   width: 3px;
   background: var(--brand);
 }
-/* 磁吸分隔线：吸附到 50% 时的品牌蓝高光细线 */
+/* 磁吸分隔线：仅拖动吸附到 50% 时柔和轻亮，静止不刺眼 */
 .wb-split-handle.is-snapped::before,
 .wb-divider.is-snapped::before,
 .wb-split.is-snapped .wb-split-handle::before,
 .wb-split.is-snapped .wb-divider::before {
-  width: 3px;
-  background: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-ring), 0 0 14px color-mix(in srgb, var(--brand) 55%, transparent);
+  width: 2px;
+  background: color-mix(in srgb, var(--brand) 48%, transparent);
+  box-shadow: none;
 }
 .wb-split-handle.is-snapped::after,
 .wb-divider.is-snapped::after {
@@ -1500,12 +1503,20 @@ html[data-density="compact"] .card-foot {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 7px;
-  height: 28px;
+  width: 5px;
+  height: 22px;
   transform: translate(-50%, -50%);
   border-radius: var(--radius-pill);
-  background: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-ring);
+  background: color-mix(in srgb, var(--brand) 58%, transparent);
+  box-shadow: none;
+}
+@keyframes zhishu-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 28%, transparent); border-color: color-mix(in srgb, var(--brand) 38%, var(--border)); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 14%, transparent); border-color: color-mix(in srgb, var(--brand) 68%, var(--border)); }
+}
+#view-overview .view-head-actions .btn-breathe {
+  animation: zhishu-breathe 2.8s ease-in-out infinite;
+  color: var(--brand);
 }
 @media (hover: hover) and (pointer: fine) {
   .card-foot-ops { opacity: 0; transition: opacity var(--t-fast) var(--ease); }

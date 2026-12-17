@@ -496,6 +496,15 @@ def _execute_job(st: Store, job: dict):
             lt.join()
             if box["err"] is not None:
                 raise box["err"]
+            if box["ok"]:
+                health_map = {
+                    "login_x": ("x", "X 登录成功"),
+                    "login_fb": ("facebook", "Facebook 登录成功"),
+                    "login_xhs": ("xiaohongshu", "小红书扫码登录成功"),
+                    "login_zhihu": ("zhihu", "知乎扫码登录成功"),
+                }
+                hkey, hmsg = health_map[kind]
+                st.update_channel_health(hkey, "ok", hmsg)
             st.finish_job(jid, "done", result={"ok": box["ok"]})
         elif kind == "triage_refresh":
             res = _run_triage_refresh(get_triage_store(), payload, log=app_log)

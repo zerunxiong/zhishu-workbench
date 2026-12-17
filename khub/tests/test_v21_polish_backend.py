@@ -278,8 +278,13 @@ class PolishHttpApiTests(unittest.TestCase):
             self.assertIn(status["state"], {"connected", "expired", "disconnected"})
             self.assertIsInstance(status["logged_in"], bool)
             self.assertTrue(status["label"])
-        self.assertEqual(result["platform_status"]["x"]["state"], "connected")
+        # 仅存在空浏览器 Cookies 文件不应误判为已连接，需经显式登录态或健康检查确认
+        self.assertEqual(result["platform_status"]["x"]["state"], "disconnected")
         self.assertEqual(result["platform_status"]["douyin"]["state"], "disconnected")
+        server.get_store().update_channel_health("x", "ok", "X 登录成功")
+        code, result2 = self.request("/api/channels")
+        self.assertEqual(code, 200)
+        self.assertEqual(result2["platform_status"]["x"]["state"], "connected")
 
         for endpoint in ("/api/record?id=bilibili_polish", "/api/workbench/detail?id=bilibili_polish"):
             code, detail = self.request(endpoint)

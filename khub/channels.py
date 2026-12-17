@@ -145,51 +145,67 @@ def save_douyin_dm_rules(raw_rules: dict) -> dict:
 
 
 def _has_browser_session(root: Path) -> bool:
-    """只检查持久化 Cookie 文件，绝不启动浏览器或访问网络。"""
+    """只检查已知固定路径的持久化 Cookie 文件（禁止 rglob 递归扫缓存导致界面卡顿），绝不启动浏览器。"""
     try:
         if not root.is_dir():
             return False
-        checked = 0
-        for candidate in root.rglob("Cookies"):
-            checked += 1
-            if candidate.is_file() and candidate.stat().st_size > 0:
+        for rel in (
+            "msedge/Default/Network/Cookies",
+            "chrome/Default/Network/Cookies",
+            "chromium/Default/Network/Cookies",
+            "Default/Network/Cookies",
+            "Default/Cookies",
+        ):
+            p = root / rel
+            if p.is_file() and p.stat().st_size > 0:
                 return True
-            if checked >= 32:
-                break
     except (OSError, RuntimeError):
         return False
     return False
 
 
 def build_platform_statuses(settings: dict, health: dict) -> dict:
-    """六平台统一的 connected / expired / disconnected 实时非阻塞状态。"""
+    """六平台统一的 connected / expired / disconnected 实时非阻塞状态（杜绝空 Cookies 误判已登录）。"""
     s = settings or {}
     h = health or {}
     definitions = {
         "douyin": {
             "roots": [config.DATA_DIR / "browser", config.DATA_DIR / "browser_douyin"],
-            "health": ["douyin_collection", "douyin_like", "douyin_dm"], "cookie": "",
+            "health": ["douyin_collection", "douyin_like", "douyin_dm"],
+            "primary_health": ["douyin_collection", "douyin_like"],
+            "cookie": "",
         },
         "bilibili": {
-            "roots": [config.BILI_BROWSER_DIR], "health": ["bilibili_toview", "bilibili_favorites"],
+            "roots": [config.BILI_BROWSER_DIR],
+            "health": ["bilibili_toview", "bilibili_favorites"],
+            "primary_health": ["bilibili_toview", "bilibili_favorites"],
             "cookie": s.get("bilibili_cookie") or "",
         },
         "xiaohongshu": {
-            "roots": [config.SOCIAL_BROWSER_DIR], "health": ["xhs_favorites", "xiaohongshu"],
+            "roots": [config.SOCIAL_BROWSER_DIR],
+            "health": ["xhs_favorites", "xiaohongshu"],
+            "primary_health": ["xhs_favorites", "xiaohongshu"],
             "cookie": s.get("xiaohongshu_cookie") or "",
         },
         "zhihu": {
-            "roots": [config.ZHIHU_BROWSER_DIR], "health": ["zhihu_favorites", "zhihu"],
+            "roots": [config.ZHIHU_BROWSER_DIR],
+            "health": ["zhihu_favorites", "zhihu"],
+            "primary_health": ["zhihu_favorites", "zhihu"],
             "cookie": s.get("zhihu_cookie") or "",
         },
-        "x": {"roots": [config.X_BROWSER_DIR], "health": ["x", "x_bookmarks"], "cookie": ""},
-        "facebook": {"roots": [config.FB_BROWSER_DIR], "health": ["facebook", "fb_saved"], "cookie": ""},
+        "x": {"roots": [config.X_BROWSER_DIR], "health": ["x", "x_bookmarks"], "primary_health": ["x", "x_bookmarks"], "cookie": ""},
+        "facebook": {"roots": [config.FB_BROWSER_DIR], "health": ["facebook", "fb_saved"], "primary_health": ["facebook", "fb_saved"], "cookie": ""},
     }
     output = {}
     for platform, spec in definitions.items():
         states = [str((h.get(key) or {}).get("state") or "") for key in spec["health"]]
-        expired = any(state in ("login_required", "expired", "disconnected") for state in states)
-        logged_in = not expired and (bool(str(spec["cookie"]).strip()) or any(_has_browser_session(root) for root in spec["roots"]))
+        primary_states = [str((h.get(key) or {}).get("state") or "") for key in spec["primary_health"]]
+        has_ok = any(st_val == "ok" for st_val in primary_states) or any(st_val == "ok" for st_val in states)
+        # 只有核心通道全部过期/报错（且无健康 ok 通道）时才标为 expired，避免单条子通道误伤整平台
+        expired = (not has_ok) and any(st_val in ("login_required", "expired", "disconnected") for st_val in states)
+        has_cookie_str = bool(str(spec["cookie"]).strip())
+        # 严格规则：必须有明确的已验证健康态 ok 或显式 Cookie 才算 connected；绝不把未登录的空浏览器目录判成已登录！
+        logged_in = (not expired) and (has_ok or has_cookie_str)
         state = "expired" if expired else ("connected" if logged_in else "disconnected")
         output[platform] = {
             "logged_in": state == "connected",
