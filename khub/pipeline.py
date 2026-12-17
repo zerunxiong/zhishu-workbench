@@ -161,8 +161,101 @@ def would_skip(src: str, *, store: Store | None = None, force: bool = False) -> 
     return bool(old and old.status in SKIP_STATUS)
 
 
+_AESTHETIC_VIDEO_KEYWORDS = ("剪辑", "混剪", "amv", "风景", "摄影", "视觉", "踩点", "bgm")
+_AESTHETIC_TRANSCRIPT_MAX_CHARS = 60
+
+
+def _vault_assets_root() -> Path:
+    """解析永久素材根目录，同时兼容单测覆写 VAULT_ASSETS_DIR 或 VAULT_DIR。"""
+    default_assets = config.DATA_DIR / "vault" / "assets"
+    assets_dir = getattr(config, "VAULT_ASSETS_DIR", None)
+    if assets_dir is not None and Path(assets_dir) != default_assets:
+        return Path(assets_dir)
+    if getattr(config, "VAULT_DIR", None) is not None:
+        return Path(config.VAULT_DIR) / "assets"
+    return Path(assets_dir or default_assets)
+
+
+def should_keep_original_video(rec: Record, fr=None) -> bool:
+    """判定是否应将原视频永久留存至 vault/assets/<record_id>/video.mp4。
+
+    当以下任一条件成立时返回 True：
+    1. rec.extra.get("keep_original_video")（或 fr.extra）显式为 True；
+    2. media_type == "video" 且属于美学/剪辑类（genre == "cinema" 或标题/标签含
+       剪辑/混剪/AMV/风景/摄影/视觉/踩点/BGM）且文字稿极短（< 60 字）。
+    """
+    extra = rec.extra if isinstance(getattr(rec, "extra", None), dict) else {}
+    fr_extra = getattr(fr, "extra", None) if fr is not None else None
+    fr_extra = fr_extra if isinstance(fr_extra, dict) else {}
+
+    if extra.get("keep_original_video") is True or fr_extra.get("keep_original_video") is True:
+        return True
+
+    media_type = str(
+        getattr(rec, "media_type", "") or (getattr(fr, "media_type", "") if fr is not None else "")
+    ).strip().lower()
+    if media_type != "video":
+        return False
+
+    transcript = str(getattr(rec, "transcript", "") or "").strip()
+    if not transcript and fr is not None:
+        transcript = str(getattr(fr, "text", "") or "").strip()
+    if len(transcript) >= _AESTHETIC_TRANSCRIPT_MAX_CHARS:
+        return False
+
+    genre = str(
+        extra.get("content_genre")
+        or extra.get("genre")
+        or fr_extra.get("content_genre")
+        or fr_extra.get("genre")
+        or ""
+    ).strip().lower()
+    if genre == "cinema":
+        return True
+
+    tags: list[str] = []
+    for src_tags in (getattr(rec, "tags", None), extra.get("tags"), fr_extra.get("tags")):
+        if isinstance(src_tags, (list, tuple, set)):
+            tags.extend(str(t) for t in src_tags if t)
+    haystack = " ".join([
+        str(getattr(rec, "title", "") or ""),
+        str(extra.get("raw_title") or ""),
+        str(extra.get("raw_caption") or ""),
+        str(getattr(fr, "title", "") or "") if fr is not None else "",
+        " ".join(tags),
+    ]).casefold()
+    return any(kw in haystack for kw in _AESTHETIC_VIDEO_KEYWORDS)
+
+
+def _persist_original_video_if_needed(rec: Record, fr=None, *, log=print) -> bool:
+    """满足永久留存条件且原视频存在时，复制到 vault/assets/<record_id>/video.mp4。"""
+    if not should_keep_original_video(rec, fr):
+        return False
+    media_path = str(
+        getattr(rec, "media_path", "") or (getattr(fr, "media_path", "") if fr is not None else "")
+    ).strip()
+    if not media_path:
+        return False
+    src = Path(media_path)
+    if not src.is_file():
+        return False
+    try:
+        assets_root = _vault_assets_root()
+        folder = media_frames.safe_asset_dir(rec.record_id, assets_root=assets_root)
+        folder.mkdir(parents=True, exist_ok=True)
+        dst = folder / "video.mp4"
+        if not dst.exists():
+            shutil.copy2(src, dst)
+        rec.extra["keep_original_video"] = True
+        rec.extra["video_asset_path"] = f"assets/{folder.name}/video.mp4"
+        return True
+    except Exception as exc:
+        log(f"[khub] 永久留存原视频跳过：{exc}")
+        return False
+
+
 def cleanup_record_media(rec: Record, *, log=print):
-    """转写或 OCR 成功后自动清理临时下载的大体积音视频，保护用户磁盘（绝不删用户本地原文件）。"""
+    """转写或 OCR 成功后自动清理临时下载的大体积音视频，保护用户磁盘（绝不删用户本地原文件与永久留存视频）。"""
     if (rec.extra or {}).get("local_file"):
         return
     s = config.load_settings()
@@ -175,7 +268,12 @@ def cleanup_record_media(rec: Record, *, log=print):
     if rec.media_path:
         p = Path(rec.media_path)
         try:
-            if p.is_file() and config.MEDIA_DIR in p.resolve().parents:
+            resolved = p.resolve()
+            assets_root = _vault_assets_root().resolve()
+            media_root = Path(config.MEDIA_DIR).resolve()
+            if assets_root in resolved.parents or resolved == assets_root:
+                return
+            if p.is_file() and media_root in resolved.parents:
                 p.unlink()
                 rec.media_path = ""
         except Exception as e:
@@ -183,15 +281,19 @@ def cleanup_record_media(rec: Record, *, log=print):
 
 
 def purge_media_cache(keep_days: int = 0) -> dict:
-    """管家中心一键清理临时音视频缓存目录。"""
+    """管家中心一键清理临时音视频缓存目录（绝不触碰 vault/assets 永久留存视频）。"""
     if not config.MEDIA_DIR.exists():
         return {"deleted_files": 0, "freed_mb": 0.0}
+    assets_root = _vault_assets_root().resolve()
     cutoff = time.time() - (keep_days * 86400)
     deleted = 0
     freed = 0
     for f in list(config.MEDIA_DIR.rglob("*")):
         if f.is_file():
             try:
+                resolved = f.resolve()
+                if assets_root in resolved.parents or resolved == assets_root:
+                    continue
                 if keep_days <= 0 or f.stat().st_mtime < cutoff:
                     sz = f.stat().st_size
                     f.unlink()
@@ -333,7 +435,7 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
     rec.text_source = text_source or rec.status
 
     # 2) 先抽帧/存图并拼分镜，再脱水：画面证据绝不能晚于内容判断。
-    assets_root = config.VAULT_DIR / "assets"
+    assets_root = _vault_assets_root()
     mf_cfg = s.get("media_frames") or {}
     if mf_cfg.get("enabled", True) and rec.media_type == "video" and rec.media_path:
         mp = Path(rec.media_path)
@@ -435,6 +537,7 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
         rec.noise_reason = ""
 
     if rec.status == "failed" and not board:
+        _persist_original_video_if_needed(rec, fr=fr, log=log)
         store.upsert(rec, segs)
         return rec
 
@@ -466,7 +569,10 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
         {"author": rec.author, "container_name": (rec.extra or {}).get("container_name", "")},
     )
 
-    # 3) 转写/脱水成功后清理临时音视频缓存
+    # 2.9) 纯美学/无文案剪辑或显式标记视频永久留存原片（先持久化到 vault/assets，再清理 MEDIA_DIR 临时缓存）
+    _persist_original_video_if_needed(rec, fr=fr, log=log)
+
+    # 3) 转写/脱水成功后清理临时音视频缓存（绝不删永久留存的 vault/assets/<rid>/video.mp4）
     if rec.status in SKIP_STATUS:
         cleanup_record_media(rec, log=log)
 
