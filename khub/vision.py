@@ -15,12 +15,6 @@ from PIL import Image
 
 from . import asr, config
 
-WORKBUDDY_HY4_MODELS = frozenset({
-    "workbuddy/hy4flash",
-    "workbuddy/hy4std",
-    "workbuddy/hy4flash-free",
-})
-
 
 def _is_loopback_base_url(base_url: str) -> bool:
     try:
@@ -131,7 +125,7 @@ def analyze_storyboard(
     """上传一张分镜图做一次视觉请求；失败时只使用本地 OCR。
 
     ``force`` 供 BGM 歌词隔离后的强制读屏使用；本地回环网关允许无 Key，
-    workbuddy/hy4* 与其他 OpenAI 兼容模型名均原样透传。
+    任意 OpenAI 兼容自定义模型名均原样透传。
     """
     s = settings if settings is not None else config.load_settings()
     multimodal = s.get("multimodal") or {}
@@ -227,7 +221,7 @@ def probe_openai_compatible(
     http_post=None,
     timeout: float = 8.0,
 ) -> dict:
-    """以一次极短 chat/completions 请求检测 Workbuddy/OpenAI 兼容网关。"""
+    """以一次极短 chat/completions 请求检测标准 OpenAI 兼容网关。"""
     started = time.perf_counter()
     base_url = str(base_url or "").strip().rstrip("/")
     api_key = str(api_key or "").strip()

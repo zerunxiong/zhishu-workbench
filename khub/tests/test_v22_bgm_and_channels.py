@@ -170,7 +170,7 @@ class V221BgmAndChannelsTests(unittest.TestCase):
             "multimodal": {"vision_upload_enabled": False},
             "llm_api_key": "",
             "llm_base_url": "http://127.0.0.1:18901/v1",
-            "llm_model": "workbuddy/hy4flash",
+            "llm_model": "custom/vision-tutorial",
         }
         frame_call = {}
         vision_call = {}
@@ -219,7 +219,7 @@ class V221BgmAndChannelsTests(unittest.TestCase):
         self.assertEqual(frame_call["max_frames"], 9)
         self.assertTrue(vision_call["force"])
         self.assertIn("先创建目录", rec.extra["visual_screen_text"])
-        self.assertEqual(prompt["model"], "workbuddy/hy4flash")
+        self.assertEqual(prompt["model"], "custom/vision-tutorial")
         self.assertIn("本地知识库教程：先建目录", prompt["text"])
         self.assertIn("画面文字：先创建目录", prompt["text"])
         self.assertIn("旧版本先升级再导入", prompt["text"])
@@ -321,7 +321,7 @@ class V221BgmAndChannelsTests(unittest.TestCase):
             self.assertEqual(ingest.call_count, 1)
         self.assertEqual(server.get_triage_store().list_items(limit=20), [])
 
-    def test_ai_test_connection_hy4_and_secret_redaction(self):
+    def test_ai_test_connection_custom_model_and_secret_redaction(self):
         calls = []
 
         def fake_post(url, headers, payload, timeout=8.0):
@@ -332,31 +332,29 @@ class V221BgmAndChannelsTests(unittest.TestCase):
             code, connected = self._request("POST", "/api/ai/test_connection", {
                 "base_url": "http://127.0.0.1:18901/v1",
                 "api_key": "",
-                "model": "workbuddy/hy4std",
+                "model": "custom/chat-std",
             })
         self.assertEqual(code, 200, connected)
         self.assertTrue(connected["ok"])
         self.assertEqual(connected["status"], 200)
-        self.assertEqual(connected["model"], "workbuddy/hy4std")
+        self.assertEqual(connected["model"], "custom/chat-std")
         self.assertGreaterEqual(connected["latency_ms"], 0)
         self.assertEqual(calls[0][0], "http://127.0.0.1:18901/v1/chat/completions")
         self.assertEqual(calls[0][1], {})
-        self.assertEqual(calls[0][2]["model"], "workbuddy/hy4std")
+        self.assertEqual(calls[0][2]["model"], "custom/chat-std")
 
-        secret = "sk-hy4-secret-that-must-not-leak"
+        secret = "sk-custom-secret-that-must-not-leak"
         with patch.object(server.vision, "_post", side_effect=RuntimeError("gateway rejected " + secret)):
             code, failed = self._request("POST", "/api/ai/test_connection", {
                 "base_url": "http://127.0.0.1:18901/v1",
                 "api_key": secret,
-                "model": "workbuddy/hy4flash-free",
+                "model": "custom/chat-free",
             })
         self.assertEqual(code, 200, failed)
         self.assertFalse(failed["ok"])
         self.assertNotIn(secret, json.dumps(failed, ensure_ascii=False))
         self.assertNotIn("api_key", failed)
-        self.assertEqual(vision.WORKBUDDY_HY4_MODELS, {
-            "workbuddy/hy4flash", "workbuddy/hy4std", "workbuddy/hy4flash-free",
-        })
+        self.assertEqual(calls[0][2]["messages"][0]["role"], "user")
 
 
 if __name__ == "__main__":
