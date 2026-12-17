@@ -168,13 +168,78 @@ function fmtNum(n) {
   return Number(n).toLocaleString("zh-CN");
 }
 
-function cleanDisplayTitle(rawTitle, fallback) {
-  let t = String(rawTitle || "").replace(/[#@]\S+/g, "").replace(/\s+/g, " ").trim();
-  if (t.length > 42) {
-    const m = t.match(/^.{10,40}?[。！？!?\n]/);
-    t = m ? m[0].replace(/[。！？!?]$/, "") : t.slice(0, 40) + "…";
+function cleanDisplayTitle(rawTitleOrRec, fallback) {
+  let shortTitle = "";
+  let rawTitle = "";
+  let oneLiner = "";
+  if (isObj(rawTitleOrRec)) {
+    const ex = isObj(rawTitleOrRec.extra) ? rawTitleOrRec.extra : {};
+    shortTitle = String(rawTitleOrRec.short_title || ex.short_title || "").trim();
+    rawTitle = String(rawTitleOrRec.title || rawTitleOrRec.raw_caption || ex.raw_caption || "").trim();
+    oneLiner = String(rawTitleOrRec.tldr_one_liner || ex.tldr_one_liner || rawTitleOrRec.one_liner || "").trim();
+  } else {
+    rawTitle = String(rawTitleOrRec || "").trim();
+  }
+  const source = shortTitle || rawTitle;
+  const v21 = typeof window !== "undefined" ? window.ZhishuV21 : null;
+  if (v21 && typeof v21.cleanEditorialTitle === "function" && source) {
+    const cleaned = String(v21.cleanEditorialTitle(source, oneLiner) || "").trim();
+    if (cleaned) return cleaned;
+  }
+  let t = source
+    .replace(/[#＃][^\s#＃@＠,，。！？!?]+/g, " ")
+    .replace(/[@＠][^\s#＃@＠,，。！？!?]+/g, " ")
+    .replace(/【\s*】|\[\s*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t && oneLiner) {
+    t = oneLiner.replace(/[#＃@＠]\S+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  if (t.length > 36) {
+    const m = t.match(/^.{10,34}?[。！？!?\n]/);
+    t = m ? m[0].replace(/[。！？!?]$/, "") : t.slice(0, 34) + "…";
   }
   return t || fallback || "未命名记录";
+}
+
+async function openExternalUrl(rawUrl) {
+  const url = safeUrl(rawUrl);
+  if (!url) return false;
+  try {
+    const res = await api("/api/open_external", { body: { url }, timeout: 8000 });
+    if (res && res.ok !== false) return true;
+  } catch (_) { /* 桌面端接口不可用时自动回退浏览器打开 */ }
+  try {
+    window.open(url, "_blank", "noopener,noreferrer");
+  } catch (_) { /* 忽略 */ }
+  return false;
+}
+
+let externalLinkInterceptorWired = false;
+function initExternalLinkInterceptor() {
+  if (externalLinkInterceptorWired) return;
+  externalLinkInterceptorWired = true;
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented) return;
+    if (e.button !== 0 && e.button !== undefined) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const target = e.target && e.target.closest
+      ? e.target.closest('a[href^="http://"], a[href^="https://"]')
+      : null;
+    if (!target || target.hasAttribute("download")) return;
+    const url = safeUrl(target.getAttribute("href") || "");
+    if (!url) return;
+    try {
+      const parsed = new URL(url, window.location.href);
+      const isSameOrigin = parsed.origin === window.location.origin;
+      const explicitExternal = target.getAttribute("target") === "_blank"
+        || target.classList.contains("src-link")
+        || target.dataset.external === "1";
+      if (isSameOrigin && !explicitExternal) return;
+    } catch (_) { return; }
+    e.preventDefault();
+    openExternalUrl(url);
+  });
 }
 function slugId(prefix = "c") {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -463,7 +528,7 @@ function humanizeApiError(raw, status) {
   if (/urlerror|timed out|timeout|getaddrinfo|name or service not known|connection (refused|reset|aborted)|ssl|certificate|remote end closed|nodename/.test(low)) {
     return "网络连接失败：请检查网络、代理与服务地址后重试。";
   }
-  if (/arrearage|余额|insufficient|quota/.test(low)) return "AI 模型接口余额不足或额度已用尽，请到模型服务商处充值或更换 Key。";
+  if (/http error 402|payment required|arrearage|余额|insufficient|quota/.test(low)) return "AI 模型接口余额不足或额度已用尽，请到模型服务商处充值或更换 Key。";
   if (/database is locked|locked/.test(low)) return "数据库正忙，请等几秒再试。";
   if (/keyerror/.test(low)) return "提交的信息不完整，请补全必填项后重试。";
   if (/permissionerror/.test(low)) return "该操作没有权限执行。";
@@ -472,6 +537,8 @@ function humanizeApiError(raw, status) {
   if (/api key|llm|模型/.test(low)) return "AI 模型暂时无法调用，请检查「设置中心 → 通用与模型」里的 Key 与接口地址。";
   switch (status) {
     case 400: return "请求内容有误，请检查填写后重试。";
+    case 401: return "AI 模型凭证无效或已过期（401），请更换 API Key。";
+    case 402: return "AI 模型接口余额不足（402），请更换 API Key 或充值。";
     case 403: return "没有权限执行该操作。";
     case 404: return "没有找到相关内容，可能已被删除。";
     case 413: return "内容太大，请换一个更小的文件或分批提交。";
@@ -540,6 +607,8 @@ const store = {
   tools: { tab: "kanban", gtdTab: "inbox", gtdData: null, gtdCtx: "all", gtdEnergy: "all", gtdArea: "", clarify: null },
   onboardingChecked: false,
   gtdBadge: 0,
+  focusLlmKeyInput: false,
+  dmPicker: { open: false, loading: false, loaded: false, items: [], rules: {}, error: null },
   v21: {
     partitionRecords: [],
     activePlatform: "all",
@@ -565,23 +634,27 @@ function vocabName() { return (store.taxonomy && store.taxonomy.isolated_vocab) 
 
 /* ============================== 4. Toast / Dialog 组件 ============================== */
 function toast(message, opts = {}) {
-  const type = typeof opts === "string" ? opts : opts.type || "ok";
+  const rawType = typeof opts === "string" ? opts : opts.type || "ok";
+  const type = ["ok", "err", "warn", "info"].includes(rawType) ? rawType : "ok";
   const box = $("#toasts");
+  if (!box) return null;
   while (box.children.length >= 4) box.firstElementChild.remove();
-  const el = h("div", { class: `toast toast-${type}`, role: type === "err" ? "alert" : "status" },
-    icon(type === "err" ? "alert" : type === "info" ? "info" : "check", "ic ic-sm toast-ic"),
+  const icName = (type === "err" || type === "warn") ? "alert" : type === "info" ? "info" : "check";
+  const el = h("div", { class: `toast toast-${type} is-${type}`, role: type === "err" ? "alert" : "status" },
+    icon(icName, "ic ic-sm toast-ic"),
     h("span", { class: "toast-msg" }, message));
   const close = () => { el.classList.add("leaving"); setTimeout(() => el.remove(), 200); };
-  if (opts.action) {
+  if (opts && opts.action && opts.action.label && typeof opts.action.onClick === "function") {
     el.appendChild(h("button", { class: "toast-action", type: "button", onclick: () => { close(); opts.action.onClick(); } }, opts.action.label));
   }
   el.appendChild(h("button", { class: "toast-x", type: "button", "aria-label": "关闭提示", onclick: close }, icon("x", "ic ic-xs")));
   box.appendChild(el);
-  const ms = opts.duration || (type === "err" ? 8000 : opts.action ? 7000 : 3600);
+  const ms = (opts && opts.duration) || (type === "err" ? 8000 : (opts && opts.action) ? 7000 : 3600);
   setTimeout(close, ms);
   return el;
 }
 const toastOk = (m, o) => toast(m, { type: "ok", ...(o || {}) });
+const toastWarn = (m, o) => toast(m, { type: "warn", ...(o || {}) });
 const toastInfo = (m, o) => toast(m, { type: "info", ...(o || {}) });
 const undoState = { timer: null, action: null, node: null };
 function clearUndo({ keepAction = false } = {}) {
@@ -595,16 +668,18 @@ function consumeUndo() {
   clearUndo({ keepAction: true });
   if (fn) Promise.resolve(fn()).catch(toastError);
 }
-function offerUndo(message, action, seconds = 5) {
+function offerUndo(message, action, seconds = 5, opts = {}) {
   clearUndo();
   document.querySelectorAll(".toast-undo").forEach((el) => el.remove());
   undoState.action = action;
   const box = $("#toasts");
   if (!box) return;
+  const rawType = (opts && opts.type) || "warn";
+  const type = ["ok", "err", "warn", "info"].includes(rawType) ? rawType : "warn";
   let left = seconds;
   const countEl = h("span", { class: "toast-count num" }, `${left}s`);
-  const node = h("div", { class: "toast toast-undo", role: "status" },
-    icon("info", "ic ic-sm toast-ic"),
+  const node = h("div", { class: `toast toast-undo toast-${type} is-${type}`, role: "status" },
+    icon(type === "warn" ? "alert" : "info", "ic ic-sm toast-ic"),
     h("span", { class: "toast-msg" }, message),
     countEl,
     h("button", { class: "toast-action", type: "button", onclick: consumeUndo }, "撤销"),
@@ -624,6 +699,11 @@ async function toggleRecordRead(rec, nextRead, { onUpdate } = {}) {
   const prevRead = !!(rec.extra && rec.extra._is_read);
   if (prevRead === !!nextRead) return;
   rec.extra = Object.assign({}, rec.extra || {}, { _is_read: !!nextRead });
+  const domCard = $(`#feed .card[data-record-id="${CSS.escape(String(rec.record_id))}"]`);
+  if (domCard) {
+    domCard.classList.toggle("is-read", !!nextRead);
+    domCard.classList.toggle("is-unread", !nextRead);
+  }
   if (onUpdate) onUpdate();
   else renderFeed();
   try {
@@ -633,7 +713,7 @@ async function toggleRecordRead(rec, nextRead, { onUpdate } = {}) {
       if (onUpdate) onUpdate();
       else renderFeed();
       await api("/api/record/read", { body: { record_id: rec.record_id, is_read: prevRead } });
-    });
+    }, 5, { type: "info" });
   } catch (e) {
     rec.extra = Object.assign({}, rec.extra || {}, { _is_read: prevRead });
     if (onUpdate) onUpdate();
@@ -775,7 +855,7 @@ function initContextMenus() {
           { label: isRead ? "标为未读" : "标为已读", ic: isRead ? "eye-off" : "eye", run: () => toggleRecordRead(rec, !isRead) },
           { label: "调整分类归属", ic: "tag", run: () => assignRecordCategory(rec, () => { renderFeed(); renderHero(); }) },
           { label: rec.workbench_state === "archived" ? "移出归档（待深挖）" : "归档沉淀", ic: "archive", run: () => updateRecordWorkbenchState(rec, rec.workbench_state === "archived" ? "inbox" : "archived", { onUpdate: () => { renderFeed(); renderHero(); } }) },
-          { label: "剔除且不再收录", ic: "trash", run: () => blockRecordPermanent(rec) },
+          { label: "剔除且不再收录", ic: "ban", run: () => blockRecordPermanent(rec, { sourceEl: card }) },
         );
         if (origUrl) {
           items.push({ sep: true }, { label: "复制原文链接", ic: "copy", run: async () => { if (await copyText(origUrl)) toastOk("已复制原文链接"); } });
@@ -804,8 +884,48 @@ function initContextMenus() {
   });
 }
 
+function isLlmKeyOrQuotaError(e) {
+  if (!e) return false;
+  const status = Number(e.status || 0);
+  if (status === 401 || status === 402) return true;
+  const hay = `${e.raw || ""} ${e.message || ""} ${typeof e === "string" ? e : ""}`;
+  return /arrearage|余额不足|余额|欠费|insufficient|quota|billing|payment required|invalid.*api.?key|incorrect.*api.?key|api\s*key|unauthorized|\b401\b|\b402\b|更换\s*key|未配置.*key/i.test(hay);
+}
+
+function focusLlmKeyInputSoon() {
+  if (!store.focusLlmKeyInput) return;
+  const inp = $("#settings-llm-api-key");
+  if (!inp) return;
+  store.focusLlmKeyInput = false;
+  setTimeout(() => {
+    try {
+      inp.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "center" });
+      inp.focus();
+      if (typeof inp.select === "function") inp.select();
+    } catch (_) { /* 忽略 */ }
+  }, 60);
+}
+
+function jumpToLlmKeySettings() {
+  store.focusLlmKeyInput = true;
+  if (store.view === "settings" && setState.activePanel === "ai_routing" && setState.loaded) {
+    focusLlmKeyInputSoon();
+  } else {
+    go("settings", "ai_routing");
+  }
+}
+
 function toastError(e, retry) {
-  toast(errText(e), { type: "err", action: retry ? { label: "重试", onClick: retry } : undefined });
+  const msg = errText(e);
+  if (isLlmKeyOrQuotaError(e)) {
+    toast(msg, {
+      type: "err",
+      duration: 9000,
+      action: { label: "去换 Key", onClick: jumpToLlmKeySettings },
+    });
+    return;
+  }
+  toast(msg, { type: "err", action: retry ? { label: "重试", onClick: retry } : undefined });
 }
 
 /* 统一执行器：禁用按钮 + 忙碌态 + 错误统一人话提示 + 可选重试 */
@@ -1437,7 +1557,7 @@ function pickCategory({ title = "调整分类归属", category = "", subcategory
 async function assignRecordCategory(rec, afterFn) {
   const locked = rec.source === "codex-vocab" || rec.category === vocabName();
   const extra = rec.extra || {};
-  const picked = await pickCategory({ title: "调整分类归属", category: rec.category || "", subcategory: extra.subcategory || "", locked, note: `为「${cleanDisplayTitle(rec.title)}」选择新的归属。` });
+  const picked = await pickCategory({ title: "调整分类归属", category: rec.category || "", subcategory: extra.subcategory || "", locked, note: `为「${cleanDisplayTitle(rec)}」选择新的归属。` });
   if (!picked) return;
   try {
     await api("/api/record/category", { body: { record_id: rec.record_id, category: picked.category, subcategory: picked.subcategory } });
@@ -1519,7 +1639,7 @@ function isLlmUnconfigured() {
 
 function promptConfigureLlmOnDemand(sceneText = "启用实时 AI 脱水与深度思辨") {
   toastInfo(`当前处于免配置体验模式：填入大模型 API Key 后即可${sceneText}（支持智谱免费 Flash、DeepSeek 或本地 Ollama）。`, {
-    action: { label: "按需配置 Key", onClick: () => go("settings", "ai_routing") },
+    action: { label: "去换 Key", onClick: jumpToLlmKeySettings },
   });
 }
 
@@ -1745,7 +1865,7 @@ function renderHero() {
         onclick: () => go("workbench", rec.record_id),
       },
         brandChip(rec.platform, "xs"),
-        h("span", { class: "hero-pick-title" }, cleanDisplayTitle(rec.title)),
+        h("span", { class: "hero-pick-title" }, cleanDisplayTitle(rec)),
         rec.density_score ? h("span", { class: "pill pill-high num" }, `${rec.density_score}`) : null)))) : null);
 
   const tileWb = h("article", { class: "tile tile-m tile-active" },
@@ -1761,7 +1881,7 @@ function renderHero() {
         return h("button", { class: "wb-mini-item", type: "button", onclick: () => go("workbench", rec.record_id) },
           h("div", { class: "wb-mini-top" },
             brandChip(rec.platform, "xs"),
-            h("span", { class: "wb-mini-title" }, cleanDisplayTitle(rec.title)),
+            h("span", { class: "wb-mini-title" }, cleanDisplayTitle(rec)),
             h("span", { class: "muted num" }, pr.steps_total ? `${pr.steps_done}/${pr.steps_total}` : `${pr.deliverables || 0} 产出`)),
           h("div", { class: "prog-bar" }, h("span", { class: "prog-fill", style: { width: `${pct}%` } })));
       }))
@@ -1848,8 +1968,8 @@ function buildFeedCard(rec, idx) {
   const ent = isEntRecord(rec);
   const isDemo = isDemoRecord(rec);
   const origUrl = safeUrl(rec.source_url);
-  const title = cleanDisplayTitle(rec.title, rec.record_id);
-  const conclusion = rec.one_liner || rec.summary || "";
+  const title = cleanDisplayTitle(rec, rec.record_id);
+  const conclusion = rec.tldr_one_liner || (extra && extra.tldr_one_liner) || rec.one_liner || rec.summary || "";
   const points = (rec.key_points || []).slice(0, 2);
   const intentText = extractIntentString(rec);
   const dyBadge = douyinSubBadgeText(rec);
@@ -1861,7 +1981,7 @@ function buildFeedCard(rec, idx) {
     class: [
       "card",
       `tier-${tier}`,
-      isRead ? "is-read" : "",
+      isRead ? "is-read" : "is-unread",
       isActive ? "is-active" : "",
       isSelected ? "is-selected" : "",
       ent ? "is-ent" : "",
@@ -1913,8 +2033,8 @@ function buildFeedCard(rec, idx) {
     // 4. 高亮结论条（第二主角）
     conclusion ? h("div", { class: "card-quote" }, conclusion) : null,
 
-    // 5. 真实视频关键帧 / 永久图库条
-    assets.length ? h("div", { class: "kf-strip", role: "list", "aria-label": "关键帧与配图" },
+    // 5. 真实视频关键帧 / 永久图库网格（点击弹出灯箱）
+    assets.length ? h("div", { class: "kf-grid", role: "list", "aria-label": "关键帧与配图" },
       assets.slice(0, 6).map((a, ai) => h("button", {
         class: "kf-thumb",
         type: "button",
@@ -1933,7 +2053,7 @@ function buildFeedCard(rec, idx) {
       h("div", { class: "card-foot-main" },
         h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: () => go("workbench", rec.record_id) }, icon("workbench", "ic ic-xs"), "进入工作台"),
         origUrl && flds.original_link !== false
-          ? h("a", { class: "btn btn-sm btn-ghost", href: origUrl, target: "_blank", rel: "noopener noreferrer", title: "打开原始出处" }, icon("ext", "ic ic-xs"), "原链")
+          ? h("a", { class: "btn btn-sm btn-ghost src-link", href: origUrl, target: "_blank", rel: "noopener noreferrer", title: "在系统默认浏览器中打开原始出处" }, icon("ext", "ic ic-xs"), "原链")
           : null),
       h("div", { class: "card-foot-ops" },
         h("button", {
@@ -1975,11 +2095,12 @@ function buildFeedCard(rec, idx) {
           },
         }, icon("arrow-up", "ic ic-sm")) : null,
         h("button", {
-          class: "btn btn-xs btn-ghost btn-block-perm",
+          class: "icon-btn icon-btn-sm icon-ban-btn",
           type: "button",
-          title: "永久拉黑该条内容，后续同步不再重复收录（可在回收站恢复）",
-          onclick: () => blockRecordPermanent(rec),
-        }, "剔除且不再收录"),
+          title: "剔除且不再收录（永久屏蔽，5 秒内可撤销）",
+          "aria-label": "剔除且不再收录",
+          onclick: () => blockRecordPermanent(rec, { sourceEl: card }),
+        }, icon("ban", "ic ic-sm")),
         h("button", {
           class: "icon-btn icon-btn-sm danger",
           type: "button",
@@ -2099,7 +2220,7 @@ function renderNoiseDrawer() {
     h("div", { class: "noise-list" }, low.map((rec) => h("div", { class: "noise-row" },
       brandChip(rec.platform, "xs"),
       h("div", { class: "noise-main" },
-        h("div", { class: "noise-title" }, cleanDisplayTitle(rec.title)),
+        h("div", { class: "noise-title" }, cleanDisplayTitle(rec)),
         h("div", { class: "muted noise-reason" }, rec.noise_reason || `信息密度 ${rec.density_score || 0} 分`)),
       h("button", {
         class: "btn btn-xs btn-secondary",
@@ -2354,21 +2475,43 @@ function renderLightbox() {
   const f = lbState.frames[lbState.index];
   if (!f) return;
   const rec = lbState.rec || {};
-  $("#lb-title").textContent = `${cleanDisplayTitle(rec.title)} · 第 ${lbState.index + 1} / ${lbState.frames.length} 帧`;
+  const title = cleanDisplayTitle(rec);
+  $("#lb-title").textContent = `${title} · 第 ${lbState.index + 1} / ${lbState.frames.length} 帧`;
   const img = $("#lb-img");
   img.src = f.url;
-  img.alt = f.caption || `${cleanDisplayTitle(rec.title)} 画面 ${lbState.index + 1}`;
+  img.alt = f.caption || `${title} 画面 ${lbState.index + 1}`;
 
+  const tsUrl = buildTimestampUrl(rec.source_url, f.ts);
   const metas = [];
-  if (f.ts_label) metas.push(h("span", { class: "pill pill-brand num" }, `时间点 ${f.ts_label}`));
+  if (f.ts_label) {
+    if (tsUrl) {
+      metas.push(h("a", {
+        class: "pill pill-brand num src-link kf-lb-ts",
+        href: tsUrl,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        title: `点击从 ${f.ts_label} 打开原视频`,
+      }, `时间点 ${f.ts_label}`));
+    } else {
+      metas.push(h("button", {
+        class: "pill pill-brand num kf-lb-ts",
+        type: "button",
+        title: `定位时间点 ${f.ts_label}`,
+        onclick: () => {
+          const dlg = $("#dlg-lightbox");
+          if (dlg && dlg.open) dlg.close();
+          toastInfo(`当前关键帧时间点：${f.ts_label}`);
+        },
+      }, `时间点 ${f.ts_label}`));
+    }
+  }
   if (f.info_score != null) metas.push(h("span", { class: "chip num" }, `信息分 ${f.info_score.toFixed(1)}`));
   if (f.sharpness != null) metas.push(h("span", { class: "chip num" }, `清晰度 ${Math.round(f.sharpness)}`));
   if (f.caption) metas.push(h("span", { class: "muted" }, f.caption));
   mount($("#lb-meta"), metas.length ? metas : h("span", { class: "muted" }, f.filename || "本地永久图库"));
 
-  const tsUrl = buildTimestampUrl(rec.source_url, f.ts);
   mount($("#lb-links"),
-    tsUrl ? h("a", { class: "btn btn-sm btn-primary", href: tsUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), f.ts_label ? `从 ${f.ts_label} 打开原视频` : "打开原出处") : null,
+    tsUrl ? h("a", { class: "btn btn-sm btn-primary src-link", href: tsUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), f.ts_label ? `从 ${f.ts_label} 打开原视频` : "打开原出处") : null,
     tsUrl ? h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async () => { if (await copyText(tsUrl)) toastOk("已复制带时间点的链接"); } }, icon("copy", "ic ic-xs"), "复制链接") : null);
 
   $("#lb-prev").disabled = lbState.frames.length <= 1;
@@ -2378,16 +2521,20 @@ function renderLightbox() {
 function openLightbox(rec, index = 0) {
   const frames = recordAssets(rec);
   if (!frames.length) return;
+  const dlg = $("#dlg-lightbox");
+  if (!dlg) return;
+  dlg.classList.add("kf-lightbox");
   lbState.rec = rec;
   lbState.frames = frames;
   lbState.index = clamp(index, 0, frames.length - 1);
   renderLightbox();
-  openDialog($("#dlg-lightbox"));
+  openDialog(dlg);
 }
 
 function initLightbox() {
   const dlg = $("#dlg-lightbox");
   if (!dlg) return;
+  dlg.classList.add("kf-lightbox");
   $("#lb-close").addEventListener("click", () => dlg.close());
   $("#lb-prev").addEventListener("click", () => {
     if (lbState.frames.length <= 1) return;
@@ -2402,15 +2549,112 @@ function initLightbox() {
   dlg.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft") { e.preventDefault(); $("#lb-prev").click(); }
     else if (e.key === "ArrowRight") { e.preventDefault(); $("#lb-next").click(); }
+    else if (e.key === "Escape") { e.preventDefault(); dlg.close(); }
   });
 }
 
 /* ============================== 10. 落地工作台（5:5 AI 画布） ============================== */
+function syncWorkbenchBackAnchor(show) {
+  const head = $("#view-workbench .view-head");
+  if (!head) return;
+  const titleWrap = head.firstElementChild;
+  if (!titleWrap) return;
+  const h1 = $("h1", titleWrap);
+  let row = $("#wb-title-row", titleWrap);
+  if (!row && h1) {
+    row = h("div", { id: "wb-title-row", class: "wb-title-row", style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } });
+    titleWrap.insertBefore(row, h1);
+    row.appendChild(h1);
+  }
+  let btn = $("#wb-back-btn", titleWrap);
+  if (!show) {
+    if (btn) btn.hidden = true;
+    return;
+  }
+  if (!btn && row) {
+    btn = h("button", {
+      id: "wb-back-btn",
+      class: "btn btn-sm btn-ghost wb-back-anchor",
+      type: "button",
+      title: "返回工作台记录列表",
+      onclick: () => { store.wb.id = ""; store.wb.data = null; go("workbench"); },
+    }, icon("arrow-left", "ic ic-xs"), "切换记录");
+    row.appendChild(btn);
+  }
+  if (btn) btn.hidden = false;
+}
+
+function getSecretarySuggestions(rec, data) {
+  const ex = isObj(rec && rec.extra) ? rec.extra : {};
+  const rawList = (rec && rec.secretary_suggestions)
+    || ex.secretary_suggestions
+    || (data && data.secretary_suggestions);
+  if (Array.isArray(rawList) && rawList.length) {
+    const normalized = rawList
+      .map((item) => {
+        if (typeof item === "string") {
+          const text = item.trim();
+          return text ? { label: text, prompt: text } : null;
+        }
+        if (isObj(item)) {
+          const label = String(item.label || item.title || item.text || item.prompt || "").trim();
+          const prompt = String(item.prompt || item.question || item.text || label).trim();
+          return label ? { label, prompt } : null;
+        }
+        return null;
+      })
+      .filter(Boolean)
+      .slice(0, 4);
+    if (normalized.length) return normalized;
+  }
+
+  const hay = [
+    rec && rec.content_type,
+    rec && rec.category,
+    rec && rec.title,
+    rec && rec.short_title,
+    rec && rec.summary,
+    Array.isArray(rec && rec.tags) ? rec.tags.join(" ") : "",
+  ].filter(Boolean).join(" ").toLowerCase();
+
+  if (/(影视|电影|剧集|短剧|动漫|番剧|故事|剧情|剪辑|配乐|bgm|纪录片|解说|影评)/.test(hay)) {
+    return [
+      { label: "人性道理", prompt: "这段内容背后折射了什么人性道理或现实共鸣？" },
+      { label: "画面与 BGM", prompt: "拆解它的画面构图、剪辑节奏与 BGM 情绪设计。" },
+      { label: "值得收藏的细节", prompt: "有哪些容易错过、值得二刷或收藏的台词和细节？" },
+      { label: "同类推荐", prompt: "按相同气质推荐 2–3 部高分同类作品，并说明看点。" },
+    ];
+  }
+  if ((rec && rec.content_type === "tool_project") || /(github|开源|repo|项目|工具|框架|sdk|插件|cli|mcp|模型|软件|部署)/.test(hay)) {
+    return [
+      { label: "适不适合我", prompt: "这个工具/项目适不适合我日常使用？有哪些前提条件？" },
+      { label: "怎么最快试跑", prompt: "给我一套 5 分钟最小试跑步骤，尽量少踩坑。" },
+      { label: "风险与替代方案", prompt: "实际落地有哪些隐藏风险、依赖门槛，以及更稳妥的替代方案？" },
+      { label: "社区与长期维护", prompt: "帮我核实一下这个项目的维护活跃度和社区真实口碑。" },
+    ];
+  }
+  if ((rec && rec.content_type === "tutorial_method") || /(教程|实操|指南|步骤|怎么|方法|上手|攻略|清单|配置|sop)/.test(hay)) {
+    return [
+      { label: "10 分钟清单", prompt: "帮我浓缩成一份 10 分钟就能照着做完的极简清单。" },
+      { label: "最容易卡在哪", prompt: "新手照着操作最容易卡在哪一步？怎么提前规避？" },
+      { label: "精简提速版", prompt: "如果时间紧张，哪几步可以省掉而不影响核心效果？" },
+      { label: "前置准备", prompt: "开始前需要准备哪些工具、账号或环境？" },
+    ];
+  }
+  return [
+    { label: "三句话讲透", prompt: "用三句大白话讲清这条内容最核心的价值是什么。" },
+    { label: "对我有什么用", prompt: "结合实际工作和生活场景，这件事对我具体有什么用？" },
+    { label: "前提与边界", prompt: "它的观点成立需要什么前提？哪些场景下可能不适用？" },
+    { label: "立刻能做一步", prompt: "如果我现在就想行动，最值得先做的一小步是什么？" },
+  ];
+}
+
 async function loadWorkbench(recordId) {
   const rid = recordId || store.wb.id || "";
   if (!rid) {
     store.wb.id = "";
     store.wb.data = null;
+    syncWorkbenchBackAnchor(false);
     clear($("#wb-head-actions"));
     await renderWorkbenchPicker();
     return;
@@ -2419,6 +2663,7 @@ async function loadWorkbench(recordId) {
   store.wb.loading = true;
   store.wb.showSkeleton = false;
   store.wb.error = null;
+  syncWorkbenchBackAnchor(true);
   const skelTimer = setTimeout(() => {
     if (store.wb.loading && !store.wb.data) {
       store.wb.showSkeleton = true;
@@ -2474,7 +2719,7 @@ async function renderWorkbenchPicker() {
           h("span", { class: "muted" }, rec.category || UNCATEGORIZED),
           rec.workbench_state && rec.workbench_state !== "none" ? badge(WB_STATE_LABEL[rec.workbench_state], "wb") : null,
           h("span", { class: "pill pill-high num" }, `${rec.density_score || 0}`)),
-        h("strong", { class: "wb-pick-title" }, cleanDisplayTitle(rec.title)),
+        h("strong", { class: "wb-pick-title" }, cleanDisplayTitle(rec)),
         rec.one_liner ? h("p", { class: "wb-pick-sub" }, rec.one_liner) : null,
         h("div", { class: "wb-pick-foot muted num" },
           h("span", {}, `步骤 ${pr.steps_done || 0}/${pr.steps_total || 0}`),
@@ -2519,6 +2764,9 @@ function renderWorkbench() {
   const origUrl = safeUrl(rec.source_url);
   const note = (rec.extra && rec.extra.note) || {};
 
+  // 左侧主标题旁显眼锚点「← 切换记录」
+  syncWorkbenchBackAnchor(true);
+
   // 顶部操作栏
   const stateSel = h("select", {
     class: "select",
@@ -2528,16 +2776,7 @@ function renderWorkbench() {
     },
   }, Object.entries(WB_STATE_LABEL).map(([k, lbl]) => h("option", { value: k, selected: rec.workbench_state === k }, lbl)));
 
-  const resetSplitBtn = h("button", {
-    id: "wb-reset-split",
-    class: "btn btn-sm btn-ghost",
-    type: "button",
-    title: "重置左右分栏为 5:5（亦可双击分隔条）",
-  }, "恢复 5:5");
-
   mount(headAct,
-    h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: () => { store.wb.id = ""; go("workbench"); } }, icon("arrow-left", "ic ic-xs"), "切换记录"),
-    resetSplitBtn,
     stateSel,
     h("button", {
       class: "btn btn-sm btn-ghost",
@@ -2585,8 +2824,34 @@ function renderWorkbench() {
   const segs = rec.segments || [];
   const tq = (store.wb.transcriptQ || "").toLowerCase();
   const filteredSegs = tq ? segs.filter((s) => (s.text || "").toLowerCase().includes(tq)) : segs;
+  const displayTitle = cleanDisplayTitle(rec);
+  const tldrOneLiner = rec.tldr_one_liner || (rec.extra && rec.extra.tldr_one_liner) || rec.one_liner || "";
+  const rawCaption = rec.raw_caption || (rec.extra && rec.extra.raw_caption) || (rec.title && rec.title !== displayTitle ? rec.title : "");
 
   const curDeliv = delivs[clamp(store.wb.delivIdx, 0, Math.max(0, delivs.length - 1))] || null;
+
+  const removeFromWorkbench = async () => {
+    if (!rec.workbench_state || rec.workbench_state === "none") {
+      store.wb.id = "";
+      store.wb.data = null;
+      go("workbench");
+      toastInfo("已返回工作台记录列表");
+      return;
+    }
+    const ok = await updateRecordWorkbenchState(rec, "none", {
+      onUpdate: (st) => {
+        if (store.view === "workbench") {
+          if (st === "none") { store.wb.id = ""; store.wb.data = null; go("workbench"); }
+          else { go("workbench", rec.record_id); }
+        }
+      },
+    });
+    if (ok && store.view === "workbench" && store.wb.id === rec.record_id) {
+      store.wb.id = "";
+      store.wb.data = null;
+      go("workbench");
+    }
+  };
 
   const leftPane = h("div", { class: "wb-pane wb-left" },
     // 卡片 1：原内容摘要与媒体
@@ -2598,9 +2863,23 @@ function renderWorkbench() {
           h("span", { class: "card-crumb" }, breadcrumbText(rec))),
         h("div", { class: "card-prov-right" },
           h("span", { class: `pill pill-${rec.density_tier === "high" ? "high" : "med"} num` }, `密度 ${rec.density_score || 0}`),
-          origUrl ? h("a", { class: "btn btn-xs btn-ghost", href: origUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), "原出处") : null)),
-      h("h2", { class: "wb-title" }, cleanDisplayTitle(rec.title)),
-      rec.one_liner ? h("div", { class: "card-quote" }, rec.one_liner) : null,
+          origUrl ? h("a", { class: "btn btn-xs btn-ghost src-link", href: origUrl, target: "_blank", rel: "noopener noreferrer", title: "在系统默认浏览器中打开原出处" }, icon("ext", "ic ic-xs"), "原出处") : null,
+          h("button", {
+            class: "icon-btn icon-btn-xs icon-ban-btn",
+            type: "button",
+            title: "剔除且不再收录（永久屏蔽，5 秒内可撤销）",
+            "aria-label": "剔除且不再收录",
+            onclick: () => blockRecordPermanent(rec, { fromWorkbench: true }),
+          }, icon("ban", "ic ic-xs")),
+          h("button", {
+            class: "icon-btn icon-btn-xs wb-remove-btn",
+            type: "button",
+            title: "移出工作台（保留在知识库，5 秒内可撤销）",
+            "aria-label": "移出工作台",
+            onclick: removeFromWorkbench,
+          }, icon("archive", "ic ic-xs")))),
+      h("h2", { class: "wb-title" }, displayTitle),
+      tldrOneLiner ? h("div", { class: "card-quote" }, tldrOneLiner) : null,
       rec.summary ? h("p", { class: "wb-summary" }, rec.summary) : null,
       (rec.key_points || []).length ? h("div", { class: "wb-block" },
         h("h4", { class: "wb-sub" }, "核心要点"),
@@ -2610,25 +2889,39 @@ function renderWorkbench() {
         h("div", { class: "chip-row" }, note.tools.map((t) => h("span", { class: "chip", title: t.use || "" }, `${t.name || ""}${t.use ? " · " + t.use : ""}`)))) : null,
       assets.length ? h("div", { class: "wb-block" },
         h("h4", { class: "wb-sub" }, `关键画面与配图（${assets.length}）`),
-        h("div", { class: "kf-strip kf-strip-lg" }, assets.map((a, ai) => h("button", {
+        h("div", { class: "kf-grid kf-grid-lg", role: "list", "aria-label": "关键画面网格" }, assets.map((a, ai) => h("button", {
           class: "kf-thumb",
           type: "button",
+          role: "listitem",
+          title: a.ts_label ? `关键帧 ${a.ts_label}（点击灯箱查看大图）` : "点击灯箱查看大图",
           onclick: () => openLightbox(rec, ai),
         }, h("img", { src: a.url, alt: a.caption || `画面 ${ai + 1}`, loading: "lazy", decoding: "async" }), a.ts_label ? h("span", { class: "kf-ts num" }, a.ts_label) : null)))) : null,
-      (segs.length || rec.transcript) ? h("details", { class: "wb-transcript" },
+      (segs.length || rec.transcript || rawCaption || tldrOneLiner) ? h("details", { class: "wb-transcript" },
         h("summary", {}, icon("list", "ic ic-xs"), `原文 / 时间戳字稿（${fmtNum(rec.transcript_chars || (rec.transcript || "").length)} 字）`),
-        segs.length ? h("div", { class: "wb-trans-body" },
-          h("input", {
-            class: "input input-sm",
-            type: "search",
-            placeholder: "在字稿中检索关键词…",
-            value: store.wb.transcriptQ,
-            oninput: (e) => { store.wb.transcriptQ = e.target.value; renderWorkbench(); },
-          }),
-          h("div", { class: "seg-list" }, filteredSegs.slice(0, 200).map((s) => h("div", { class: "seg-row" },
-            h("span", { class: "seg-ts num" }, fmtSec(s.start)),
-            h("span", { class: "seg-txt" }, s.text)))))
-          : h("pre", { class: "wb-raw-text" }, rec.transcript || "")) : null),
+        h("div", { class: "wb-trans-body" },
+          tldrOneLiner ? h("div", { class: "wb-tldr-box" },
+            h("span", { class: "badge brand" }, "一句话导读"),
+            h("p", { class: "wb-tldr-text" }, tldrOneLiner)) : null,
+          rawCaption ? h("details", { class: "wb-raw-caption" },
+            h("summary", {}, "查看原平台完整文案"),
+            h("div", { class: "wb-raw-caption-body muted" }, rawCaption)) : null,
+          segs.length ? [
+            h("input", {
+              class: "input input-sm",
+              type: "search",
+              placeholder: "在字稿中检索关键词…",
+              value: store.wb.transcriptQ,
+              oninput: (e) => { store.wb.transcriptQ = e.target.value; renderWorkbench(); },
+            }),
+            h("div", { class: "seg-list" }, filteredSegs.slice(0, 200).map((s) => {
+              const segUrl = buildTimestampUrl(rec.source_url, s.start);
+              return h("div", { class: "seg-row" },
+                segUrl
+                  ? h("a", { class: "seg-ts num src-link", href: segUrl, target: "_blank", rel: "noopener noreferrer", title: `从 ${fmtSec(s.start)} 打开原视频` }, fmtSec(s.start))
+                  : h("span", { class: "seg-ts num" }, fmtSec(s.start)),
+                h("span", { class: "seg-txt" }, s.text));
+            })),
+          ] : (rec.transcript ? h("pre", { class: "wb-raw-text" }, rec.transcript) : null))) : null),
 
     // 卡片 2：可执行步骤清单
     h("section", { class: "panel" },
@@ -2690,7 +2983,7 @@ function renderWorkbench() {
             }))) : null) : null,
       ] : h("p", { class: "muted" }, "还没有生成交付物。在右侧选择一个 AI 落地动作即可产出结构化报告并自动保存至本地 Vault。")));
 
-  // 右栏：AI 落地执行 + 多轮思辨对话
+  // 右栏：AI 落地执行 + 知枢秘书
   const promptIn = h("input", { class: "input", placeholder: "可选补充指令（例如：重点对比本地部署成本 / 帮我拆成周末 2 小时清单）…", "aria-label": "AI 动作补充指令" });
   const execAction = async (kind, btn) => {
     if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("生成实时 AI 思辨报告与步骤"); return; }
@@ -2708,28 +3001,39 @@ function renderWorkbench() {
     }
   };
 
-  const chatInput = h("textarea", { class: "textarea wb-chat-in", rows: 2, placeholder: "围绕这条内容向 AI 追问、质疑观点，或要求结合你的场景给方案…（Ctrl+Enter 发送）" });
-  const webCheck = h("input", { type: "checkbox" });
+  const suggestions = getSecretarySuggestions(rec, data);
+  const chatInput = h("textarea", { class: "textarea wb-chat-in", rows: 2, placeholder: "直接问知枢秘书，或点上方快捷胶囊一键提问…（Ctrl+Enter 发送）" });
   const chatBox = h("div", { class: "chat-list" },
     chats.length
-      ? chats.map((m) => h("div", { class: `chat-msg chat-${m.role === "user" ? "user" : "ai"}` },
-        h("div", { class: "chat-head" },
-          h("strong", {}, m.role === "user" ? "你" : "知枢 AI 幕僚"),
-          h("span", { class: "muted num" }, fmtTime(m.created_at))),
-        m.role === "user" ? h("div", { class: "chat-plain" }, m.content) : renderMarkdown(m.content)))
-      : emptyState({ art: "workbench", compact: true, title: "开始一场高密度思辨", desc: "AI 已经读过这条内容的摘要、字稿与已生成的报告，你可以直接追问边界条件或要求举反例。" }));
+      ? chats.map((m) => {
+        const usedWeb = !!(m.used_web || (m.meta && m.meta.used_web));
+        return h("div", { class: `chat-msg chat-${m.role === "user" ? "user" : "ai"}` },
+          h("div", { class: "chat-head" },
+            h("strong", {}, m.role === "user" ? "你" : "知枢秘书"),
+            (m.role !== "user" && usedWeb)
+              ? h("span", { class: "badge badge-web-verified", title: "知枢秘书已自动联网交叉核实" }, "已自动联网核实")
+              : null,
+            h("span", { class: "muted num" }, fmtTime(m.created_at))),
+          m.role === "user" ? h("div", { class: "chat-plain" }, m.content) : renderMarkdown(m.content));
+      })
+      : emptyState({ art: "workbench", compact: true, title: "随时问知枢秘书", desc: "已通读这条内容的摘要、关键画面与原文字稿。点下方快捷建议一键提问，或直接说出你想了解的角度。" }));
 
-  const sendChat = async (btn) => {
-    const msg = chatInput.value.trim();
+  const sendChat = async (btn, overrideMsg = "") => {
+    const msg = String(overrideMsg || chatInput.value || "").trim();
     if (!msg) return;
-    if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("开展多轮 AI 思辨追问"); return; }
+    if (isLlmUnconfigured()) { promptConfigureLlmOnDemand("向知枢秘书发起追问"); return; }
     const res = await run(btn, () => api("/api/workbench/chat", {
-      body: { record_id: rec.record_id, message: msg, with_web: webCheck.checked },
+      body: { record_id: rec.record_id, message: msg },
       timeout: 150000,
     }));
     if (res && res.history) {
-      data.discussions = res.history;
-      chatInput.value = "";
+      const nextHist = res.history.slice();
+      if (res.used_web && nextHist.length) {
+        const lastAi = [...nextHist].reverse().find((x) => x && x.role !== "user");
+        if (lastAi && !lastAi.used_web) lastAi.used_web = true;
+      }
+      data.discussions = nextHist;
+      if (!overrideMsg) chatInput.value = "";
       renderWorkbench();
       const cl = $("#wb-root .chat-list");
       if (cl) cl.scrollTop = cl.scrollHeight;
@@ -2739,6 +3043,14 @@ function renderWorkbench() {
     if (!$("#wb-chat-send").disabled) sendChat($("#wb-chat-send"));
   });
 
+  const suggestionRow = h("div", { class: "secretary-suggestions chip-row", "aria-label": "知枢秘书快捷提问建议" },
+    suggestions.map((sg) => h("button", {
+      class: "chip chip-btn secretary-pill",
+      type: "button",
+      title: sg.prompt,
+      onclick: (e) => sendChat(e.currentTarget, sg.prompt),
+    }, icon("spark", "ic ic-xs"), sg.label)));
+
   const rightPane = h("div", { class: "wb-pane wb-right" },
     h("section", { class: "panel panel-ai" },
       h("div", { class: "panel-head" },
@@ -2747,7 +3059,7 @@ function renderWorkbench() {
       isLlmUnconfigured() ? h("div", { class: "notice notice-subtle wb-key-hint" },
         icon("key", "ic ic-xs notice-subtle-ic"),
         h("span", { class: "notice-msg" }, "当前为免配置体验模式：左侧已预置可打勾步骤与 5:5 报告；按需填入 API Key 后即可对任意内容发起实时 AI 核查。"),
-        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => go("settings", "ai_routing") }, "配置 Key")) : null,
+        h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: jumpToLlmKeySettings }, "配置 Key")) : null,
       h("div", { class: "action-grid" }, ACTION_KINDS.map((a) => h("button", {
         class: "act-card" + (a.group === "deep" ? " act-deep" : ""),
         type: "button",
@@ -2759,24 +3071,25 @@ function renderWorkbench() {
       promptIn,
       related.length ? h("div", { class: "wb-related" },
         h("span", { class: "muted" }, "关联馆藏："),
-        related.map((r) => h("button", { class: "chip chip-btn", type: "button", onclick: () => go("workbench", r.record_id) }, cleanDisplayTitle(r.title)))) : null),
+        related.map((r) => h("button", { class: "chip chip-btn", type: "button", onclick: () => go("workbench", r.record_id) }, cleanDisplayTitle(r)))) : null),
 
-    h("section", { class: "panel panel-chat" },
+    h("section", { class: "panel panel-chat panel-secretary" },
       h("div", { class: "panel-head" },
-        h("h3", {}, icon("send", "ic ic-sm"), "多轮思辨对话"),
-        h("span", { class: "muted num" }, `${chats.length} 条记录`)),
+        h("h3", {}, icon("spark", "ic ic-sm"), "知枢秘书"),
+        h("span", { class: "muted num" }, `${chats.length} 条对话`)),
       chatBox,
+      suggestionRow,
       h("div", { class: "chat-compose" },
         chatInput,
         h("div", { class: "chat-bar" },
-          h("label", { class: "check" }, webCheck, h("span", {}, "强制联网查证")),
+          h("span", { class: "muted" }, "需要最新信息时将自动联网核实"),
           h("button", { id: "wb-chat-send", class: "btn btn-sm btn-primary", type: "button", onclick: (e) => sendChat(e.currentTarget) }, icon("send", "ic ic-xs"), "发送")))));
 
   const splitter = h("div", {
-    class: "wb-divider",
+    class: "wb-divider wb-split-handle",
     role: "separator",
     tabindex: "0",
-    title: "左右拖拽调整比例；双击或按 Enter 恢复 5:5",
+    title: "左右拖拽调整比例（48%–52% 自动磁吸 50%）；双击或按 Enter 居中 50%",
     "aria-label": "调整阅读与执行栏宽度",
     "aria-orientation": "vertical",
     "aria-valuemin": "0",
@@ -2791,12 +3104,19 @@ function renderWorkbench() {
   const applyRatio = (value, { persist = false } = {}) => {
     const v = Number(value);
     let next = Number.isFinite(v) ? v : 50;
+    let snapped = false;
     if (next <= 18) next = 0;
     else if (next >= 82) next = 100;
-    else next = Math.round(clamp(next, 18, 82));
+    else if (next >= 48 && next <= 52) {
+      next = 50;
+      snapped = true;
+    } else {
+      next = Math.round(clamp(next, 18, 82));
+    }
     ratio = next;
     splitEl.classList.toggle("wb-collapse-left", ratio === 0);
     splitEl.classList.toggle("wb-collapse-right", ratio === 100);
+    splitter.classList.toggle("is-snapped", snapped);
     if (ratio > 0 && ratio < 100) {
       splitEl.style.setProperty("--wb-left-fr", `${ratio}fr`);
       splitEl.style.setProperty("--wb-right-fr", `${100 - ratio}fr`);
@@ -2806,8 +3126,6 @@ function renderWorkbench() {
     if (persist) lsSet("khub_wb_ratio", String(ratio));
   };
   applyRatio(ratio);
-
-  resetSplitBtn.addEventListener("click", () => applyRatio(50, { persist: true }));
 
   let dragging = false;
   let prevRatio = ratio;
@@ -3368,7 +3686,7 @@ function renderTriage() {
           previewItem.status === "ignored"
             ? h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => setTriageStatus([previewItem.item_key], "pending", e.currentTarget) }, "恢复待分拣")
             : null,
-          prevUrl ? h("a", { class: "btn btn-sm btn-ghost", href: prevUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), "打开原链") : null),
+          prevUrl ? h("a", { class: "btn btn-sm btn-ghost src-link", href: prevUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), "打开原链") : null),
       ] : h("p", { class: "muted" }, "在中间列表点击任意一条，即可在这里预览原文与操作。")));
 
   mount(root, h("div", { class: "triage-grid" }, colLeft, colMid, colRight));
@@ -3668,7 +3986,7 @@ async function renderKanban(root) {
                 brandChip(rec.platform, "xs"),
                 h("span", { class: "muted" }, rec.category || UNCATEGORIZED),
                 h("span", { class: "pill pill-high num" }, `${rec.density_score || 0}`)),
-              h("button", { class: "kb-card-title", type: "button", onclick: () => go("workbench", rec.record_id) }, cleanDisplayTitle(rec.title)),
+              h("button", { class: "kb-card-title", type: "button", onclick: () => go("workbench", rec.record_id) }, cleanDisplayTitle(rec)),
               rec.one_liner ? h("p", { class: "kb-card-sub" }, rec.one_liner) : null,
               pr.steps_total > 0 ? h("div", { class: "kb-prog" },
                 h("div", { class: "prog-bar" }, h("span", { class: "prog-fill", style: { width: `${pct}%` } })),
@@ -3738,7 +4056,7 @@ async function renderTopics(root) {
       h("div", { class: "panel-head" }, h("h3", {}, `跨界视野精选（${gems.length}）`), h("span", { class: "muted" }, "打破信息茧房的高密跨领域卡片")),
       h("div", { class: "gem-grid" }, gems.slice(0, 8).map((rec) => h("button", { class: "wb-pick-card", type: "button", onclick: () => go("workbench", rec.record_id) },
         h("div", { class: "wb-pick-top" }, brandChip(rec.platform, "xs"), h("span", { class: "muted" }, rec.category || UNCATEGORIZED), h("span", { class: "pill pill-ai num" }, `${rec.density_score}`)),
-        h("strong", { class: "wb-pick-title" }, cleanDisplayTitle(rec.title)),
+        h("strong", { class: "wb-pick-title" }, cleanDisplayTitle(rec)),
         rec.one_liner ? h("p", { class: "wb-pick-sub" }, rec.one_liner) : null)))) : null,
 
     reports.length ? h("section", { class: "panel" },
@@ -4070,7 +4388,224 @@ async function renderXianyu(root) {
     })) : emptyState({ art: "tasks", compact: true, title: "暂无闲鱼好价监控", desc: "创建你想蹲守的二手数码/设备预算条件，命中后会自动提醒。", action: { label: "新建第一个监控", icon: "plus", onClick: addWatch } })));
 }
 
-/* ---- 13.5 渠道授权与后台队列 ---- */
+/* ---- 13.5 渠道授权、抖音私信勾选器与后台队列 ---- */
+const PLAT_CONNECT_DEFS = [
+  { key: "douyin", name: "抖音", desc: "同步收藏夹、分享给自己的视频与图文" },
+  { key: "bilibili", name: "B站", desc: "同步收藏夹与稍后再看，优先秒提 CC 字幕" },
+  { key: "xiaohongshu", name: "小红书", desc: "同步收藏笔记与图文干货，支持分拣台预览" },
+  { key: "zhihu", name: "知乎", desc: "同步知乎收藏夹与长文回答" },
+  { key: "x", name: "X", desc: "同步 X (Twitter) 书签与推文串" },
+  { key: "facebook", name: "Facebook", desc: "同步 Facebook 收藏贴文与视频" },
+];
+
+const DM_RULE_OPTIONS = [
+  { key: "auto", label: "长期自动拉取" },
+  { key: "manual", label: "仅手动" },
+  { key: "ignore", label: "永久忽略" },
+];
+
+function normalizeDmRule(raw) {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "auto" || v === "always" || v === "whitelist") return "auto";
+  if (v === "ignore" || v === "ignored" || v === "block" || v === "blocked" || v === "blacklist") return "ignore";
+  return "manual";
+}
+
+function resolvePlatformState(platKey, st) {
+  const s = isObj(st) ? st : {};
+  const worker = (store.summary && store.summary.worker) || {};
+  const taskStr = String(worker.current_task || "").toLowerCase();
+  const isSyncing = Boolean(s.syncing || String(s.state || "").toLowerCase() === "syncing"
+    || (worker.busy && taskStr.includes(String(platKey || "").toLowerCase())));
+  if (isSyncing) {
+    return { state: "syncing", cls: "is-syncing", label: s.label || "同步中…", badgeCls: "brand" };
+  }
+  const rawState = String(s.state || s.status || "").toLowerCase();
+  if (s.logged_in || rawState === "connected" || rawState === "ok") {
+    return { state: "connected", cls: "is-connected", label: s.label || "已连接", badgeCls: "ok" };
+  }
+  if (s.expired || rawState === "expired" || (s.needs_login && /过期|失效|expired|重登|重新/.test(String(s.label || "")))) {
+    return { state: "expired", cls: "is-expired", label: s.label || "登录已过期", badgeCls: "warn" };
+  }
+  return { state: "disconnected", cls: "is-disconnected", label: s.label || "待连接", badgeCls: "" };
+}
+
+function buildPlatformConnectButton(plat, stInfo, onLogin, { size = "sm", includeName = true } = {}) {
+  const sz = size === "xs" ? "btn-xs" : "btn-sm";
+  if (stInfo.state === "syncing") {
+    return h("button", { class: `btn ${sz} btn-secondary`, type: "button", disabled: true }, spinner("同步中…"));
+  }
+  if (stInfo.state === "connected") {
+    const idleText = "✓ 已连接";
+    const hoverText = "重新扫码";
+    const btn = h("button", {
+      class: `btn ${sz} btn-connected`,
+      type: "button",
+      title: `已连接 ${plat.name}（点击重新扫码授权）`,
+      dataset: { idleLabel: idleText, hoverLabel: hoverText },
+      onmouseenter: (e) => { e.currentTarget.textContent = hoverText; },
+      onmouseleave: (e) => { e.currentTarget.textContent = idleText; },
+      onfocus: (e) => { e.currentTarget.textContent = hoverText; },
+      onblur: (e) => { e.currentTarget.textContent = idleText; },
+      onclick: (e) => onLogin(plat.key, plat.name, e.currentTarget),
+    }, idleText);
+    return btn;
+  }
+  if (stInfo.state === "expired") {
+    return h("button", {
+      class: `btn ${sz} btn-warn`,
+      type: "button",
+      title: `${plat.name} 登录态已过期，点击扫码续期`,
+      onclick: (e) => onLogin(plat.key, plat.name, e.currentTarget),
+    }, includeName ? `续期 ${plat.name}` : "立即续期");
+  }
+  return h("button", {
+    class: `btn ${sz} btn-primary`,
+    type: "button",
+    onclick: (e) => onLogin(plat.key, plat.name, e.currentTarget),
+  }, includeName ? `扫码连接${plat.name}` : "扫码连接");
+}
+
+async function loadDmConversations({ force = false } = {}) {
+  const dp = store.dmPicker;
+  if (dp.loading) return;
+  if (dp.loaded && !force) return;
+  dp.loading = true;
+  dp.error = null;
+  try {
+    const res = await api("/api/channels/dm_conversations");
+    const rawItems = (res && (res.conversations || res.items)) || [];
+    const ruleMap = isObj(res && res.rules) ? Object.assign({}, res.rules) : {};
+    const items = rawItems.map((it) => {
+      if (typeof it === "string") {
+        return { contact: it, rule: normalizeDmRule(ruleMap[it]), count: 0, preview: "" };
+      }
+      const contact = String(it.contact || it.name || it.peer_name || it.title || it.id || "").trim();
+      const rule = normalizeDmRule(it.rule || it.mode || it.policy || ruleMap[contact]);
+      if (contact) ruleMap[contact] = rule;
+      return {
+        contact,
+        rule,
+        count: Number(it.count ?? it.message_count ?? it.item_count ?? 0) || 0,
+        preview: String(it.preview || it.last_message || it.subtitle || "").trim(),
+        updated_at: it.updated_at || it.last_time || "",
+      };
+    }).filter((x) => x.contact);
+    // 把仅有规则但暂无最近会话的联系人也一并展示，方便随时修改
+    Object.entries(ruleMap).forEach(([name, rule]) => {
+      if (name && !items.some((x) => x.contact === name)) {
+        items.push({ contact: name, rule: normalizeDmRule(rule), count: 0, preview: "" });
+      }
+    });
+    dp.items = items;
+    dp.rules = ruleMap;
+    dp.loaded = true;
+  } catch (e) {
+    dp.error = e;
+  } finally {
+    dp.loading = false;
+  }
+}
+
+async function saveDmContactRule(contact, nextRule, onRedraw) {
+  const name = String(contact || "").trim();
+  if (!name) return;
+  const dp = store.dmPicker;
+  const rule = normalizeDmRule(nextRule);
+  const prevRule = dp.rules[name];
+  dp.rules[name] = rule;
+  const hit = dp.items.find((x) => x.contact === name);
+  if (hit) hit.rule = rule;
+  else dp.items.unshift({ contact: name, rule, count: 0, preview: "" });
+  if (onRedraw) onRedraw();
+  try {
+    await api("/api/channels/dm_rules", {
+      body: { contact: name, rule, mode: rule, rules: dp.rules },
+    });
+    const lbl = (DM_RULE_OPTIONS.find((o) => o.key === rule) || {}).label || rule;
+    toastOk(`已将「${name}」设为「${lbl}」`);
+  } catch (e) {
+    if (prevRule === undefined) delete dp.rules[name];
+    else dp.rules[name] = prevRule;
+    if (hit) hit.rule = prevRule || "manual";
+    if (onRedraw) onRedraw();
+    toastError(e);
+  }
+}
+
+function buildDouyinDmPicker(onRedraw) {
+  const dp = store.dmPicker;
+  const manualIn = h("input", {
+    class: "input input-sm",
+    placeholder: "手动输入私信联系人昵称（如：文件传输助手 / 师兄）…",
+    "aria-label": "手动添加私信联系人",
+  });
+  const addForm = h("form", {
+    class: "inline-form dm-picker-add",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const name = manualIn.value.trim();
+      if (!name) return;
+      manualIn.value = "";
+      await saveDmContactRule(name, "auto", onRedraw);
+    },
+  }, manualIn, h("button", { class: "btn btn-xs btn-secondary", type: "submit" }, "加入长期自动拉取"));
+
+  let body = null;
+  if (dp.open) {
+    if (dp.loading) {
+      body = h("div", { class: "dm-picker-body muted" }, spinner("正在拉取抖音私信会话列表…"));
+    } else if (dp.error) {
+      body = h("div", { class: "dm-picker-body" },
+        h("p", { class: "muted" }, errText(dp.error)),
+        h("button", {
+          class: "btn btn-xs btn-ghost",
+          type: "button",
+          onclick: async () => { await loadDmConversations({ force: true }); onRedraw(); },
+        }, "重试拉取"),
+        addForm);
+    } else {
+      body = h("div", { class: "dm-picker-body" },
+        h("div", { class: "dm-picker-toolbar" },
+          h("span", { class: "muted num" }, dp.items.length ? `共 ${dp.items.length} 个私信联系人，点击右侧一键切换拉取策略` : "暂未发现近期私信会话，请先扫码连接抖音或下方手动添加联系人"),
+          h("button", {
+            class: "btn btn-xs btn-ghost",
+            type: "button",
+            onclick: async () => { await loadDmConversations({ force: true }); onRedraw(); },
+          }, icon("refresh", "ic ic-xs"), "刷新联系人")),
+        dp.items.length ? h("div", { class: "dm-contact-list" }, dp.items.map((item) => h("div", { class: `dm-contact-row dm-rule-${item.rule}` },
+          h("div", { class: "dm-contact-info" },
+            h("strong", { class: "dm-contact-name" }, item.contact),
+            item.count > 0 ? h("span", { class: "muted num" }, `${item.count} 条分享`) : null,
+            item.preview ? h("span", { class: "muted dm-contact-prev" }, item.preview) : null),
+          h("div", { class: "dm-rule-seg seg", role: "group", "aria-label": `${item.contact} 拉取规则` },
+            DM_RULE_OPTIONS.map((opt) => h("button", {
+              class: "btn btn-xs " + (item.rule === opt.key ? (opt.key === "auto" ? "btn-primary" : opt.key === "ignore" ? "btn-warn" : "btn-secondary") : "btn-ghost"),
+              type: "button",
+              "aria-pressed": String(item.rule === opt.key),
+              onclick: () => saveDmContactRule(item.contact, opt.key, onRedraw),
+            }, opt.label)))))) : null,
+        addForm);
+    }
+  }
+
+  return h("div", { class: "dm-picker" + (dp.open ? " is-open" : "") },
+    h("button", {
+      class: "btn btn-xs btn-secondary dm-picker-toggle",
+      type: "button",
+      "aria-expanded": String(dp.open),
+      onclick: async () => {
+        dp.open = !dp.open;
+        onRedraw();
+        if (dp.open && !dp.loaded) {
+          await loadDmConversations({ force: true });
+          onRedraw();
+        }
+      },
+    }, icon(dp.open ? "chevron-down" : "chevron-right", "ic ic-xs"), "选择私信联系人", dp.loaded && dp.items.length ? h("span", { class: "muted num" }, `（${dp.items.length}）`) : null),
+    body);
+}
+
 async function renderChannels(root) {
   const [chRes, jobRes] = await Promise.all([api("/api/channels"), api("/api/jobs")]);
   const chList = chRes.channels || [];
@@ -4091,89 +4626,89 @@ async function renderChannels(root) {
     if (r) toastInfo(r.message || `正在打开 ${name} 登录窗口，请在弹出的浏览器里扫码。`);
   };
 
-  const plats = [
-    { key: "douyin", name: "抖音", st: ps.douyin },
-    { key: "bilibili", name: "B站", st: ps.bilibili },
-    { key: "xiaohongshu", name: "小红书" },
-    { key: "zhihu", name: "知乎" },
-    { key: "x", name: "X" },
-    { key: "facebook", name: "Facebook" },
-  ];
+  const drawChannels = () => {
+    mount(root, h("div", { class: "tools-stack" },
+      // 顶部统计与运维快捷操作
+      h("div", { class: "bento bento-compact" },
+        h("article", { class: "tile tile-m" },
+          h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地空间与局域网"), h("span", { class: "muted num" }, `Vault ${stats.vault_mb || 0} MB · 缓存 ${stats.media_mb || 0} MB`)),
+          h("div", { class: "ch-stat-live", id: "ch-live-status" }, (store.summary && store.summary.worker && store.summary.worker.busy) ? store.summary.worker.current_task : "后台队列空闲待命"),
+          lanUrl ? h("div", { class: "muted num" }, `局域网手机访问：${lanUrl}`) : h("div", { class: "muted" }, "未开启局域网访问，当前仅本机可用"),
+          h("div", { class: "muted" }, chRes.wewe_rss_alive ? "公众号 wewe-rss (:4000) 运行中" : "公众号 wewe-rss (:4000) 未检测到（单篇链接仍可正常粘贴收录）")),
+        h("article", { class: "tile tile-l" },
+          h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地维护与服务控制")),
+          h("div", { class: "btn-row" },
+            h("button", { class: "btn btn-sm btn-primary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已提交全渠道静默同步任务" }) }, icon("refresh", "ic ic-xs"), "立即同步全部渠道"),
+            h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backfill", { body: { limit: 15 } }), { ok: "已提交批量 AI 脱水补齐任务（15 条）" }) }, icon("spark", "ic ic-xs"), "补齐存量脱水"),
+            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backup", { body: {} }), { ok: (r) => `备份已保存：${r.backup_path || ""}` }) }, icon("download", "ic ic-xs"), "备份数据库"),
+            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async (e) => {
+              const ok = await confirmDialog({ title: "清理媒体临时缓存？", message: "会清理已完成转写的音视频缓存文件，不会删除永久关键帧与 Markdown 笔记。", confirmLabel: "立即清理" });
+              if (!ok) return;
+              await run(e.currentTarget, () => api("/api/maintenance/purge_media", { body: { keep_days: 0 } }), { ok: "媒体临时缓存已清理" });
+              pollSummary();
+            } }, icon("trash", "ic ic-xs"), "清媒体缓存"),
+            h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/open_local", { body: {} }), { ok: "已打开本地知识库文件夹" }) }, icon("folder", "ic ic-xs"), "打开本地目录"),
+            h("button", { class: "btn btn-sm btn-ghost danger", type: "button", onclick: async () => {
+              const ok = await confirmDialog({ title: "安全关闭知枢后台服务？", message: "后台进程会保存当前状态并退出，关闭后需重新启动桌面程序才能继续使用。", confirmLabel: "确认关闭", danger: true });
+              if (!ok) return;
+              try { await api("/api/shutdown", { body: {} }); $("#overlay-down").hidden = false; } catch (_) { $("#overlay-down").hidden = false; }
+            } }, icon("power", "ic ic-xs"), "安全关闭服务")))),
 
-  mount(root, h("div", { class: "tools-stack" },
-    // 顶部统计与运维快捷操作
-    h("div", { class: "bento bento-compact" },
-      h("article", { class: "tile tile-m" },
-        h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地空间与局域网"), h("span", { class: "muted num" }, `Vault ${stats.vault_mb || 0} MB · 缓存 ${stats.media_mb || 0} MB`)),
-        h("div", { class: "ch-stat-live", id: "ch-live-status" }, (store.summary && store.summary.worker && store.summary.worker.busy) ? store.summary.worker.current_task : "后台队列空闲待命"),
-        lanUrl ? h("div", { class: "muted num" }, `局域网手机访问：${lanUrl}`) : h("div", { class: "muted" }, "未开启局域网访问，当前仅本机可用"),
-        h("div", { class: "muted" }, chRes.wewe_rss_alive ? "公众号 wewe-rss (:4000) 运行中" : "公众号 wewe-rss (:4000) 未检测到（单篇链接仍可正常粘贴收录）")),
-      h("article", { class: "tile tile-l" },
-        h("div", { class: "tile-head" }, h("span", { class: "tile-eyebrow" }, "本地维护与服务控制")),
-        h("div", { class: "btn-row" },
-          h("button", { class: "btn btn-sm btn-primary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已提交全渠道静默同步任务" }) }, icon("refresh", "ic ic-xs"), "立即同步全部渠道"),
-          h("button", { class: "btn btn-sm btn-secondary", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backfill", { body: { limit: 15 } }), { ok: "已提交批量 AI 脱水补齐任务（15 条）" }) }, icon("spark", "ic ic-xs"), "补齐存量脱水"),
-          h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/maintenance/backup", { body: {} }), { ok: (r) => `备份已保存：${r.backup_path || ""}` }) }, icon("download", "ic ic-xs"), "备份数据库"),
-          h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async (e) => {
-            const ok = await confirmDialog({ title: "清理媒体临时缓存？", message: "会清理已完成转写的音视频缓存文件，不会删除永久关键帧与 Markdown 笔记。", confirmLabel: "立即清理" });
-            if (!ok) return;
-            await run(e.currentTarget, () => api("/api/maintenance/purge_media", { body: { keep_days: 0 } }), { ok: "媒体临时缓存已清理" });
-            pollSummary();
-          } }, icon("trash", "ic ic-xs"), "清媒体缓存"),
-          h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/open_local", { body: {} }), { ok: "已打开本地知识库文件夹" }) }, icon("folder", "ic ic-xs"), "打开本地目录"),
-          h("button", { class: "btn btn-sm btn-ghost danger", type: "button", onclick: async () => {
-            const ok = await confirmDialog({ title: "安全关闭知枢后台服务？", message: "后台进程会保存当前状态并退出，关闭后需重新启动桌面程序才能继续使用。", confirmLabel: "确认关闭", danger: true });
-            if (!ok) return;
-            try { await api("/api/shutdown", { body: {} }); $("#overlay-down").hidden = false; } catch (_) { $("#overlay-down").hidden = false; }
-          } }, icon("power", "ic ic-xs"), "安全关闭服务")))),
+      // 平台扫码授权区（全 6 平台 4 态连接卡）
+      h("section", { class: "panel" },
+        h("div", { class: "panel-head" }, h("h3", {}, "平台登录与扫码授权"), h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: openOnboarding }, "打开新人引导")),
+        h("div", { class: "plat-auth-grid" }, PLAT_CONNECT_DEFS.map((p) => {
+          const stInfo = resolvePlatformState(p.key, ps[p.key]);
+          return h("div", { class: `plat-auth-card ${stInfo.cls}` },
+            h("div", { class: "plat-auth-l" },
+              brandChip(p.key, "sm"),
+              h("div", {},
+                h("div", { class: "plat-auth-name" }, h("strong", {}, p.name), badge(stInfo.label, stInfo.badgeCls)),
+                h("div", { class: "muted" }, p.desc))),
+            buildPlatformConnectButton(p, stInfo, loginPlat, { size: "xs", includeName: false }));
+        }))),
 
-    // 平台扫码授权区
-    h("section", { class: "panel" },
-      h("div", { class: "panel-head" }, h("h3", {}, "平台登录与扫码授权"), h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: openOnboarding }, "打开新人引导")),
-      h("div", { class: "plat-auth-grid" }, plats.map((p) => h("div", { class: "plat-auth-card" },
-        h("div", { class: "plat-auth-l" },
-          brandChip(p.key, "sm"),
-          h("div", {},
-            h("strong", {}, p.name),
-            h("div", { class: "muted" }, p.st ? p.st.label : "用于分拣台预览与同步"))),
-        h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: (e) => loginPlat(p.key, p.name, e.currentTarget) }, "扫码 / 登录"))))),
+      // 渠道开关与同步列表（抖音私信内嵌联系人勾选器）
+      h("section", { class: "panel" },
+        h("div", { class: "panel-head" }, h("h3", {}, `自动采集通道（${chList.length}）`)),
+        h("div", { class: "ch-list" }, chList.map((ch) => {
+          const hl = ch.health || {};
+          const stCls = hl.state === "ok" ? "ok" : hl.state === "login_required" ? "warn" : "";
+          const isDm = ch.key === "douyin_dm";
+          return h("div", { class: "ch-row" + (isDm ? " ch-row-dm" : "") },
+            h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!ch.enabled, onchange: (e) => toggleChannel(ch, e.target.checked) })),
+            h("div", { class: "ch-main" },
+              h("div", { class: "ch-top" }, h("strong", {}, ch.title), badge(hl.state === "ok" ? "正常" : hl.state === "login_required" ? "需扫码" : "就绪", stCls)),
+              h("div", { class: "muted" }, hl.message || ch.desc),
+              hl.last_run_at ? h("div", { class: "muted num" }, `最近运行：${fmtTime(hl.last_run_at)}`) : null,
+              isDm ? buildDouyinDmPicker(drawChannels) : null),
+            h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: { lane: ch.key } }), { ok: `已触发同步「${ch.title}」` }) }, icon("refresh", "ic ic-xs"), "同步"));
+        }))),
 
-    // 渠道开关与同步列表
-    h("section", { class: "panel" },
-      h("div", { class: "panel-head" }, h("h3", {}, `自动采集通道（${chList.length}）`)),
-      h("div", { class: "ch-list" }, chList.map((ch) => {
-        const hl = ch.health || {};
-        const stCls = hl.state === "ok" ? "ok" : hl.state === "login_required" ? "warn" : "";
-        return h("div", { class: "ch-row" },
-          h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!ch.enabled, onchange: (e) => toggleChannel(ch, e.target.checked) })),
-          h("div", { class: "ch-main" },
-            h("div", { class: "ch-top" }, h("strong", {}, ch.title), badge(hl.state === "ok" ? "正常" : hl.state === "login_required" ? "需扫码" : "就绪", stCls)),
-            h("div", { class: "muted" }, hl.message || ch.desc),
-            hl.last_run_at ? h("div", { class: "muted num" }, `最近运行：${fmtTime(hl.last_run_at)}`) : null),
-          h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: { lane: ch.key } }), { ok: `已触发同步「${ch.title}」` }) }, icon("refresh", "ic ic-xs"), "同步"));
-      }))),
+      // 后台任务队列
+      h("section", { class: "panel" },
+        h("div", { class: "panel-head" },
+          h("h3", {}, `后台任务队列（最近 ${jobs.length} 条）`),
+          h("div", { class: "btn-row" },
+            h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => renderChannels(root) }, icon("refresh", "ic ic-xs"), "刷新"),
+            h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: async (e) => {
+              const r = await run(e.currentTarget, () => api("/api/jobs/retry", { body: {} }), { ok: (res) => `已重新排队 ${res.retried || 0} 个失败任务` });
+              if (r) await renderChannels(root);
+            } }, "重试全部失败"))),
+        jobs.length ? h("div", { class: "job-list" }, jobs.map((j) => h("div", { class: "job-row" },
+          h("span", { class: "muted num" }, `#${j.id}`),
+          badge(j.status === "done" ? "完成" : j.status === "running" ? "执行中" : j.status === "failed" ? "失败" : "排队中", j.status === "done" ? "ok" : j.status === "failed" ? "warn" : "brand"),
+          h("span", { class: "job-kind" }, j.kind),
+          h("span", { class: "job-msg muted" }, j.error ? humanizeApiError(j.error, 500) : (j.finished_at ? `完成于 ${fmtTime(j.finished_at)}` : fmtTime(j.created_at))),
+          j.status === "failed" ? h("button", {
+            class: "btn btn-xs btn-ghost",
+            type: "button",
+            onclick: async (e) => { await run(e.currentTarget, () => api("/api/jobs/retry", { body: { job_id: j.id } }), { ok: `已重试任务 #${j.id}` }); await renderChannels(root); },
+          }, "重试") : null)))
+          : h("p", { class: "muted" }, "后台任务队列暂无记录。"))));
+  };
 
-    // 后台任务队列
-    h("section", { class: "panel" },
-      h("div", { class: "panel-head" },
-        h("h3", {}, `后台任务队列（最近 ${jobs.length} 条）`),
-        h("div", { class: "btn-row" },
-          h("button", { class: "btn btn-xs btn-ghost", type: "button", onclick: () => renderChannels(root) }, icon("refresh", "ic ic-xs"), "刷新"),
-          h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: async (e) => {
-            const r = await run(e.currentTarget, () => api("/api/jobs/retry", { body: {} }), { ok: (res) => `已重新排队 ${res.retried || 0} 个失败任务` });
-            if (r) await renderChannels(root);
-          } }, "重试全部失败"))),
-      jobs.length ? h("div", { class: "job-list" }, jobs.map((j) => h("div", { class: "job-row" },
-        h("span", { class: "muted num" }, `#${j.id}`),
-        badge(j.status === "done" ? "完成" : j.status === "running" ? "执行中" : j.status === "failed" ? "失败" : "排队中", j.status === "done" ? "ok" : j.status === "failed" ? "warn" : "brand"),
-        h("span", { class: "job-kind" }, j.kind),
-        h("span", { class: "job-msg muted" }, j.error ? humanizeApiError(j.error, 500) : (j.finished_at ? `完成于 ${fmtTime(j.finished_at)}` : fmtTime(j.created_at))),
-        j.status === "failed" ? h("button", {
-          class: "btn btn-xs btn-ghost",
-          type: "button",
-          onclick: async (e) => { await run(e.currentTarget, () => api("/api/jobs/retry", { body: { job_id: j.id } }), { ok: `已重试任务 #${j.id}` }); await renderChannels(root); },
-        }, "重试") : null)))
-        : h("p", { class: "muted" }, "后台任务队列暂无记录。"))) );
+  drawChannels();
 }
 
 function updateChannelStats() {
@@ -4270,7 +4805,7 @@ const ENUM_LABELS = {
 const SECRET_KEYS = new Set(["bearer_token", "secret", "webhook", "llm_api_key", "bilibili_cookie", "xiaohongshu_cookie", "zhihu_cookie"]);
 
 const setState = {
-  activePanel: "taxonomy",
+  activePanel: "ai_routing",
   schemaList: [],
   draft: {},
   legacy: {},
@@ -4279,6 +4814,15 @@ const setState = {
   loading: false,
   showSkeleton: false,
   error: null,
+};
+
+const SETTINGS_ADVANCED_KEYS = {
+  ai_routing: new Set(["fast_model", "strong_model", "low_max", "high_min", "prompts"]),
+  platform_rules: new Set(["zhihu", "youtube", "x", "facebook"]),
+  taxonomy: new Set(["keyword_rules", "entertainment_keywords"]),
+  media_frames: new Set(["dedupe_hamming", "min_interval_sec", "image_quality", "keep_original_media_days"]),
+  ui_preferences: new Set(["theme_preset", "default_home", "card_fields"]),
+  cloud_mobile: new Set(["bark", "feishu", "clipboard_sync"]),
 };
 
 function syncPrefsFromValues(values) {
@@ -4592,8 +5136,8 @@ function buildLegacyLlmCard() {
         h("label", { class: "field-label" }, "API Base URL"),
         h("input", { class: "input", value: leg.llm_base_url || "", placeholder: "https://api.deepseek.com/v1", oninput: (e) => { leg.llm_base_url = e.target.value; } })),
       h("div", { class: "field" },
-        h("label", { class: "field-label" }, "API Key（只写不读，留空保持原密钥）"),
-        h("input", { class: "input", type: "password", autocomplete: "off", value: leg._new_api_key || "", placeholder: leg.llm_api_key_masked || "sk-...", oninput: (e) => { leg._new_api_key = e.target.value; } }))),
+        h("label", { class: "field-label", for: "settings-llm-api-key" }, "API Key（只写不读，留空保持原密钥）"),
+        h("input", { id: "settings-llm-api-key", class: "input", type: "password", autocomplete: "off", value: leg._new_api_key || "", placeholder: leg.llm_api_key_masked || "sk-...", oninput: (e) => { leg._new_api_key = e.target.value; } }))),
     h("div", { class: "field" },
       h("label", { class: "field-label" }, "个人核心关注方向（影响脱水相关性评估）"),
       h("input", { class: "input", value: leg.focus_topics || "", oninput: (e) => { leg.focus_topics = e.target.value; } })));
@@ -4819,29 +5363,53 @@ function renderSettings() {
     h("span", {}, p.label))));
 
   const props = active.properties || {};
-  const formFields = Object.entries(props).map(([k, sp]) => renderSchemaField(k, sp, `${active.id}.${k}`));
+  const advSet = SETTINGS_ADVANCED_KEYS[active.id] || new Set();
+  const primaryEntries = [];
+  const advancedEntries = [];
+  Object.entries(props).forEach(([k, sp]) => {
+    if (advSet.has(k)) advancedEntries.push([k, sp]);
+    else primaryEntries.push([k, sp]);
+  });
+  const primaryFields = primaryEntries.map(([k, sp]) => renderSchemaField(k, sp, `${active.id}.${k}`));
+  const advancedFields = advancedEntries.map(([k, sp]) => renderSchemaField(k, sp, `${active.id}.${k}`));
+  const hasAdvErr = advancedEntries.some(([k]) => Object.keys(setState.fieldErrors || {}).some((ek) => ek === `${active.id}.${k}` || ek.startsWith(`${active.id}.${k}.`)));
+
   const bodyCards = [];
   if (active.id === "cloud_mobile") {
     bodyCards.push(buildRelaySettingsCard());
     bodyCards.push(buildPairingCard());
-    bodyCards.push(buildClipboardBridgeCard());
-    bodyCards.push(buildLicenseCard());
   }
   if (active.id === "ai_routing") bodyCards.push(buildLegacyLlmCard());
   if (active.id === "platform_rules") {
     bodyCards.push(buildV21AutonomyCard());
-    bodyCards.push(buildLegacySyncCard());
   }
+
+  const advExtraCards = [];
+  if (active.id === "platform_rules") advExtraCards.push(buildLegacySyncCard());
+  if (active.id === "cloud_mobile") {
+    advExtraCards.push(buildClipboardBridgeCard());
+    advExtraCards.push(buildLicenseCard());
+  }
+
+  const hasAdvanced = advancedFields.length > 0 || advExtraCards.length > 0;
   bodyCards.push(h("section", { class: "panel set-form-panel" },
     h("div", { class: "panel-head" },
-      h("h3", {}, active.label),
-      h("span", { class: "muted" }, "Schema 校验驱动")),
-    h("div", { class: "set-fields" }, formFields),
+      h("h3", {}, primaryFields.length ? active.label : `${active.label} · 高级精细配置`),
+      h("span", { class: "muted" }, "高频核心项置顶 · 低频高级项可按需展开")),
+    primaryFields.length ? h("div", { class: "set-fields" }, primaryFields) : null,
+    hasAdvanced ? h("details", { class: "set-advanced", open: hasAdvErr },
+      h("summary", { class: "set-advanced-sum" },
+        icon("settings", "ic ic-xs"),
+        h("span", {}, `展开高级精细设置（${advancedFields.length + advExtraCards.length} 项低频参数）`)),
+      h("div", { class: "set-advanced-body" },
+        advancedFields.length ? h("div", { class: "set-fields" }, advancedFields) : null,
+        advExtraCards)) : null,
     h("div", { class: "set-save-bar" },
       h("span", { class: "muted" }, "修改仅在点击保存并通过后端校验后生效"),
       h("button", { class: "btn btn-primary", type: "button", onclick: (e) => saveCurrentSettings(e.currentTarget) }, icon("check", "ic ic-sm"), `保存「${active.label}」`))));
 
   mount(root, h("div", { class: "set-layout" }, nav, h("div", { class: "set-content" }, bodyCards)));
+  if (active.id === "ai_routing") focusLlmKeyInputSoon();
 }
 
 ENTER.settings = (sub) => loadSettingsView(sub || setState.activePanel);
@@ -4885,7 +5453,7 @@ function buildPaletteCommands(q) {
   }));
   for (const rec of recordIndex.values()) {
     if (!query) break;
-    const t = cleanDisplayTitle(rec.title);
+    const t = cleanDisplayTitle(rec);
     if (t.toLowerCase().includes(query) || (rec.one_liner || "").toLowerCase().includes(query)) {
       cmds.push({ group: "直达知识记录", title: t, hint: platformName(rec.platform), ic: "workbench", run: () => go("workbench", rec.record_id) });
       if (cmds.length > 40) break;
@@ -5070,25 +5638,17 @@ async function openOnboarding() {
     const ch = await api("/api/channels");
     skel.cancel();
     const ps = ch.platform_status || {};
-    const cards = [
-      { key: "douyin", name: "抖音", desc: "同步收藏夹、分享给自己的视频与图文", st: ps.douyin || {} },
-      { key: "bilibili", name: "B站", desc: "同步收藏夹与稍后再看，优先秒提 CC 字幕", st: ps.bilibili || {} },
-      { key: "xiaohongshu", name: "小红书", desc: "同步收藏笔记与图文干货，支持分拣台预览", st: ps.xiaohongshu || {} },
-      { key: "zhihu", name: "知乎", desc: "同步知乎收藏夹与长文回答", st: ps.zhihu || {} },
-      { key: "x", name: "X", desc: "同步 X (Twitter) 书签与推文串", st: ps.x || {} },
-      { key: "facebook", name: "Facebook", desc: "同步 Facebook 收藏贴文与视频", st: ps.facebook || {} },
-    ];
-    mount(grid, cards.map((c) => h("div", { class: "ob-card" },
-      h("div", { class: "ob-card-head" }, brandChip(c.key, "sm"), h("strong", {}, c.name), badge(c.st.label || "待连接", c.st.logged_in ? "ok" : "brand")),
-      h("p", { class: "muted" }, c.desc),
-      h("button", {
-        class: "btn btn-sm " + (c.st.logged_in ? "btn-ghost" : "btn-primary"),
-        type: "button",
-        onclick: async (e) => {
-          const r = await run(e.currentTarget, () => api("/api/channels/login", { body: { platform: c.key } }));
-          if (r) toastInfo(r.message || `正在打开 ${c.name} 扫码登录窗口`);
-        },
-      }, c.st.logged_in ? "已连接 · 重新扫码" : `扫码连接${c.name}`))));
+    const onLogin = async (platKey, platName, btn) => {
+      const r = await run(btn, () => api("/api/channels/login", { body: { platform: platKey } }));
+      if (r) toastInfo(r.message || `正在打开 ${platName} 扫码登录窗口`);
+    };
+    mount(grid, PLAT_CONNECT_DEFS.map((c) => {
+      const stInfo = resolvePlatformState(c.key, ps[c.key]);
+      return h("div", { class: `ob-card ${stInfo.cls}` },
+        h("div", { class: "ob-card-head" }, brandChip(c.key, "sm"), h("strong", {}, c.name), badge(stInfo.label, stInfo.badgeCls)),
+        h("p", { class: "muted" }, c.desc),
+        buildPlatformConnectButton(c, stInfo, onLogin, { size: "sm", includeName: true }));
+    }));
   } catch (e) {
     skel.cancel();
     mount(grid, errorState(e, openOnboarding, "无法读取平台连接状态"));
@@ -5161,6 +5721,7 @@ function bootstrap() {
   initKeyboard();
   initLightbox();
   initContextMenus();
+  initExternalLinkInterceptor();
 
   const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || "");
   const kbdEl = $("#kbd-cmdk");
@@ -5254,6 +5815,10 @@ function normalizeRecordForV21(rec) {
   }));
   return Object.assign({}, rec, {
     extra: ex,
+    short_title: rec.short_title || ex.short_title || "",
+    raw_caption: rec.raw_caption || ex.raw_caption || "",
+    tldr_one_liner: rec.tldr_one_liner || ex.tldr_one_liner || rec.one_liner || "",
+    secretary_suggestions: rec.secretary_suggestions || ex.secretary_suggestions || null,
     user_intent: intent,
     sub_channel: rec.sub_channel || detectDouyinSubChannel(rec) || rec.source || "",
     dm_contact: extractDmContact(rec),
@@ -5286,27 +5851,68 @@ async function refreshBlockedList({ silent = true } = {}) {
   }
 }
 
-async function blockRecordPermanent(rec) {
+async function blockRecordPermanent(rec, { sourceEl = null, fromWorkbench = false } = {}) {
   if (!rec || !rec.record_id) return;
-  const title = cleanDisplayTitle(rec.title, rec.record_id);
+  const rid = rec.record_id;
+  const snapshot = clone(rec);
+  const feedIdx = (store.feed.raw || []).findIndex((x) => x.record_id === rid);
+  const partIdx = (store.v21.partitionRecords || []).findIndex((x) => x.record_id === rid);
+  const pickIdx = (store.hero.briefing && Array.isArray(store.hero.briefing.picks))
+    ? store.hero.briefing.picks.findIndex((x) => x.record_id === rid)
+    : -1;
+  const targetCard = sourceEl || $(`#feed .card[data-record-id="${CSS.escape(String(rid))}"]`);
+  if (targetCard && !reduceMotion()) {
+    targetCard.style.transition = "opacity 0.22s ease, transform 0.22s ease";
+    targetCard.style.opacity = "0";
+    targetCard.style.transform = "scale(0.97)";
+  }
   try {
-    await api("/api/records/block", { body: { record_id: rec.record_id, reason: "user_dismissed" } });
-    store.feed.raw = (store.feed.raw || []).filter((x) => x.record_id !== rec.record_id);
-    store.v21.partitionRecords = (store.v21.partitionRecords || []).filter((x) => x.record_id !== rec.record_id);
+    await api("/api/records/block", { body: { record_id: rid, reason: "user_dismissed" } });
+    if (targetCard && !reduceMotion()) await sleep(180);
+    store.feed.raw = (store.feed.raw || []).filter((x) => x.record_id !== rid);
+    store.v21.partitionRecords = (store.v21.partitionRecords || []).filter((x) => x.record_id !== rid);
     if (store.hero.briefing && Array.isArray(store.hero.briefing.picks)) {
-      store.hero.briefing.picks = store.hero.briefing.picks.filter((x) => x.record_id !== rec.record_id);
+      store.hero.briefing.picks = store.hero.briefing.picks.filter((x) => x.record_id !== rid);
     }
-    store.feed.selected.delete(rec.record_id);
+    store.feed.selected.delete(rid);
     await refreshBlockedList({ silent: true });
     applyFeedClientFilters();
     renderOverviewV21();
     renderHero();
     loadTaxonomy();
     pollSummary();
-    toastOk(`已永久剔除「${title}」，后续同步不再收录`, {
-      action: { label: "查看回收站", onClick: openRecycleBin },
-    });
+    if (fromWorkbench || (store.view === "workbench" && store.wb.id === rid)) {
+      store.wb.id = "";
+      store.wb.data = null;
+      go("workbench");
+    }
+    offerUndo("已剔除且不再收录", async () => {
+      await api("/api/records/unblock", { body: { record_id: rid } });
+      if (snapshot) {
+        if (feedIdx >= 0 && !store.feed.raw.some((x) => x.record_id === rid)) {
+          store.feed.raw.splice(Math.min(feedIdx, store.feed.raw.length), 0, snapshot);
+        }
+        if (partIdx >= 0 && !store.v21.partitionRecords.some((x) => x.record_id === rid)) {
+          store.v21.partitionRecords.splice(Math.min(partIdx, store.v21.partitionRecords.length), 0, snapshot);
+        }
+        if (pickIdx >= 0 && store.hero.briefing && Array.isArray(store.hero.briefing.picks) && !store.hero.briefing.picks.some((x) => x.record_id === rid)) {
+          store.hero.briefing.picks.splice(Math.min(pickIdx, store.hero.briefing.picks.length), 0, snapshot);
+        }
+      }
+      await refreshBlockedList({ silent: true });
+      applyFeedClientFilters();
+      renderOverviewV21();
+      renderHero();
+      loadTaxonomy();
+      pollSummary();
+      if (fromWorkbench) go("workbench", rid);
+      toastOk("已撤销剔除，记录已恢复");
+    }, 5, { type: "warn" });
   } catch (e) {
+    if (targetCard) {
+      targetCard.style.opacity = "";
+      targetCard.style.transform = "";
+    }
     toastError(e);
   }
 }
@@ -5323,7 +5929,7 @@ async function openRecycleBin() {
         onRestore: async (rec) => {
           try {
             await api("/api/records/unblock", { body: { record_id: rec.record_id } });
-            toastOk(`已将「${cleanDisplayTitle(rec.title, rec.record_id)}」移出黑名单，下次同步允许恢复收录`);
+            toastOk(`已将「${cleanDisplayTitle(rec, rec.record_id)}」移出黑名单，下次同步允许恢复收录`);
             await refreshBlockedList({ silent: true });
             renderBin();
           } catch (e) { toastError(e); }
