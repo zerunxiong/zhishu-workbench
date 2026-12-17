@@ -7,6 +7,7 @@
 """
 import json
 import re
+from urllib.parse import urlsplit
 
 from . import config
 from .schema import CONTENT_TYPES, Record
@@ -45,6 +46,7 @@ DEHYDRATE_SYSTEM = """你是一位极其严苛的「个人认知策展人与信�
 5. 【5:5 思辨与多模态证据】：
    - 若提供用户分享目的，结论和行动步骤必须优先回应这个目的。
    - 若提供画面分镜理解，将其与转写稿交叉补全；绝不能只因转写为空或过短就把纯图/PPT/操作教程判为噪音。
+   - 若标记 transcript_is_bgm_lyrics，歌词已被隔离且不属于正文；必须依据画面文字、平台原文案和置顶热评提炼，不得复述或虚构歌词知识。
    - 热评与楼中楼只作为真实反方线索、适用边界和避坑补充，高赞不代表事实；没有反方证据时严禁捏造。
 
 请严格只输出一个 JSON 对象，格式如下：
@@ -201,7 +203,51 @@ def _has_visual_evidence(rec: Record) -> bool:
     board = extra.get("storyboard") or {}
     return bool(
         board.get("path") or _vision_summary(rec)
-        or extra.get("keyframes") or extra.get("vault_images")
+        or extra.get("visual_screen_text") or extra.get("keyframes") or extra.get("vault_images")
+    )
+
+
+def _original_caption(rec: Record) -> str:
+    extra = rec.extra or {}
+    caption = str(
+        extra.get("raw_caption") or extra.get("raw_title") or extra.get("caption")
+        or extra.get("description") or rec.title or ""
+    ).strip()
+    if caption and caption == str(extra.get("bgm_lyrics_raw") or "").strip():
+        return ""
+    return caption
+
+
+def _comment_threads(rec: Record) -> list:
+    """兼容置顶评论字段，并让真正的置顶热评优先进入提示词。"""
+    extra = rec.extra or {}
+    threads = []
+    for key in (
+        "pinned_comments", "top_comments", "comments_threads", "comment_threads",
+        "hot_comments", "comments",
+    ):
+        value = extra.get(key) or []
+        if isinstance(value, list):
+            threads.extend(item for item in value if isinstance(item, dict))
+    threads.sort(key=lambda item: not bool(
+        item.get("is_author_pinned") or item.get("is_pinned") or item.get("pinned")
+        or item.get("is_top") or item.get("up_top")
+    ))
+    unique = []
+    seen = set()
+    for item in threads:
+        marker = json.dumps(item, ensure_ascii=False, sort_keys=True)
+        if marker not in seen:
+            seen.add(marker)
+            unique.append(item)
+    return unique[:8]
+
+
+def _has_bgm_semantic_evidence(rec: Record) -> bool:
+    extra = rec.extra or {}
+    return bool(
+        extra.get("transcript_is_bgm_lyrics")
+        and (extra.get("visual_screen_text") or _original_caption(rec) or _comment_threads(rec))
     )
 
 
@@ -222,7 +268,19 @@ def build_dehydrate_context(rec: Record) -> str:
             "【画面分镜理解】\n" + visual
             + "\n要求：补充纯图、PPT、图表与软件操作画面信息，与正文相互印证。"
         )
-    threads = extra.get("comments_threads") or []
+    screen_text = str(extra.get("visual_screen_text") or "").strip()
+    if screen_text:
+        sections.append(
+            "【视觉读屏 / OCR 画面文字】\n" + screen_text
+            + "\n要求：这是正文不足时的核心证据，教程导读和步骤必须优先依据这些可见文字。"
+        )
+    caption = _original_caption(rec)
+    if caption:
+        sections.append(
+            "【平台原文案】\n" + caption
+            + "\n要求：原文案用于补充主题与背景，不能用 BGM 歌词代替实操证据。"
+        )
+    threads = _comment_threads(rec)
     if threads:
         sections.append(
             "【精选高赞热评与楼中楼】\n"
@@ -238,7 +296,10 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
     s = config.load_settings()
     txt = (rec.transcript or "").strip()
 
-    if (rec.status == "no_content" or len(txt) < 12) and not _has_visual_evidence(rec):
+    if (
+        (rec.status == "no_content" or len(txt) < 12)
+        and not _has_visual_evidence(rec) and not _has_bgm_semantic_evidence(rec)
+    ):
         rec.density_score = 8
         rec.density_tier = "low"
         rec.noise_reason = rec.extra.get("error") or "纯音乐、无对白或正文过短，无实质信息"
@@ -246,6 +307,14 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
         return _finalize_editorial_metadata(rec)
 
     cfg = config.llm_runtime_cfg(s)
+    if not cfg.get("api_key") and cfg.get("base_url") and cfg.get("model"):
+        try:
+            host = (urlsplit(cfg["base_url"]).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host == "localhost" or host == "::1" or host.startswith("127."):
+            # vendor.llm 对远程服务强制检查 Key；回环网关允许匿名时使用本地占位值。
+            cfg["api_key"] = "local-loopback"
     if not cfg.get("api_key") or not cfg.get("base_url") or not cfg.get("model"):
         log("[khub] 未配置大模型 API Key，使用本地启发式初筛")
         return _apply_heuristic(rec)
@@ -345,11 +414,12 @@ def dehydrate_record(rec: Record, *, log=print) -> Record:
 def _apply_heuristic(rec: Record) -> Record:
     visual = _vision_summary(rec)
     has_visual = _has_visual_evidence(rec)
-    classification_text = (rec.transcript or "") + ("\n" + visual if visual else "")
+    bgm_context = _has_bgm_semantic_evidence(rec)
+    classification_text = (rec.transcript or "") + "\n" + build_dehydrate_context(rec)
     h = heuristic_classify(
         rec.title,
         classification_text,
-        "text" if has_visual else rec.status,
+        "text" if has_visual or bgm_context else rec.status,
         rec.source,
     )
     if has_visual and h["density_tier"] == "low":
@@ -379,6 +449,17 @@ def _apply_heuristic(rec: Record) -> Record:
             rec.one_liner = visual.splitlines()[0][:60]
     elif has_visual and not rec.one_liner:
         rec.one_liner = "已保留画面分镜；视觉理解暂不可用，内容待补充"
+    elif bgm_context and not rec.one_liner:
+        rec.one_liner = _original_caption(rec)[:60] or "已根据画面文字与置顶热评整理内容"
+    if bgm_context and not rec.summary:
+        rec.summary = str((rec.extra or {}).get("visual_screen_text") or _original_caption(rec))[:500]
     if has_visual:
         rec.noise_reason = ""
+    board = (rec.extra or {}).get("storyboard") or {}
+    visual_steps = [str(x).strip() for x in ((board.get("vision") or {}).get("steps") or []) if str(x).strip()]
+    if visual_steps:
+        note = dict((rec.extra or {}).get("note") or {})
+        if not note.get("steps"):
+            note["steps"] = visual_steps[:8]
+        rec.extra["note"] = note
     return _finalize_editorial_metadata(rec)
