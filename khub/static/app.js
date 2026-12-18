@@ -5093,6 +5093,13 @@ async function renderChannelsStudio(root) {
       const selectedContact = st.selectedDmContact || "";
       const selectedItem = selectedContact ? (dp.items.find((x) => x.contact === selectedContact) || { contact: selectedContact, avatar: "", rule: "manual" }) : null;
       const msgBucket = selectedContact && st.dmMsgCache ? (st.dmMsgCache[selectedContact] || { items: [], liveCount: 0, ingestedCount: 0 }) : null;
+      const dmQuery = String(st.dmFilterQuery || "").trim().toLowerCase();
+      const allDmItems = (msgBucket && msgBucket.items) || [];
+      const filteredDmItems = dmQuery
+        ? allDmItems.filter((m) => [m.title, m.dm_note, m.summary, m.aweme_id].some((v) => String(v || "").toLowerCase().includes(dmQuery)))
+        : allDmItems;
+      const renderCap = Math.max(120, Number(st.dmRenderLimit || 120));
+      const visibleDmItems = filteredDmItems.slice(0, renderCap);
 
       midBody = selectedItem
         ? h("div", { class: "ch-dm-stage ch-dm-thread" },
@@ -5102,11 +5109,11 @@ async function renderChannelsStudio(root) {
                   h("button", {
                     class: "btn btn-xs btn-ghost",
                     type: "button",
-                    onclick: () => { st.selectedDmContact = ""; drawStudio(); },
+                    onclick: () => { st.selectedDmContact = ""; st.dmRenderLimit = 120; st.dmFilterQuery = ""; drawStudio(); },
                   }, "← 返回联系人"),
                   buildDmAvatarNode(selectedItem),
                   h("strong", { class: "ch-dm-name" }, selectedItem.contact),
-                  h("span", { class: "pill pill-unrated num" }, `${(msgBucket && msgBucket.items.length) || 0} 条`)),
+                  h("span", { class: "pill pill-unrated num" }, `${(msgBucket && (msgBucket.totalIndexed || allDmItems.length)) || 0} 条`)),
                 h("button", {
                   class: "btn btn-xs btn-primary",
                   type: "button",
@@ -5139,47 +5146,69 @@ async function renderChannelsStudio(root) {
                     });
                     if (r) loadDmMessages(selectedItem.contact, { force: false, scrolls: 0 });
                   },
-                }, "重跑 AI 脱水"))),
+                }, "重跑 AI 脱水"),
+                h("input", {
+                  class: "input input-xs",
+                  style: { marginLeft: "auto", minWidth: "150px", padding: "4px 10px", fontSize: "12px", borderRadius: "8px" },
+                  type: "search",
+                  placeholder: "筛选附言 / 标题 / 编号…",
+                  value: st.dmFilterQuery || "",
+                  oninput: (e) => { st.dmFilterQuery = e.target.value; st.dmRenderLimit = 120; drawStudio(); },
+                }))),
             st.dmMsgError ? h("div", { class: "ch-dm-err muted" }, st.dmMsgError) : null,
             st.dmMsgLoading
               ? h("div", { class: "ch-mid-loading muted" }, spinner(`正在读取「${selectedItem.contact}」的私信视频与附言…`))
-              : (msgBucket && msgBucket.items.length)
-                ? h("div", { class: "ch-dm-msg-list" }, msgBucket.items.map((m) => h("div", {
-                    class: "ch-dm-msg-card" + (m.ingested ? " is-ingested" : ""),
-                  },
-                    h("div", { class: "ch-dm-msg-main" },
-                      h("div", { class: "ch-dm-msg-head" },
-                        h("strong", { class: "ch-dm-msg-title" }, m.title || `抖音视频 ${m.aweme_id}`),
+              : visibleDmItems.length
+                ? h("div", { class: "ch-dm-msg-list" },
+                    ...visibleDmItems.map((m) => h("div", {
+                      class: "ch-dm-msg-card" + (m.ingested ? " is-ingested" : ""),
+                    },
+                      h("div", { class: "ch-dm-msg-main" },
+                        h("div", { class: "ch-dm-msg-head" },
+                          h("strong", { class: "ch-dm-msg-title" }, m.title || `抖音视频 ${m.aweme_id}`),
+                          m.ingested
+                            ? h("span", { class: "pill pill-high" }, "已收录")
+                            : h("span", { class: "pill pill-unrated" }, "未收录")),
+                        m.dm_note ? h("div", { class: "card-intent-bar" },
+                          h("span", { class: "card-intent-tag" }, "附言"),
+                          h("span", { class: "card-intent-txt" }, m.dm_note)) : null,
+                        m.summary ? h("div", { class: "ch-dm-msg-summary muted" }, m.summary) : null),
+                      h("div", { class: "ch-dm-msg-actions" },
                         m.ingested
-                          ? h("span", { class: "pill pill-high" }, "已收录")
-                          : h("span", { class: "pill pill-unrated" }, "未收录")),
-                      m.dm_note ? h("div", { class: "card-intent-bar" },
-                        h("span", { class: "card-intent-tag" }, "附言"),
-                        h("span", { class: "card-intent-txt" }, m.dm_note)) : null,
-                      m.summary ? h("div", { class: "ch-dm-msg-summary muted" }, m.summary) : null),
-                    h("div", { class: "ch-dm-msg-actions" },
-                      m.ingested
-                        ? h("button", {
+                          ? h("button", {
+                              class: "btn btn-xs btn-secondary",
+                              type: "button",
+                              onclick: () => go("workbench", m.record_id),
+                            }, "进入工作台")
+                          : h("button", {
+                              class: "btn btn-xs btn-primary",
+                              type: "button",
+                              onclick: async (e) => {
+                                await run(e.currentTarget, () => api("/api/channels/dm_ingest", {
+                                  body: { aweme_id: m.aweme_id, contact: selectedItem.contact, dm_note: m.dm_note || "" },
+                                }), { ok: () => "已加入拉取与脱水队列" });
+                                scheduleSyncRefresh();
+                              },
+                            }, "拉取入库"),
+                        m.source_url ? h("a", {
+                          class: "btn btn-xs btn-ghost",
+                          href: safeUrl(m.source_url),
+                          target: "_blank",
+                          rel: "noopener",
+                        }, "原链") : null))),
+                    filteredDmItems.length > visibleDmItems.length
+                      ? h("div", { style: { display: "flex", gap: "8px", justifyContent: "center", padding: "10px 0" } },
+                          h("button", {
                             class: "btn btn-xs btn-secondary",
                             type: "button",
-                            onclick: () => go("workbench", m.record_id),
-                          }, "进入工作台")
-                        : h("button", {
-                            class: "btn btn-xs btn-primary",
+                            onclick: () => { st.dmRenderLimit = renderCap + 300; drawStudio(); },
+                          }, `继续展开 300 条（已展示 ${visibleDmItems.length} / 共 ${filteredDmItems.length} 条）`),
+                          h("button", {
+                            class: "btn btn-xs btn-ghost",
                             type: "button",
-                            onclick: async (e) => {
-                              await run(e.currentTarget, () => api("/api/channels/dm_ingest", {
-                                body: { aweme_id: m.aweme_id, contact: selectedItem.contact, dm_note: m.dm_note || "" },
-                              }), { ok: () => "已加入拉取与脱水队列" });
-                              scheduleSyncRefresh();
-                            },
-                          }, "拉取入库"),
-                      m.source_url ? h("a", {
-                        class: "btn btn-xs btn-ghost",
-                        href: safeUrl(m.source_url),
-                        target: "_blank",
-                        rel: "noopener",
-                      }, "原链") : null))))
+                            onclick: () => { st.dmRenderLimit = filteredDmItems.length; drawStudio(); },
+                          }, "展开全部"))
+                      : null)
                 : h("div", { class: "ch-mid-empty" },
                     h("p", { class: "muted" }, "该会话暂未读取到分享视频，点右上角「读取最新消息」重新拉取。")))
         : h("div", { class: "ch-dm-stage" },

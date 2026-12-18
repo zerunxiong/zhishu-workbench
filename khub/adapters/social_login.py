@@ -157,62 +157,27 @@ def interactive_login_zhihu(timeout: int = 240, log=print) -> bool:
 
 
 def list_douyin_dm_conversations(headless: bool = True, log=print) -> list[dict]:
-    """在独立隔离线程拉取抖音私信会话列表（含头像），避免与后台 Worker 线程的 Playwright 事件循环冲突。"""
-    import threading
-    from ..vendor import douyin as dy
-    from .douyin import _JS_CONV_LIST, _JS_OPEN_MSG, close_browser
+    """统一走抖音单线程 Actor 拉取私信会话列表（含头像），共享真实 msedge IndexedDB 且永不跨线程冲突。"""
+    from .douyin import _resilient, open_msg_drawer_and_wait_convs
 
-    close_browser()
-    box: dict = {"items": [], "err": None}
+    def _do(b):
+        b.ensure_login(interactive=not headless)
+        b.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=60000)
+        b.page.wait_for_timeout(2600)
+        convs = open_msg_drawer_and_wait_convs(b.page)
+        return [
+            {
+                "index": c.get("i", idx),
+                "title": c.get("title") or f"会话 {idx + 1}",
+                "avatar": c.get("avatar") or "",
+                "last_msg": c.get("last_msg") or "",
+                "x": c.get("x"),
+                "y": c.get("y"),
+            }
+            for idx, c in enumerate(convs)
+        ]
 
-    def _run():
-        b = dy.Browser("auto", log=log)
-        try:
-            b.start(headless=headless)
-            b.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=60000)
-            b.page.wait_for_timeout(2800)
-            hit = b.page.evaluate(_JS_OPEN_MSG)
-            if not hit:
-                b.page.wait_for_timeout(2000)
-                hit = b.page.evaluate(_JS_OPEN_MSG)
-            convs = []
-            if hit:
-                b.page.mouse.move(hit["x"], hit["y"])
-                b.page.wait_for_timeout(1200)
-                convs = b.page.evaluate(_JS_CONV_LIST) or []
-                if not convs:
-                    b.page.mouse.click(hit["x"], hit["y"])
-                    # 抖音私信抽屉常先显示“私信加载中...”，轮询等待最多 12 秒直到会话行渲染出来
-                    for _ in range(24):
-                        b.page.wait_for_timeout(500)
-                        convs = b.page.evaluate(_JS_CONV_LIST) or []
-                        if convs:
-                            break
-            box["items"] = [
-                {
-                    "index": c.get("i", idx),
-                    "title": c.get("title") or f"会话 {idx + 1}",
-                    "avatar": c.get("avatar") or "",
-                    "last_msg": c.get("last_msg") or "",
-                    "x": c.get("x"),
-                    "y": c.get("y"),
-                }
-                for idx, c in enumerate(convs)
-            ]
-        except Exception as exc:
-            box["err"] = exc
-        finally:
-            try:
-                b.close()
-            except Exception:
-                pass
-
-    t = threading.Thread(target=_run, daemon=True, name="khub-douyin-dm-list")
-    t.start()
-    t.join(timeout=45)
-    if box["err"] is not None:
-        raise box["err"]
-    return box["items"]
+    return _resilient(_do, headless=headless, log=log, timeout=60.0)
 
 
 def fetch_douyin_dm_preview(

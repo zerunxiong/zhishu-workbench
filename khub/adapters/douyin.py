@@ -20,8 +20,55 @@ from .base import Adapter, FetchResult
 _LINK_RE = re.compile(r"https?://[^\s\u3000-\u303f\uff00-\uffef<>\"']*?(?:v\.douyin\.com|douyin\.com|iesdouyin\.com)[^\s\u3000-\u303f\uff00-\uffef<>\"')）】]*")
 _ID_RE = re.compile(r"^\d{15,20}$")
 
+import queue
+
 _browser = None
 _browser_lock = threading.Lock()
+
+
+class _DouyinBrowserActor:
+    """所有抖音 Playwright 操作统一在同一个专属线程串行执行，彻底根治跨线程 greenlet 崩溃、孤儿浏览器锁死目录与无 IndexedDB 抽屉为空问题。"""
+
+    def __init__(self):
+        self._q: "queue.Queue[tuple]" = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._init_lock = threading.Lock()
+
+    def _ensure_thread(self):
+        with self._init_lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, daemon=True, name="khub-douyin-actor")
+                self._thread.start()
+
+    def _loop(self):
+        while True:
+            fn, done_evt, box = self._q.get()
+            try:
+                box["res"] = fn()
+            except BaseException as exc:
+                box["err"] = exc
+            finally:
+                done_evt.set()
+
+    def run(self, fn, timeout: float | None = 300.0):
+        if threading.current_thread() is self._thread:
+            return fn()
+        self._ensure_thread()
+        evt = threading.Event()
+        box: dict = {}
+        self._q.put((fn, evt, box))
+        if not evt.wait(timeout=timeout):
+            raise TimeoutError("抖音浏览器任务排队或执行超时")
+        if "err" in box:
+            raise box["err"]
+        return box.get("res")
+
+
+_ACTOR = _DouyinBrowserActor()
+
+
+def run_on_douyin_actor(fn, timeout: float | None = 300.0):
+    return _ACTOR.run(fn, timeout=timeout)
 
 
 # 旧 vendor.parse_aweme 会丢掉原始发布时间。只在适配器进程内包一层元数据 shim，
@@ -54,28 +101,31 @@ def _iso_timestamp(value) -> str:
 
 
 def get_browser(log=print, headless: bool = True):
-    global _browser
-    with _browser_lock:
+    def _get():
+        global _browser
         if _browser is None:
             _browser = dy.Browser("auto", log=log)
         _browser.start(headless=headless)
         return _browser
+    return _ACTOR.run(_get)
 
 
 def close_browser():
-    """在当前线程安全关闭缓存的抖音浏览器实例，释放目录锁与 Playwright 事件循环。"""
-    global _browser
-    with _browser_lock:
+    """在专属 Actor 线程内安全关闭缓存的抖音浏览器实例，100% 释放目录锁，绝不残留孤儿 msedge 进程。"""
+    def _close():
+        global _browser
         if _browser is not None:
             try:
                 _browser.close()
             except Exception:
                 pass
             _browser = None
+    return _ACTOR.run(_close, timeout=30.0)
 
 
 def interactive_login(log=print, timeout: int = 240) -> bool:
-    """在独立线程内打开可见浏览器扫码/续期：对比初始 Cookie 变化，绝不因过期旧 Cookie 提前关窗。"""
+    """在独立线程内打开可见浏览器扫码/续期：先在 Actor 线程干净释放后台浏览器锁，再对比初始 Cookie 变化。"""
+    close_browser()
     b = dy.Browser("auto", log=log)
     try:
         b.start(headless=False)
@@ -118,32 +168,37 @@ def interactive_login(log=print, timeout: int = 240) -> bool:
 
 
 def check_logged_in(log=print) -> bool:
+    def _chk():
+        try:
+            b = get_browser(log=log, headless=True)
+            return b.logged_in()
+        except Exception:
+            return False
     try:
-        b = get_browser(log=log, headless=True)
-        return b.logged_in()
+        return bool(_ACTOR.run(_chk, timeout=45.0))
     except Exception:
         return False
 
 
-def _resilient(fn, headless: bool = True, log=print):
-    global _browser
-    b = get_browser(log=log, headless=headless)
-    try:
-        return fn(b)
-    except RuntimeError as e:
-        msg = str(e)
-        if "event loop" not in msg.lower() and "Event loop is closed" not in msg:
-            raise
-        log(f"[khub] 抖音浏览器事件循环失效，正在自愈重建…")
-        with _browser_lock:
+def _resilient(fn, headless: bool = True, log=print, timeout: float | None = 300.0):
+    def _exec():
+        global _browser
+        b = get_browser(log=log, headless=headless)
+        try:
+            return fn(b)
+        except Exception as e:
+            msg = str(e)
+            if not any(k in msg.lower() for k in ("event loop", "target page, context or browser has been closed", "browser has been closed", "nonetype")):
+                raise
+            log(f"[khub] 抖音浏览器连接失效（{msg[:60]}），正在 Actor 线程内自愈重建…")
             try:
                 _browser and _browser.close()
             except Exception:
                 pass
             _browser = dy.Browser("auto", log=log)
             _browser.start(headless=headless)
-            b = _browser
-        return fn(b)
+            return fn(_browser)
+    return _ACTOR.run(_exec, timeout=timeout)
 
 
 class DouyinAdapter(Adapter):
@@ -270,6 +325,48 @@ _JS_OPEN_MSG = """() => {
   }
   return best ? {x: best.x, y: best.y} : null;
 }"""
+
+_JS_IS_DRAWER_OPEN = """() => {
+  if (document.querySelector('[data-e2e="conversation-item"], [class*="conversationConversationList"], [class*="ConversationItem"], [class*="im-list-item"]')) {
+    return true;
+  }
+  for (const el of document.querySelectorAll('div, section, aside')) {
+    const r = el.getBoundingClientRect();
+    if (r.width >= 220 && r.width <= 540 && r.height >= 260 && r.left >= window.innerWidth * 0.45) {
+      const txt = (el.innerText || '').slice(0, 220);
+      if (txt.includes('私信加载中') || (txt.includes('消息') && (txt.includes('搜索') || el.querySelector('input')))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}"""
+
+
+def open_msg_drawer_and_wait_convs(page) -> list[dict]:
+    """直接点击抖音顶部「消息」按钮展开完整私信抽屉并轮询等待会话行渲染（不先悬停驻留，避免停在迷你提示浮层）。"""
+    convs = page.evaluate(_JS_CONV_LIST) or []
+    if convs:
+        return convs
+    hit = page.evaluate(_JS_OPEN_MSG)
+    if not hit:
+        page.wait_for_timeout(2200)
+        hit = page.evaluate(_JS_OPEN_MSG)
+    if not hit:
+        return []
+    for attempt in (1, 2):
+        page.mouse.click(hit["x"], hit["y"])
+        for _ in range(26):
+            page.wait_for_timeout(500)
+            convs = page.evaluate(_JS_CONV_LIST) or []
+            if convs:
+                return convs
+        # 若首次点击被页面遮罩吃掉，移开鼠标再补点一次
+        page.mouse.move(40, 40)
+        page.wait_for_timeout(600)
+        hit = page.evaluate(_JS_OPEN_MSG) or hit
+    return page.evaluate(_JS_CONV_LIST) or []
+
 
 _JS_CONV_LIST = """() => {
   const out = [];
@@ -450,20 +547,11 @@ def _fetch_dm_payload(
             page.wait_for_timeout(2800)
             hit = page.evaluate(_JS_OPEN_MSG)
             if not hit:
-                page.wait_for_timeout(2000)
+                page.wait_for_timeout(2200)
                 hit = page.evaluate(_JS_OPEN_MSG)
             if not hit:
                 raise dy.NotLoggedIn("未找到抖音消息入口（登录态可能已过期）")
-            page.mouse.move(hit["x"], hit["y"])
-            page.wait_for_timeout(1200)
-            convs = page.evaluate(_JS_CONV_LIST) or []
-            if not convs:
-                page.mouse.click(hit["x"], hit["y"])
-                for _ in range(24):
-                    page.wait_for_timeout(500)
-                    convs = page.evaluate(_JS_CONV_LIST) or []
-                    if convs:
-                        break
+            convs = open_msg_drawer_and_wait_convs(page)
             if not convs:
                 raise RuntimeError("消息抽屉未返回会话列表")
             target = None
@@ -500,7 +588,7 @@ def _fetch_dm_payload(
                         if other:
                             page.mouse.click(other["x"], other["y"])
                             page.wait_for_timeout(1200)
-            # 防风控慢速向上滚动翻页（精准定位抖音聊天消息区 messageMessageListlist，兼容 column-reverse 负向 scrollTop）
+            # 防风控向上滚动翻页：定位聊天区 messageMessageListlist，把视觉最顶部的消息节点 scrollIntoView + 滚轮上推
             scroll_budget = max(0, min(300, int(max_scrolls or 0)))
             if scroll_budget > 0 and (pb or captured):
                 empty_streak = 0
@@ -525,6 +613,20 @@ def _fetch_dm_payload(
                             }
                           }
                           if (!el) return null;
+                          const br = el.getBoundingClientRect();
+                          // 找到容器内视觉位置最靠上的子消息块并触发 scrollIntoView，激活虚拟列表顶部 IntersectionObserver
+                          let topChild = null;
+                          let minTop = Infinity;
+                          for (const ch of el.children) {
+                            const cr = ch.getBoundingClientRect();
+                            if (cr.height > 10 && cr.top < minTop) {
+                              minTop = cr.top;
+                              topChild = ch;
+                            }
+                          }
+                          if (topChild) {
+                            try { topChild.scrollIntoView({block: 'start'}); } catch (_) {}
+                          }
                           const st = getComputedStyle(el);
                           if (st.flexDirection === 'column-reverse') {
                             el.scrollTop = -el.scrollHeight;
@@ -532,14 +634,24 @@ def _fetch_dm_payload(
                             el.scrollTop = 0;
                           }
                           el.dispatchEvent(new Event('scroll', {bubbles: true}));
-                          const br = el.getBoundingClientRect();
-                          return {x: Math.round(br.x + br.width / 2), y: Math.round(br.y + Math.min(180, br.height / 2))};
+                          return {x: Math.round(br.x + br.width / 2), y: Math.round(br.y + Math.min(160, br.height / 2))};
                         }"""
                     )
                     if scrolled:
                         page.mouse.move(scrolled["x"], scrolled["y"])
-                        page.mouse.wheel(0, -2800)
-                    page.wait_for_timeout(int(random.uniform(1800, 3200)))
+                        if empty_streak > 0:
+                            # 先微幅下滚离开顶部哨兵，再重新上推以 100% 重新激活虚拟列表 IntersectionObserver
+                            page.mouse.wheel(0, 500)
+                            page.wait_for_timeout(220)
+                        page.mouse.wheel(0, -2000)
+                        page.wait_for_timeout(350)
+                        page.mouse.wheel(0, -2000)
+                    # 等待新分页包到达（远期历史消息接口较慢，最多等 6 秒），随后加随机防风控呼吸停顿
+                    for _ in range(24):
+                        page.wait_for_timeout(250)
+                        if len(captured) > prev_count:
+                            break
+                    page.wait_for_timeout(int(random.uniform(1100, 2000)))
                     if len(captured) > prev_count:
                         empty_streak = 0
                         if callable(on_batch):
@@ -549,7 +661,7 @@ def _fetch_dm_payload(
                                 pass
                     else:
                         empty_streak += 1
-                        if empty_streak >= 3:
+                        if empty_streak >= 6:
                             break
             chunks = []
             if pb:
@@ -584,16 +696,8 @@ def _fetch_dm_payload(
             except Exception:
                 pass
 
-    if isolated:
-        b = dy.Browser("auto", log=log)
-        try:
-            return _do(b)
-        finally:
-            try:
-                b.close()
-            except Exception:
-                pass
-    return _resilient(_do, headless=not interactive, log=log)
+    # 始终走单线程 Actor 共享真实 msedge 持久化上下文（保留 IndexedDB 私信库，绝不争抢目录锁）
+    return _resilient(_do, headless=not interactive, log=log, timeout=900.0)
 
 
 def fetch_dm_share_items(

@@ -1381,7 +1381,17 @@ class Store:
             )
         ]
 
-    # ---------------------------------------------------------- 渠道健康与统计面板
+    # ---------------------------------------------------------- 通用键值元数据与渠道健康面板
+    def get_meta(self, key: str, default: str = "") -> str:
+        with _lock:
+            row = self.con.execute("SELECT v FROM meta WHERE k=?", (str(key),)).fetchone()
+            return str(row[0]) if row and row[0] is not None else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with _lock:
+            self.con.execute("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)", (str(key), str(value)))
+            self.con.commit()
+
     def update_channel_health(self, channel: str, state: str, message: str = "", stats: dict | None = None):
         now = now_iso()
         with _lock:
@@ -1395,6 +1405,8 @@ class Store:
                 (channel, state, message, now, last_ok, json.dumps(stats or {}, ensure_ascii=False)),
             )
             self.con.commit()
+
+    set_channel_health = update_channel_health
 
     def list_channel_health(self) -> dict[str, dict]:
         out = {}
