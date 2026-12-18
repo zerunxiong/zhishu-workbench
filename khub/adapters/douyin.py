@@ -396,6 +396,7 @@ def extract_dm_share_items(pb: bytes, *, default_sender: str = "", collected_at:
             return min(candidates, default=(0, ""), key=lambda x: x[0])[1]
 
         note = nearest(("dm_note", "note", "text")) or nearest(("content",))
+        raw_title = nearest(("content_title", "aweTitle", "title", "desc"))
         sender = default_sender or nearest(("conversation_title", "nickname", "display_name", "sender_name"))
         create_time = nearest(("published_at",)) if '"published_at"' in nearby else ""
         if not create_time:
@@ -403,6 +404,7 @@ def extract_dm_share_items(pb: bytes, *, default_sender: str = "", collected_at:
             create_time = raw_time.group(1) if raw_time else ""
         items.append({
             "aweme_id": aweme_id,
+            "title": raw_title[:80] if raw_title and not raw_title.startswith("http") else "",
             "source_channel": "douyin_dm",
             "dm_sender": sender,
             "dm_note": note,
@@ -496,30 +498,40 @@ def _fetch_dm_payload(
                         if other:
                             page.mouse.click(other["x"], other["y"])
                             page.wait_for_timeout(1200)
-            # 防风控慢速向上滚动翻页（每次随机停顿 2.2~3.8 秒，连续 2 次无新包自动停）
-            scroll_budget = max(0, min(15, int(max_scrolls or 0)))
+            # 防风控慢速向上滚动翻页（精准定位抖音聊天消息区 messageMessageListlist，兼容 column-reverse 负向 scrollTop）
+            scroll_budget = max(0, min(20, int(max_scrolls or 0)))
             if scroll_budget > 0 and (pb or captured):
                 empty_streak = 0
                 for step in range(scroll_budget):
                     prev_count = len(captured)
                     scrolled = page.evaluate(
                         """() => {
-                          let best = null;
-                          for (const el of document.querySelectorAll('div, section')) {
-                            const r = el.getBoundingClientRect();
-                            if (r.width >= 260 && r.height >= 260 && el.scrollHeight > el.clientHeight + 40) {
-                              if (!best || el.scrollHeight > best.scrollHeight) best = el;
+                          let el = document.querySelector('[class*="messageMessageListlist"], [class*="MessageListlist"], [class*="message-list"]');
+                          if (!el) {
+                            for (const cand of document.querySelectorAll('div, ul, section')) {
+                              const st = getComputedStyle(cand);
+                              if (!/(auto|scroll)/.test(st.overflowY)) continue;
+                              const r = cand.getBoundingClientRect();
+                              if (r.left >= window.innerWidth * 0.5 && r.width >= 220 && r.height >= 260 && cand.scrollHeight > cand.clientHeight + 40) {
+                                if (!el || cand.scrollHeight > el.scrollHeight) el = cand;
+                              }
                             }
                           }
-                          if (!best) return null;
-                          best.scrollTop = 0;
-                          const br = best.getBoundingClientRect();
+                          if (!el) return null;
+                          const st = getComputedStyle(el);
+                          if (st.flexDirection === 'column-reverse') {
+                            el.scrollTop = -el.scrollHeight;
+                          } else {
+                            el.scrollTop = 0;
+                          }
+                          el.dispatchEvent(new Event('scroll', {bubbles: true}));
+                          const br = el.getBoundingClientRect();
                           return {x: Math.round(br.x + br.width / 2), y: Math.round(br.y + Math.min(180, br.height / 2))};
                         }"""
                     )
                     if scrolled:
                         page.mouse.move(scrolled["x"], scrolled["y"])
-                        page.mouse.wheel(0, -1400)
+                        page.mouse.wheel(0, -2400)
                     page.wait_for_timeout(int(random.uniform(2200, 3800)))
                     if len(captured) > prev_count:
                         empty_streak = 0

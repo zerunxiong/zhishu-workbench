@@ -1524,7 +1524,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                             "aweme_id": aid,
                             "record_id": f"douyin_{aid}",
                             "ingested": False,
-                            "title": f"抖音私信分享视频 · {aid[-6:]}",
+                            "title": str(it.get("title") or "").strip() or f"抖音私信分享视频 · {aid[-6:]}",
                             "summary": "",
                             "dm_note": str(it.get("dm_note") or ""),
                             "dm_sender": str(it.get("dm_sender") or contact),
