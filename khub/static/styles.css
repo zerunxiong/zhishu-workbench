@@ -3619,15 +3619,20 @@ html[data-theme="dark"] .ch-range-pill.is-active {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.ch-dm-thread { animation: chThreadSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.ch-dm-thread {
+  animation: chThreadSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex; flex-direction: column; height: calc(100vh - 200px); min-height: 420px; overflow: hidden;
+}
 .ch-dm-sticky-header {
-  position: sticky; top: 0; z-index: 4;
+  flex-shrink: 0;
   display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 14px; margin-bottom: 12px; border-radius: 16px;
-  background: var(--glass-surface, rgba(255,255,255,0.82));
-  backdrop-filter: blur(18px) saturate(160%);
+  padding: 12px 14px; margin: 0 0 10px 0; border-radius: 14px;
+  background: var(--glass-strong, rgba(255,255,255,0.94));
   border: 1px solid var(--border, rgba(15,23,42,0.08));
-  box-shadow: 0 6px 20px rgba(15,23,42,0.05);
+  box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+}
+.ch-dm-thread .ch-dm-msg-list {
+  flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px;
 }
 .ch-dm-top-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;

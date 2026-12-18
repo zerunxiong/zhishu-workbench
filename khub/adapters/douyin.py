@@ -425,6 +425,7 @@ def _fetch_dm_payload(
     allow_multi_sender: bool = False,
     max_scrolls: int = 0,
     isolated: bool = False,
+    on_batch=None,
 ) -> tuple[bytes, str]:
     import random
 
@@ -500,9 +501,14 @@ def _fetch_dm_payload(
                             page.mouse.click(other["x"], other["y"])
                             page.wait_for_timeout(1200)
             # 防风控慢速向上滚动翻页（精准定位抖音聊天消息区 messageMessageListlist，兼容 column-reverse 负向 scrollTop）
-            scroll_budget = max(0, min(20, int(max_scrolls or 0)))
+            scroll_budget = max(0, min(300, int(max_scrolls or 0)))
             if scroll_budget > 0 and (pb or captured):
                 empty_streak = 0
+                if callable(on_batch):
+                    try:
+                        on_batch(b"\n".join(([pb] if pb else []) + captured), str(target.get("title") or title_hint or ""))
+                    except Exception:
+                        pass
                 for step in range(scroll_budget):
                     prev_count = len(captured)
                     scrolled = page.evaluate(
@@ -532,13 +538,18 @@ def _fetch_dm_payload(
                     )
                     if scrolled:
                         page.mouse.move(scrolled["x"], scrolled["y"])
-                        page.mouse.wheel(0, -2400)
-                    page.wait_for_timeout(int(random.uniform(2200, 3800)))
+                        page.mouse.wheel(0, -2800)
+                    page.wait_for_timeout(int(random.uniform(1800, 3200)))
                     if len(captured) > prev_count:
                         empty_streak = 0
+                        if callable(on_batch):
+                            try:
+                                on_batch(b"\n".join(captured[prev_count:]), str(target.get("title") or title_hint or ""))
+                            except Exception:
+                                pass
                     else:
                         empty_streak += 1
-                        if empty_streak >= 2:
+                        if empty_streak >= 3:
                             break
             chunks = []
             if pb:
@@ -593,6 +604,7 @@ def fetch_dm_share_items(
     allow_multi_sender: bool = False,
     max_scrolls: int = 0,
     isolated: bool = False,
+    on_batch=None,
 ) -> list[dict]:
     pb, sender = _fetch_dm_payload(
         log=log,
@@ -601,6 +613,7 @@ def fetch_dm_share_items(
         allow_multi_sender=allow_multi_sender,
         max_scrolls=max_scrolls,
         isolated=isolated,
+        on_batch=on_batch,
     )
     return extract_dm_share_items(pb, default_sender=sender)[:max(0, int(limit))]
 

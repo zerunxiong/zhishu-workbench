@@ -5047,31 +5047,38 @@ async function renderChannelsStudio(root) {
         },
       }, manualIn, h("button", { class: "btn btn-xs btn-secondary", type: "submit" }, "设为自动"));
 
-      const loadDmMessages = async (contactName, { force = false, scrolls = 0 } = {}) => {
+      const loadDmMessages = async (contactName, { force = false, scrolls = 0, full = false, silent = false } = {}) => {
         if (!contactName) return;
         st.selectedDmContact = contactName;
         st.dmMsgCache = st.dmMsgCache || {};
-        st.dmMsgLoading = true;
+        if (!silent) st.dmMsgLoading = true;
         st.dmMsgError = "";
         drawStudio();
         try {
-          const res = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=${force ? "1" : "0"}&scrolls=${scrolls}`);
+          const res = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=${force ? "1" : "0"}&scrolls=${scrolls}&full=${full ? "1" : "0"}&limit=5000`);
           st.dmMsgCache[contactName] = {
             items: Array.isArray(res && res.items) ? res.items : [],
             totalIndexed: Number((res && res.total_indexed) || (res && res.items && res.items.length) || 0),
             liveCount: Number((res && res.live_count) || 0),
             ingestedCount: Number((res && res.ingested_count) || 0),
+            scanning: !!(res && res.scanning),
           };
           st.dmMsgError = String((res && res.error) || "");
-          if (!force && scrolls === 0 && st.dmMsgCache[contactName].liveCount === 0 && !st.dmMsgError) {
+          if (st.dmMsgCache[contactName].scanning) {
+            if (st.dmScanTimer) clearTimeout(st.dmScanTimer);
+            st.dmScanTimer = setTimeout(() => {
+              if (st.selectedDmContact === contactName) loadDmMessages(contactName, { silent: true });
+            }, 3000);
+          } else if (!force && !full && !silent && scrolls === 0 && st.dmMsgCache[contactName].liveCount === 0 && !st.dmMsgError) {
             st.dmMsgLoading = true;
             drawStudio();
-            const liveRes = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=1&scrolls=0`);
+            const liveRes = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=1&scrolls=0&limit=5000`);
             st.dmMsgCache[contactName] = {
               items: Array.isArray(liveRes && liveRes.items) ? liveRes.items : st.dmMsgCache[contactName].items,
               totalIndexed: Number((liveRes && liveRes.total_indexed) || (liveRes && liveRes.items && liveRes.items.length) || 0),
               liveCount: Number((liveRes && liveRes.live_count) || 0),
               ingestedCount: Number((liveRes && liveRes.ingested_count) || 0),
+              scanning: !!(liveRes && liveRes.scanning),
             };
             st.dmMsgError = String((liveRes && liveRes.error) || "");
           }
@@ -5120,9 +5127,9 @@ async function renderChannelsStudio(root) {
                 h("button", {
                   class: "btn btn-xs btn-secondary",
                   type: "button",
-                  disabled: !!st.dmMsgLoading,
-                  onclick: () => loadDmMessages(selectedItem.contact, { force: true, scrolls: 6 }),
-                }, "加载更早消息"),
+                  disabled: !!st.dmMsgLoading || !!(msgBucket && msgBucket.scanning),
+                  onclick: () => loadDmMessages(selectedItem.contact, { full: true }),
+                }, (msgBucket && msgBucket.scanning) ? "后台慢速拉取全部中…" : "拉取全部历史"),
                 h("button", {
                   class: "btn btn-xs btn-ghost",
                   type: "button",

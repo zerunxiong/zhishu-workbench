@@ -1421,15 +1421,18 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/channels/dm_messages":
                 contact = str(q1("contact", "") or "").strip()
                 refresh = q1("refresh", "0") in ("1", "true", "yes")
-                scrolls = max(0, min(15, int(q1("scrolls", "0") or 0)))
-                limit = max(1, min(500, int(q1("limit", "200") or 200)))
+                full_scan = q1("full", "0") in ("1", "true", "yes")
+                scrolls = max(0, min(250, int(q1("scrolls", "0") or 0)))
+                limit = max(1, min(5000, int(q1("limit", "5000") or 5000)))
                 if not contact:
                     return self._send_json({"ok": False, "error": "请指定联系人名称", "items": []}, 400)
                 norm = lambda s: re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
                 norm_contact = norm(contact)
                 meta_key = f"dm_index:{norm_contact}"
+                if not hasattr(channels, "_DM_SCAN_STATE"):
+                    channels._DM_SCAN_STATE = {}
                 # 1) 先查本地库里该联系人已收录的私信视频
-                db_rows = st.list_records(platform="douyin", limit=500)
+                db_rows = st.list_records(platform="douyin", limit=1000)
                 db_by_aid = {}
                 for r in db_rows:
                     if r.source != "douyin_dm":
@@ -1456,24 +1459,75 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "created_at": r.created_at or "",
                     }
                 # 2) 读取持久化断点索引（重启不丢）
-                persisted_live = []
-                try:
-                    raw_idx = st.get_meta(meta_key)
-                    if raw_idx:
-                        persisted_live = json.loads(raw_idx) if isinstance(raw_idx, str) else list(raw_idx)
-                except Exception:
-                    persisted_live = []
-                # 3) 按需慢速翻页拉取该联系人私信抽屉里的实时分享视频与附言（独立线程避免 Playwright 跨线程冲突）
+                def _load_persisted():
+                    try:
+                        raw_idx = st.get_meta(meta_key)
+                        if raw_idx:
+                            return json.loads(raw_idx) if isinstance(raw_idx, str) else list(raw_idx)
+                    except Exception:
+                        pass
+                    return []
+
+                def _merge_save_batch(new_items):
+                    cur = _load_persisted()
+                    by_id = {str(x.get("aweme_id") or ""): x for x in cur if isinstance(x, dict) and x.get("aweme_id")}
+                    for x in (new_items or []):
+                        aid = str(x.get("aweme_id") or "").strip()
+                        if aid:
+                            if aid in by_id:
+                                if not by_id[aid].get("dm_note") and x.get("dm_note"):
+                                    by_id[aid]["dm_note"] = x["dm_note"]
+                                if not by_id[aid].get("title") and x.get("title"):
+                                    by_id[aid]["title"] = x["title"]
+                            else:
+                                by_id[aid] = x
+                    merged_list = list(by_id.values())
+                    merged_list.sort(key=lambda x: int(x["aweme_id"]) if str(x.get("aweme_id", "")).isdigit() else 0, reverse=True)
+                    try:
+                        st.set_meta(meta_key, json.dumps(merged_list[:10000], ensure_ascii=False))
+                    except Exception:
+                        pass
+                    return merged_list
+
+                persisted_live = _load_persisted()
                 live_err = ""
-                if refresh or scrolls > 0:
+                scan_state = channels._DM_SCAN_STATE.get(norm_contact) or {}
+                if full_scan:
+                    # 后台慢速全量翻页建索引（每翻一页实时持久化，不阻塞 HTTP）
+                    if not scan_state.get("running"):
+                        import threading
+                        from .adapters import douyin as dy_ad
+                        channels._DM_SCAN_STATE[norm_contact] = {"running": True, "error": "", "started_at": time.time()}
+                        def _bg_full():
+                            try:
+                                def _on_batch(raw_pb, sender_name):
+                                    batch = dy_ad.extract_dm_share_items(raw_pb, default_sender=sender_name)
+                                    if batch:
+                                        _merge_save_batch(batch)
+                                items_all = dy_ad.fetch_dm_share_items(
+                                    limit=10000,
+                                    log=app_log,
+                                    title_hint=contact,
+                                    interactive=False,
+                                    allow_multi_sender=True,
+                                    max_scrolls=250,
+                                    isolated=True,
+                                    on_batch=_on_batch,
+                                )
+                                _merge_save_batch(items_all)
+                                channels._DM_SCAN_STATE[norm_contact] = {"running": False, "error": "", "finished_at": time.time()}
+                            except Exception as exc:
+                                channels._DM_SCAN_STATE[norm_contact] = {"running": False, "error": str(exc)[:220], "finished_at": time.time()}
+                        threading.Thread(target=_bg_full, daemon=True, name=f"khub-dm-full-{norm_contact[:8]}").start()
+                    scan_state = channels._DM_SCAN_STATE.get(norm_contact) or {}
+                elif refresh or scrolls > 0:
                     import threading
                     from .adapters import douyin as dy_ad
-                    dy_ad.close_browser()
                     box = {"items": [], "err": None}
                     def _fetch_live():
                         try:
                             box["items"] = dy_ad.fetch_dm_share_items(
-                                limit=max(limit, 400),
+                                limit=max(limit, 1000),
                                 log=app_log,
                                 title_hint=contact,
                                 interactive=False,
@@ -1489,22 +1543,9 @@ class KHubHandler(BaseHTTPRequestHandler):
                     if box["err"] is not None:
                         live_err = str(box["err"])[:220]
                     else:
-                        # 增量合并进持久化索引（断点续传累积，不丢旧索引）
-                        by_id = {str(x.get("aweme_id") or ""): x for x in persisted_live if isinstance(x, dict) and x.get("aweme_id")}
-                        for x in (box["items"] or []):
-                            aid = str(x.get("aweme_id") or "").strip()
-                            if aid:
-                                if aid in by_id:
-                                    if not by_id[aid].get("dm_note") and x.get("dm_note"):
-                                        by_id[aid]["dm_note"] = x["dm_note"]
-                                else:
-                                    by_id[aid] = x
-                        persisted_live = list(by_id.values())
-                        persisted_live.sort(key=lambda x: int(x["aweme_id"]) if str(x.get("aweme_id", "")).isdigit() else 0, reverse=True)
-                        try:
-                            st.set_meta(meta_key, json.dumps(persisted_live[:3000], ensure_ascii=False))
-                        except Exception:
-                            pass
+                        persisted_live = _merge_save_batch(box["items"] or [])
+                if not live_err and scan_state.get("error"):
+                    live_err = str(scan_state.get("error") or "")
                 cached_live = persisted_live
                 merged = []
                 seen = set()
@@ -1542,6 +1583,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "total_indexed": len(merged),
                     "live_count": len(cached_live),
                     "ingested_count": sum(1 for x in merged if x.get("ingested")),
+                    "scanning": bool(scan_state.get("running")),
                     "error": live_err,
                 })
 
