@@ -5037,40 +5037,156 @@ async function renderChannelsStudio(root) {
         },
       }, manualIn, h("button", { class: "btn btn-xs btn-secondary", type: "submit" }, "设为自动"));
 
-      midBody = h("div", { class: "ch-dm-stage" },
-        h("div", { class: "ch-mid-toolbar" },
-          h("span", { class: "muted num" }, dp.loading ? "正在读取私信联系人…" : `共 ${dp.items.length} 位联系人`),
-          h("button", {
-            class: "btn btn-xs btn-ghost",
-            type: "button",
-            disabled: dp.loading,
-            onclick: () => ensureMiddleData({ force: true }),
-          }, icon("refresh", "ic ic-xs"), "刷新联系人")),
-        dp.loading
-          ? h("div", { class: "ch-mid-loading muted" }, spinner("正在拉取私信联系人…"))
-          : dp.error
-            ? h("div", { class: "ch-mid-empty" },
-                h("p", { class: "muted" }, errText(dp.error)),
-                h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => ensureMiddleData({ force: true }) }, "重试"))
-            : dp.items.length
-              ? h("div", { class: "ch-dm-list" }, dp.items.map((item) => h("div", { class: `ch-dm-card dm-rule-${item.rule}` },
-                  buildDmAvatarNode(item),
-                  h("div", { class: "ch-dm-info" },
-                    h("div", { class: "ch-dm-head" },
-                      h("strong", { class: "ch-dm-name" }, item.contact),
-                      item.count > 0 ? h("span", { class: "muted num" }, `${item.count} 条`) : null),
-                    h("div", { class: "ch-dm-preview muted" }, item.preview || "暂无最近消息摘要")),
-                  h("div", { class: "ch-dm-policy-seg seg", role: "group", "aria-label": `${item.contact} 同步策略` },
-                    STUDIO_DM_POLICY_SHORT.map((opt) => h("button", {
-                      class: "btn btn-xs " + (item.rule === opt.key ? (opt.key === "auto" ? "btn-primary" : opt.key === "ignore" ? "btn-warn" : "btn-secondary") : "btn-ghost"),
-                      type: "button",
-                      title: opt.fullLabel,
-                      "aria-pressed": String(item.rule === opt.key),
-                      onclick: () => saveDmContactRule(item.contact, opt.key, drawStudio),
-                    }, opt.label))))))
-              : h("div", { class: "ch-mid-empty" },
-                  h("p", { class: "muted" }, "暂无私信联系人，请先扫码连接或点击刷新联系人。")),
-        addForm);
+      const loadDmMessages = async (contactName, { force = false } = {}) => {
+        if (!contactName) return;
+        st.selectedDmContact = contactName;
+        st.dmMsgCache = st.dmMsgCache || {};
+        st.dmMsgLoading = true;
+        st.dmMsgError = "";
+        drawStudio();
+        try {
+          const res = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=${force ? "1" : "0"}`);
+          st.dmMsgCache[contactName] = {
+            items: Array.isArray(res && res.items) ? res.items : [],
+            liveCount: Number((res && res.live_count) || 0),
+            ingestedCount: Number((res && res.ingested_count) || 0),
+          };
+          st.dmMsgError = String((res && res.error) || "");
+          // 首次点开且尚无实时列表时，自动顺手拉一次在线私信消息
+          if (!force && st.dmMsgCache[contactName].liveCount === 0 && !st.dmMsgError) {
+            st.dmMsgLoading = true;
+            drawStudio();
+            const liveRes = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=1`);
+            st.dmMsgCache[contactName] = {
+              items: Array.isArray(liveRes && liveRes.items) ? liveRes.items : st.dmMsgCache[contactName].items,
+              liveCount: Number((liveRes && liveRes.live_count) || 0),
+              ingestedCount: Number((liveRes && liveRes.ingested_count) || 0),
+            };
+            st.dmMsgError = String((liveRes && liveRes.error) || "");
+          }
+        } catch (err) {
+          st.dmMsgError = errText(err);
+        } finally {
+          st.dmMsgLoading = false;
+          drawStudio();
+        }
+      };
+
+      const selectedContact = st.selectedDmContact || "";
+      const selectedItem = selectedContact ? (dp.items.find((x) => x.contact === selectedContact) || { contact: selectedContact, avatar: "", rule: "manual" }) : null;
+      const msgBucket = selectedContact && st.dmMsgCache ? (st.dmMsgCache[selectedContact] || { items: [], liveCount: 0, ingestedCount: 0 }) : null;
+
+      midBody = selectedItem
+        ? h("div", { class: "ch-dm-stage ch-dm-thread" },
+            h("div", { class: "ch-mid-toolbar" },
+              h("div", { class: "ch-dm-thread-head" },
+                h("button", {
+                  class: "btn btn-xs btn-ghost",
+                  type: "button",
+                  onclick: () => { st.selectedDmContact = ""; drawStudio(); },
+                }, "← 返回联系人"),
+                buildDmAvatarNode(selectedItem),
+                h("strong", { class: "ch-dm-name" }, selectedItem.contact),
+                h("span", { class: "muted num" }, `${(msgBucket && msgBucket.items.length) || 0} 条视频`)),
+              h("div", { class: "btn-row" },
+                h("button", {
+                  class: "btn btn-xs btn-ghost",
+                  type: "button",
+                  disabled: !!st.dmMsgLoading,
+                  onclick: () => loadDmMessages(selectedItem.contact, { force: true }),
+                }, icon("refresh", "ic ic-xs"), "读取最新消息"),
+                h("button", {
+                  class: "btn btn-xs btn-primary",
+                  type: "button",
+                  onclick: async (e) => {
+                    await run(e.currentTarget, () => api("/api/channels/dm_ingest", { body: { contact: selectedItem.contact } }), {
+                      ok: () => `已开始同步「${selectedItem.contact}」的私信视频`,
+                    });
+                    scheduleSyncRefresh();
+                  },
+                }, "同步该联系人"))),
+            st.dmMsgError ? h("div", { class: "ch-dm-err muted" }, st.dmMsgError) : null,
+            st.dmMsgLoading
+              ? h("div", { class: "ch-mid-loading muted" }, spinner(`正在读取「${selectedItem.contact}」的私信视频与附言…`))
+              : (msgBucket && msgBucket.items.length)
+                ? h("div", { class: "ch-dm-msg-list" }, msgBucket.items.map((m) => h("div", {
+                    class: "ch-dm-msg-card" + (m.ingested ? " is-ingested" : ""),
+                  },
+                    h("div", { class: "ch-dm-msg-main" },
+                      h("div", { class: "ch-dm-msg-head" },
+                        h("strong", { class: "ch-dm-msg-title" }, m.title || `抖音视频 ${m.aweme_id}`),
+                        m.ingested
+                          ? h("span", { class: "pill pill-high" }, "已收录")
+                          : h("span", { class: "pill pill-unrated" }, "未收录")),
+                      m.dm_note ? h("div", { class: "card-intent-bar" },
+                        h("span", { class: "card-intent-tag" }, "附言"),
+                        h("span", { class: "card-intent-txt" }, m.dm_note)) : null,
+                      m.summary ? h("div", { class: "ch-dm-msg-summary muted" }, m.summary) : null),
+                    h("div", { class: "ch-dm-msg-actions" },
+                      m.ingested
+                        ? h("button", {
+                            class: "btn btn-xs btn-secondary",
+                            type: "button",
+                            onclick: () => go("workbench", m.record_id),
+                          }, "进入工作台")
+                        : h("button", {
+                            class: "btn btn-xs btn-primary",
+                            type: "button",
+                            onclick: async (e) => {
+                              await run(e.currentTarget, () => api("/api/channels/dm_ingest", {
+                                body: { aweme_id: m.aweme_id, contact: selectedItem.contact, dm_note: m.dm_note || "" },
+                              }), { ok: () => "已加入拉取与脱水队列" });
+                              scheduleSyncRefresh();
+                            },
+                          }, "拉取入库"),
+                      m.source_url ? h("a", {
+                        class: "btn btn-xs btn-ghost",
+                        href: safeUrl(m.source_url),
+                        target: "_blank",
+                        rel: "noopener",
+                      }, "原链") : null))))
+                : h("div", { class: "ch-mid-empty" },
+                    h("p", { class: "muted" }, "该会话暂未读取到分享视频，点右上角「读取最新消息」重新拉取。")))
+        : h("div", { class: "ch-dm-stage" },
+            h("div", { class: "ch-mid-toolbar" },
+              h("span", { class: "muted num" }, dp.loading ? "正在读取私信联系人…" : `共 ${dp.items.length} 位联系人（点击查看消息与视频）`),
+              h("button", {
+                class: "btn btn-xs btn-ghost",
+                type: "button",
+                disabled: dp.loading,
+                onclick: () => ensureMiddleData({ force: true }),
+              }, icon("refresh", "ic ic-xs"), "刷新联系人")),
+            dp.loading
+              ? h("div", { class: "ch-mid-loading muted" }, spinner("正在拉取私信联系人…"))
+              : dp.error
+                ? h("div", { class: "ch-mid-empty" },
+                    h("p", { class: "muted" }, errText(dp.error)),
+                    h("button", { class: "btn btn-xs btn-secondary", type: "button", onclick: () => ensureMiddleData({ force: true }) }, "重试"))
+                : dp.items.length
+                  ? h("div", { class: "ch-dm-list" }, dp.items.map((item) => h("div", {
+                      class: `ch-dm-card dm-rule-${item.rule} is-clickable`,
+                      onclick: (e) => {
+                        if (e.target.closest("button, a, input")) return;
+                        loadDmMessages(item.contact, { force: false });
+                      },
+                    },
+                      buildDmAvatarNode(item),
+                      h("div", { class: "ch-dm-info" },
+                        h("div", { class: "ch-dm-head" },
+                          h("strong", { class: "ch-dm-name" }, item.contact),
+                          item.count > 0 ? h("span", { class: "muted num" }, `${item.count} 条`) : null),
+                        h("div", { class: "ch-dm-preview muted" }, item.preview || "暂无最近消息摘要")),
+                      h("div", { class: "ch-dm-policy-seg seg", role: "group", "aria-label": `${item.contact} 同步策略` },
+                        STUDIO_DM_POLICY_SHORT.map((opt) => h("button", {
+                          class: "btn btn-xs " + (item.rule === opt.key ? (opt.key === "auto" ? "btn-primary" : opt.key === "ignore" ? "btn-warn" : "btn-secondary") : "btn-ghost"),
+                          type: "button",
+                          title: opt.fullLabel,
+                          "aria-pressed": String(item.rule === opt.key),
+                          onclick: () => saveDmContactRule(item.contact, opt.key, drawStudio),
+                        }, opt.label))))))
+                  : h("div", { class: "ch-mid-empty" },
+                      h("p", { class: "muted" }, "暂无私信联系人，请先扫码连接或点击刷新联系人。")),
+            addForm);
     } else {
       const cacheKey = `${platDef.key}:${subDef.key}`;
       const previewItems = st.previewCache[cacheKey] || [];

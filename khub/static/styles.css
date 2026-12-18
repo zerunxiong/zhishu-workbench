@@ -3595,3 +3595,21 @@ html[data-theme="dark"] .ch-range-pill.is-active {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* === V2.2.1 私信联系人内消息与分享视频视图 === */
+.ch-dm-card.is-clickable { cursor: pointer; transition: border-color 140ms ease, transform 140ms ease, background 140ms ease; }
+.ch-dm-card.is-clickable:hover { border-color: var(--accent, #2563EB); transform: translateY(-1px); }
+.ch-dm-thread-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ch-dm-msg-list { display: flex; flex-direction: column; gap: 10px; }
+.ch-dm-msg-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 14px;
+  background: var(--glass-surface, rgba(255,255,255,0.72));
+  border: 1px solid var(--border, rgba(15,23,42,0.08));
+}
+.ch-dm-msg-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.ch-dm-msg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ch-dm-msg-title { font-size: 14px; font-weight: 600; color: var(--text-1); }
+.ch-dm-msg-summary { font-size: 12.5px; line-height: 1.5; }
+.ch-dm-msg-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ch-dm-err { padding: 8px 12px; border-radius: 10px; background: rgba(239,68,68,0.08); color: #b91c1c; font-size: 12.5px; }

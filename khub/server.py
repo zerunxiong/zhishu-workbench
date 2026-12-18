@@ -1393,6 +1393,106 @@ class KHubHandler(BaseHTTPRequestHandler):
                         pass
                 return self._send_json(res)
 
+            if path == "/api/channels/dm_messages":
+                contact = str(q1("contact", "") or "").strip()
+                refresh = q1("refresh", "0") in ("1", "true", "yes")
+                limit = max(1, min(80, int(q1("limit", "40") or 40)))
+                if not contact:
+                    return self._send_json({"ok": False, "error": "请指定联系人名称", "items": []}, 400)
+                norm = lambda s: re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
+                norm_contact = norm(contact)
+                # 1) 先查本地库里该联系人已收录的私信视频
+                db_rows = st.list_records(platform="douyin", limit=200)
+                db_by_aid = {}
+                for r in db_rows:
+                    if r.source != "douyin_dm":
+                        continue
+                    ex = r.extra if isinstance(r.extra, dict) else {}
+                    sender = str(ex.get("dm_sender") or "")
+                    if sender and norm_contact not in norm(sender) and norm(sender) not in norm_contact:
+                        continue
+                    aid = str(ex.get("aweme_id") or r.record_id.replace("douyin_", ""))
+                    rd = _enrich_record_dict(r.to_dict(include_transcript=False))
+                    db_by_aid[aid] = {
+                        "aweme_id": aid,
+                        "record_id": r.record_id,
+                        "ingested": True,
+                        "title": rd.get("title") or f"抖音视频 {aid}",
+                        "summary": rd.get("tldr_one_liner") or rd.get("one_liner") or rd.get("summary") or "",
+                        "dm_note": str(ex.get("dm_note") or ""),
+                        "dm_sender": sender or contact,
+                        "cover": str(ex.get("cover") or rd.get("cover") or ""),
+                        "source_url": r.source_url or f"https://www.douyin.com/video/{aid}",
+                        "created_at": r.created_at or "",
+                    }
+                # 2) 按需在线拉取该联系人私信抽屉里的实时分享视频与附言（独立线程避免 Playwright 跨线程冲突）
+                live_err = ""
+                if not hasattr(channels, "_DM_MSG_CACHE"):
+                    channels._DM_MSG_CACHE = {}
+                if refresh:
+                    import threading
+                    from .adapters import douyin as dy_ad
+                    dy_ad.close_browser()
+                    box = {"items": [], "err": None}
+                    def _fetch_live():
+                        try:
+                            box["items"] = dy_ad.fetch_dm_share_items(
+                                limit=limit,
+                                log=app_log,
+                                title_hint=contact,
+                                interactive=False,
+                                allow_multi_sender=True,
+                            )
+                        except Exception as exc:
+                            box["err"] = exc
+                        finally:
+                            dy_ad.close_browser()
+                    th = threading.Thread(target=_fetch_live, daemon=True, name="khub-dm-messages")
+                    th.start()
+                    th.join(timeout=50)
+                    if box["err"] is not None:
+                        live_err = str(box["err"])[:220]
+                    else:
+                        channels._DM_MSG_CACHE[norm_contact] = list(box["items"] or [])
+                cached_live = list(channels._DM_MSG_CACHE.get(norm_contact) or [])
+                merged = []
+                seen = set()
+                for it in cached_live:
+                    aid = str(it.get("aweme_id") or "").strip()
+                    if not aid or aid in seen:
+                        continue
+                    seen.add(aid)
+                    if aid in db_by_aid:
+                        row = dict(db_by_aid[aid])
+                        if not row.get("dm_note") and it.get("dm_note"):
+                            row["dm_note"] = str(it.get("dm_note") or "")
+                        merged.append(row)
+                    else:
+                        merged.append({
+                            "aweme_id": aid,
+                            "record_id": f"douyin_{aid}",
+                            "ingested": False,
+                            "title": f"抖音私信分享视频 · {aid[-6:]}",
+                            "summary": "",
+                            "dm_note": str(it.get("dm_note") or ""),
+                            "dm_sender": str(it.get("dm_sender") or contact),
+                            "cover": "",
+                            "source_url": f"https://www.douyin.com/video/{aid}",
+                            "created_at": str(it.get("published_at") or it.get("collected_at") or ""),
+                        })
+                for aid, row in db_by_aid.items():
+                    if aid not in seen:
+                        seen.add(aid)
+                        merged.append(row)
+                return self._send_json({
+                    "ok": not live_err or bool(merged),
+                    "contact": contact,
+                    "items": merged[:limit],
+                    "live_count": len(cached_live),
+                    "ingested_count": sum(1 for x in merged if x.get("ingested")),
+                    "error": live_err,
+                })
+
             if path == "/api/channels/preview":
                 try:
                     preview = _channel_preview_payload(
@@ -1746,6 +1846,18 @@ class KHubHandler(BaseHTTPRequestHandler):
                     return self._send_json({"ok": False, "error": "仅允许有效的 http:// 或 https:// 链接"}, 400)
                 webbrowser.open(url)
                 return self._send_json({"ok": True, "url": url})
+
+            if path == "/api/channels/dm_ingest":
+                aid = str(body.get("aweme_id") or "").strip()
+                contact = str(body.get("contact") or "").strip()
+                dm_note = str(body.get("dm_note") or "").strip()
+                if aid:
+                    url = f"https://www.douyin.com/video/{aid}"
+                    raw_in = f"{dm_note}\n{url}" if dm_note else url
+                    jid, reused = enqueue_job("ingest", {"input": raw_in, "source": "douyin_dm", "dm_sender": contact, "dm_note": dm_note}, idem=f"dm_ingest:{aid}")
+                    return self._send_json({"ok": True, "job_id": jid, "reused": reused, "aweme_id": aid})
+                jid, reused = enqueue_job("sync_lane", {"lane": "douyin_dm", "title_hint": contact}, idem=f"sync:douyin_dm:{contact or 'all'}:{int(time.time()//30)}")
+                return self._send_json({"ok": True, "job_id": jid, "reused": reused, "contact": contact})
 
             if path == "/api/channels/dm_rules":
                 try:
