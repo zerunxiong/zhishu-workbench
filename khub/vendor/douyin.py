@@ -314,16 +314,22 @@ class Browser:
 
     def ensure_login(self, timeout=300, should_stop=lambda: False, interactive=True):
         self.start(headless=not interactive)
+        if not self.page:
+            self.close()
+            self.start(headless=not interactive)
         if self.logged_in():
             return True
-        if not self.page.url.startswith("https://www.douyin.com"):
+        if not (getattr(self.page, "url", "") or "").startswith("https://www.douyin.com"):
             self.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
         if self.logged_in():
             return True
         if not interactive:
-            raise NotLoggedIn("抖音登录态已过期，请在「渠道与管家」点击扫码重连")
+            raise NotLoggedIn("抖音登录态已过期，请在「平台与同步」点击扫码重连")
         self.start(headless=False)
-        if not self.page.url.startswith("https://www.douyin.com"):
+        if not self.page:
+            self.close()
+            self.start(headless=False)
+        if not (getattr(self.page, "url", "") or "").startswith("https://www.douyin.com"):
             self.page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
         self.log("请在弹出的浏览器窗口里用抖音 App 扫码登录（右上角「登录」）。最多等 5 分钟……")
         try:

@@ -1479,11 +1479,10 @@ class KHubHandler(BaseHTTPRequestHandler):
                                 interactive=False,
                                 allow_multi_sender=True,
                                 max_scrolls=scrolls,
+                                isolated=True,
                             )
                         except Exception as exc:
                             box["err"] = exc
-                        finally:
-                            dy_ad.close_browser()
                     th = threading.Thread(target=_fetch_live, daemon=True, name="khub-dm-messages")
                     th.start()
                     th.join(timeout=max(50, 40 + scrolls * 6))

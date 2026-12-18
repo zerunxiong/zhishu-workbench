@@ -424,6 +424,7 @@ def _fetch_dm_payload(
     interactive: bool = False,
     allow_multi_sender: bool = False,
     max_scrolls: int = 0,
+    isolated: bool = False,
 ) -> tuple[bytes, str]:
     import random
 
@@ -572,6 +573,15 @@ def _fetch_dm_payload(
             except Exception:
                 pass
 
+    if isolated:
+        b = dy.Browser("auto", log=log)
+        try:
+            return _do(b)
+        finally:
+            try:
+                b.close()
+            except Exception:
+                pass
     return _resilient(_do, headless=not interactive, log=log)
 
 
@@ -582,6 +592,7 @@ def fetch_dm_share_items(
     interactive: bool = False,
     allow_multi_sender: bool = False,
     max_scrolls: int = 0,
+    isolated: bool = False,
 ) -> list[dict]:
     pb, sender = _fetch_dm_payload(
         log=log,
@@ -589,6 +600,7 @@ def fetch_dm_share_items(
         interactive=interactive,
         allow_multi_sender=allow_multi_sender,
         max_scrolls=max_scrolls,
+        isolated=isolated,
     )
     return extract_dm_share_items(pb, default_sender=sender)[:max(0, int(limit))]
 
