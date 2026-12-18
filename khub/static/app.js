@@ -169,6 +169,7 @@ function fmtNum(n) {
 }
 
 function cleanDisplayTitle(rawTitleOrRec, fallback) {
+  const isPlaceholder = (s) => !s || /已保留画面分镜|视觉理解暂不可用|内容待补充/.test(s);
   let shortTitle = "";
   let rawTitle = "";
   let oneLiner = "";
@@ -177,8 +178,13 @@ function cleanDisplayTitle(rawTitleOrRec, fallback) {
     shortTitle = String(rawTitleOrRec.short_title || ex.short_title || "").trim();
     rawTitle = String(rawTitleOrRec.title || rawTitleOrRec.raw_caption || ex.raw_caption || "").trim();
     oneLiner = String(rawTitleOrRec.tldr_one_liner || ex.tldr_one_liner || rawTitleOrRec.one_liner || "").trim();
+    if (isPlaceholder(shortTitle)) shortTitle = "";
+    if (isPlaceholder(rawTitle)) rawTitle = String(rawTitleOrRec.raw_caption || ex.raw_caption || "").trim();
+    if (isPlaceholder(rawTitle)) rawTitle = "";
+    if (isPlaceholder(oneLiner)) oneLiner = "";
   } else {
     rawTitle = String(rawTitleOrRec || "").trim();
+    if (isPlaceholder(rawTitle)) rawTitle = "";
   }
   const source = shortTitle || rawTitle;
   const v21 = typeof window !== "undefined" ? window.ZhishuV21 : null;
@@ -5037,7 +5043,7 @@ async function renderChannelsStudio(root) {
         },
       }, manualIn, h("button", { class: "btn btn-xs btn-secondary", type: "submit" }, "设为自动"));
 
-      const loadDmMessages = async (contactName, { force = false } = {}) => {
+      const loadDmMessages = async (contactName, { force = false, scrolls = 0 } = {}) => {
         if (!contactName) return;
         st.selectedDmContact = contactName;
         st.dmMsgCache = st.dmMsgCache || {};
@@ -5045,20 +5051,21 @@ async function renderChannelsStudio(root) {
         st.dmMsgError = "";
         drawStudio();
         try {
-          const res = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=${force ? "1" : "0"}`);
+          const res = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=${force ? "1" : "0"}&scrolls=${scrolls}`);
           st.dmMsgCache[contactName] = {
             items: Array.isArray(res && res.items) ? res.items : [],
+            totalIndexed: Number((res && res.total_indexed) || (res && res.items && res.items.length) || 0),
             liveCount: Number((res && res.live_count) || 0),
             ingestedCount: Number((res && res.ingested_count) || 0),
           };
           st.dmMsgError = String((res && res.error) || "");
-          // 首次点开且尚无实时列表时，自动顺手拉一次在线私信消息
-          if (!force && st.dmMsgCache[contactName].liveCount === 0 && !st.dmMsgError) {
+          if (!force && scrolls === 0 && st.dmMsgCache[contactName].liveCount === 0 && !st.dmMsgError) {
             st.dmMsgLoading = true;
             drawStudio();
-            const liveRes = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=1`);
+            const liveRes = await api(`/api/channels/dm_messages?contact=${encodeURIComponent(contactName)}&refresh=1&scrolls=0`);
             st.dmMsgCache[contactName] = {
               items: Array.isArray(liveRes && liveRes.items) ? liveRes.items : st.dmMsgCache[contactName].items,
+              totalIndexed: Number((liveRes && liveRes.total_indexed) || (liveRes && liveRes.items && liveRes.items.length) || 0),
               liveCount: Number((liveRes && liveRes.live_count) || 0),
               ingestedCount: Number((liveRes && liveRes.ingested_count) || 0),
             };
@@ -5093,8 +5100,26 @@ async function renderChannelsStudio(root) {
                   class: "btn btn-xs btn-ghost",
                   type: "button",
                   disabled: !!st.dmMsgLoading,
-                  onclick: () => loadDmMessages(selectedItem.contact, { force: true }),
-                }, icon("refresh", "ic ic-xs"), "读取最新消息"),
+                  onclick: () => loadDmMessages(selectedItem.contact, { force: true, scrolls: 0 }),
+                }, icon("refresh", "ic ic-xs"), "读取最新"),
+                h("button", {
+                  class: "btn btn-xs btn-secondary",
+                  type: "button",
+                  disabled: !!st.dmMsgLoading,
+                  title: "慢速防风控向上翻页并断点保存历史索引",
+                  onclick: () => loadDmMessages(selectedItem.contact, { force: true, scrolls: 6 }),
+                }, "加载更早消息"),
+                h("button", {
+                  class: "btn btn-xs btn-ghost",
+                  type: "button",
+                  title: "使用当前 AI 接口重跑缺摘要记录的前置审片与脱水",
+                  onclick: async (e) => {
+                    const r = await run(e.currentTarget, () => api("/api/records/redehydrate", { body: { only_incomplete: true, limit: 10 } }), {
+                      ok: (res) => `已用 AI 重新审片脱水 ${(res && res.updated) || 0} 条`,
+                    });
+                    if (r) loadDmMessages(selectedItem.contact, { force: false, scrolls: 0 });
+                  },
+                }, "重跑 AI 脱水"),
                 h("button", {
                   class: "btn btn-xs btn-primary",
                   type: "button",

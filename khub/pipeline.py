@@ -231,6 +231,10 @@ def should_keep_original_video(rec: Record, fr=None) -> bool:
     fr_extra = getattr(fr, "extra", None) if fr is not None else None
     fr_extra = fr_extra if isinstance(fr_extra, dict) else {}
 
+    ai_route = extra.get("ai_route") if isinstance(extra.get("ai_route"), dict) else {}
+    if isinstance(ai_route.get("keep_original_video"), bool):
+        return ai_route["keep_original_video"]
+
     if extra.get("keep_original_video") is True or fr_extra.get("keep_original_video") is True:
         return True
 
@@ -633,6 +637,12 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
         rec.source,
         {"author": rec.author, "container_name": (rec.extra or {}).get("container_name", "")},
     )
+
+    # 2.85) 入库前先让 AI 审片路由，再决定是否留原片及前端排版模式
+    try:
+        dehydrator.ai_inspect_and_route(rec)
+    except Exception:
+        pass
 
     # 2.9) 纯美学/无文案剪辑或显式标记视频永久留存原片（先持久化到 vault/assets，再清理 MEDIA_DIR 临时缓存）
     _persist_original_video_if_needed(rec, fr=fr, log=log)

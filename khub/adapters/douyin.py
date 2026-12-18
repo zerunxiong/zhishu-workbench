@@ -421,7 +421,10 @@ def _fetch_dm_payload(
     title_hint: str = "",
     interactive: bool = False,
     allow_multi_sender: bool = False,
+    max_scrolls: int = 0,
 ) -> tuple[bytes, str]:
+    import random
+
     def _do(b):
         b.ensure_login(interactive=interactive)
         page = b.page
@@ -493,8 +496,43 @@ def _fetch_dm_payload(
                         if other:
                             page.mouse.click(other["x"], other["y"])
                             page.wait_for_timeout(1200)
-            if not pb and captured:
-                pb = b"\n".join(captured)
+            # 防风控慢速向上滚动翻页（每次随机停顿 2.2~3.8 秒，连续 2 次无新包自动停）
+            scroll_budget = max(0, min(15, int(max_scrolls or 0)))
+            if scroll_budget > 0 and (pb or captured):
+                empty_streak = 0
+                for step in range(scroll_budget):
+                    prev_count = len(captured)
+                    scrolled = page.evaluate(
+                        """() => {
+                          let best = null;
+                          for (const el of document.querySelectorAll('div, section')) {
+                            const r = el.getBoundingClientRect();
+                            if (r.width >= 260 && r.height >= 260 && el.scrollHeight > el.clientHeight + 40) {
+                              if (!best || el.scrollHeight > best.scrollHeight) best = el;
+                            }
+                          }
+                          if (!best) return null;
+                          best.scrollTop = 0;
+                          const br = best.getBoundingClientRect();
+                          return {x: Math.round(br.x + br.width / 2), y: Math.round(br.y + Math.min(180, br.height / 2))};
+                        }"""
+                    )
+                    if scrolled:
+                        page.mouse.move(scrolled["x"], scrolled["y"])
+                        page.mouse.wheel(0, -1400)
+                    page.wait_for_timeout(int(random.uniform(2200, 3800)))
+                    if len(captured) > prev_count:
+                        empty_streak = 0
+                    else:
+                        empty_streak += 1
+                        if empty_streak >= 2:
+                            break
+            chunks = []
+            if pb:
+                chunks.append(pb)
+            chunks.extend(captured)
+            if chunks:
+                pb = b"\n".join(chunks)
             if not pb:
                 # DOM 兜底：若私信已通过 WebSocket/内存缓存直接渲染在聊天窗内，尝试提取视频链接 ID
                 dom_ids = page.evaluate(
@@ -531,12 +569,14 @@ def fetch_dm_share_items(
     title_hint: str = "",
     interactive: bool = False,
     allow_multi_sender: bool = False,
+    max_scrolls: int = 0,
 ) -> list[dict]:
     pb, sender = _fetch_dm_payload(
         log=log,
         title_hint=title_hint,
         interactive=interactive,
         allow_multi_sender=allow_multi_sender,
+        max_scrolls=max_scrolls,
     )
     return extract_dm_share_items(pb, default_sender=sender)[:max(0, int(limit))]
 

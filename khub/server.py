@@ -1396,13 +1396,15 @@ class KHubHandler(BaseHTTPRequestHandler):
             if path == "/api/channels/dm_messages":
                 contact = str(q1("contact", "") or "").strip()
                 refresh = q1("refresh", "0") in ("1", "true", "yes")
-                limit = max(1, min(80, int(q1("limit", "40") or 40)))
+                scrolls = max(0, min(15, int(q1("scrolls", "0") or 0)))
+                limit = max(1, min(500, int(q1("limit", "200") or 200)))
                 if not contact:
                     return self._send_json({"ok": False, "error": "请指定联系人名称", "items": []}, 400)
                 norm = lambda s: re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
                 norm_contact = norm(contact)
+                meta_key = f"dm_index:{norm_contact}"
                 # 1) 先查本地库里该联系人已收录的私信视频
-                db_rows = st.list_records(platform="douyin", limit=200)
+                db_rows = st.list_records(platform="douyin", limit=500)
                 db_by_aid = {}
                 for r in db_rows:
                     if r.source != "douyin_dm":
@@ -1413,11 +1415,14 @@ class KHubHandler(BaseHTTPRequestHandler):
                         continue
                     aid = str(ex.get("aweme_id") or r.record_id.replace("douyin_", ""))
                     rd = _enrich_record_dict(r.to_dict(include_transcript=False))
+                    raw_t = str(rd.get("title") or "").strip()
+                    if any(m in raw_t for m in ("已保留画面分镜", "视觉理解暂不可用")):
+                        raw_t = f"抖音私信视频 · {aid[-6:]}"
                     db_by_aid[aid] = {
                         "aweme_id": aid,
                         "record_id": r.record_id,
                         "ingested": True,
-                        "title": rd.get("title") or f"抖音视频 {aid}",
+                        "title": raw_t or f"抖音视频 {aid}",
                         "summary": rd.get("tldr_one_liner") or rd.get("one_liner") or rd.get("summary") or "",
                         "dm_note": str(ex.get("dm_note") or ""),
                         "dm_sender": sender or contact,
@@ -1425,11 +1430,17 @@ class KHubHandler(BaseHTTPRequestHandler):
                         "source_url": r.source_url or f"https://www.douyin.com/video/{aid}",
                         "created_at": r.created_at or "",
                     }
-                # 2) 按需在线拉取该联系人私信抽屉里的实时分享视频与附言（独立线程避免 Playwright 跨线程冲突）
+                # 2) 读取持久化断点索引（重启不丢）
+                persisted_live = []
+                try:
+                    raw_idx = st.get_meta(meta_key)
+                    if raw_idx:
+                        persisted_live = json.loads(raw_idx) if isinstance(raw_idx, str) else list(raw_idx)
+                except Exception:
+                    persisted_live = []
+                # 3) 按需慢速翻页拉取该联系人私信抽屉里的实时分享视频与附言（独立线程避免 Playwright 跨线程冲突）
                 live_err = ""
-                if not hasattr(channels, "_DM_MSG_CACHE"):
-                    channels._DM_MSG_CACHE = {}
-                if refresh:
+                if refresh or scrolls > 0:
                     import threading
                     from .adapters import douyin as dy_ad
                     dy_ad.close_browser()
@@ -1437,11 +1448,12 @@ class KHubHandler(BaseHTTPRequestHandler):
                     def _fetch_live():
                         try:
                             box["items"] = dy_ad.fetch_dm_share_items(
-                                limit=limit,
+                                limit=max(limit, 400),
                                 log=app_log,
                                 title_hint=contact,
                                 interactive=False,
                                 allow_multi_sender=True,
+                                max_scrolls=scrolls,
                             )
                         except Exception as exc:
                             box["err"] = exc
@@ -1449,12 +1461,27 @@ class KHubHandler(BaseHTTPRequestHandler):
                             dy_ad.close_browser()
                     th = threading.Thread(target=_fetch_live, daemon=True, name="khub-dm-messages")
                     th.start()
-                    th.join(timeout=50)
+                    th.join(timeout=max(50, 40 + scrolls * 6))
                     if box["err"] is not None:
                         live_err = str(box["err"])[:220]
                     else:
-                        channels._DM_MSG_CACHE[norm_contact] = list(box["items"] or [])
-                cached_live = list(channels._DM_MSG_CACHE.get(norm_contact) or [])
+                        # 增量合并进持久化索引（断点续传累积，不丢旧索引）
+                        by_id = {str(x.get("aweme_id") or ""): x for x in persisted_live if isinstance(x, dict) and x.get("aweme_id")}
+                        for x in (box["items"] or []):
+                            aid = str(x.get("aweme_id") or "").strip()
+                            if aid:
+                                if aid in by_id:
+                                    if not by_id[aid].get("dm_note") and x.get("dm_note"):
+                                        by_id[aid]["dm_note"] = x["dm_note"]
+                                else:
+                                    by_id[aid] = x
+                        persisted_live = list(by_id.values())
+                        persisted_live.sort(key=lambda x: int(x["aweme_id"]) if str(x.get("aweme_id", "")).isdigit() else 0, reverse=True)
+                        try:
+                            st.set_meta(meta_key, json.dumps(persisted_live[:3000], ensure_ascii=False))
+                        except Exception:
+                            pass
+                cached_live = persisted_live
                 merged = []
                 seen = set()
                 for it in cached_live:
@@ -1488,6 +1515,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "ok": not live_err or bool(merged),
                     "contact": contact,
                     "items": merged[:limit],
+                    "total_indexed": len(merged),
                     "live_count": len(cached_live),
                     "ingested_count": sum(1 for x in merged if x.get("ingested")),
                     "error": live_err,
@@ -1846,6 +1874,37 @@ class KHubHandler(BaseHTTPRequestHandler):
                     return self._send_json({"ok": False, "error": "仅允许有效的 http:// 或 https:// 链接"}, 400)
                 webbrowser.open(url)
                 return self._send_json({"ok": True, "url": url})
+
+            if path == "/api/records/redehydrate":
+                from . import dehydrator as _deh
+                ids = [str(x).strip() for x in (body.get("record_ids") or []) if str(x).strip()]
+                limit_n = max(1, min(30, int(body.get("limit") or 10)))
+                only_incomplete = bool(body.get("only_incomplete", not ids))
+                targets = []
+                if ids:
+                    for rid in ids[:limit_n]:
+                        rec = st.get(rid, with_segments=True)
+                        if rec:
+                            targets.append(rec)
+                else:
+                    for rec in st.list_records(limit=200):
+                        if len(targets) >= limit_n:
+                            break
+                        if not only_incomplete or _deh.is_placeholder_summary(rec.one_liner) or _deh.is_placeholder_summary(rec.title):
+                            full = st.get(rec.record_id, with_segments=True)
+                            if full:
+                                targets.append(full)
+                updated = 0
+                errors = []
+                for rec in targets:
+                    try:
+                        _deh.ai_inspect_and_route(rec)
+                        _deh.dehydrate(rec)
+                        st.upsert(rec, rec.segments)
+                        updated += 1
+                    except Exception as exc:
+                        errors.append(f"{rec.record_id}:{str(exc)[:80]}")
+                return self._send_json({"ok": True, "processed": len(targets), "updated": updated, "errors": errors[:5]})
 
             if path == "/api/channels/dm_ingest":
                 aid = str(body.get("aweme_id") or "").strip()

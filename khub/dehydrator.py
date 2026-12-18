@@ -463,3 +463,92 @@ def _apply_heuristic(rec: Record) -> Record:
             note["steps"] = visual_steps[:8]
         rec.extra["note"] = note
     return _finalize_editorial_metadata(rec)
+
+
+_PLACEHOLDER_MARKERS = ("已保留画面分镜", "视觉理解暂不可用", "内容待补充")
+
+
+def is_placeholder_summary(text: str) -> bool:
+    s = str(text or "").strip()
+    return not s or any(m in s for m in _PLACEHOLDER_MARKERS)
+
+
+def ai_inspect_and_route(rec: Record, *, settings: dict | None = None) -> dict:
+    """入库前先让 AI 审看内容，再决定处理方式（留原片/抽步骤/图文画廊）与排版模式。"""
+    s = settings if isinstance(settings, dict) else config.load_settings()
+    extra = rec.extra if isinstance(rec.extra, dict) else {}
+    base_url = str(s.get("llm_base_url") or "").strip()
+    api_key = str(s.get("llm_api_key") or "").strip()
+    model = str((s.get("ai_routing") or {}).get("fast_model") or s.get("llm_model") or "").strip()
+    is_local = base_url.startswith("http://127.0.0.1") or base_url.startswith("http://localhost")
+    if not base_url or not model or (not api_key and not is_local):
+        return {"ok": False, "mode": "offline_fallback"}
+
+    caption = _original_caption(rec)
+    visual = str(extra.get("visual_screen_text") or ((extra.get("storyboard") or {}).get("vision") or {}).get("summary") or "")
+    dm_note = str(extra.get("dm_note") or "")
+    transcript = "" if extra.get("transcript_is_bgm_lyrics") else str(rec.transcript or "")[:1200]
+    prompt = (
+        "你是知枢工作台的内容前置审片与排版路由器。请根据以下视频/图文线索，先判断内容类型，再决定处理策略与排版模式。\n"
+        "严格输出 JSON 对象，字段如下：\n"
+        '{"content_type":"tutorial|knowledge_ppt|aesthetic_edit|photo_essay|opinion_news|low_value",'
+        '"keep_original_video":false,'
+        '"layout_mode":"steps_sop|gallery_cards|cinema_player|editorial_digest",'
+        '"clean_title":"不超过24字的干净中文标题",'
+        '"tldr_one_liner":"1-2句说人话的内容概要",'
+        '"reason":"一句路由判断理由"}\n'
+        "规则：纯炫技剪辑/高美学无口播画面 keep_original_video 设为 true 且 layout_mode 为 cinema_player；"
+        "实操教程/软件硬件步骤 layout_mode 为 steps_sop；穿搭/图文清单 layout_mode 为 gallery_cards；"
+        "其余资讯观点 layout_mode 为 editorial_digest。\n\n"
+        f"原标题：{rec.title}\n"
+        f"原平台文案：{caption[:600]}\n"
+        f"用户附言：{dm_note[:300]}\n"
+        f"画面读屏：{visual[:800]}\n"
+        f"口播字幕：{transcript[:900]}\n"
+    )
+    try:
+        from urllib import request as urlreq
+
+        url = base_url.rstrip("/") + "/chat/completions"
+        payload = json.dumps({
+            "model": model,
+            "temperature": 0.1,
+            "max_tokens": 360,
+            "messages": [{"role": "user", "content": prompt}],
+        }, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        req = urlreq.Request(url, data=payload, headers=headers, method="POST")
+        with urlreq.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8", "ignore"))
+        raw_txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        m = re.search(r"\{[\s\S]*\}", raw_txt)
+        parsed = json.loads(m.group(0) if m else raw_txt)
+        if not isinstance(parsed, dict):
+            return {"ok": False, "mode": "parse_error"}
+        route = {
+            "ok": True,
+            "mode": "ai",
+            "content_type": str(parsed.get("content_type") or "opinion_news"),
+            "keep_original_video": bool(parsed.get("keep_original_video")),
+            "layout_mode": str(parsed.get("layout_mode") or "editorial_digest"),
+            "clean_title": str(parsed.get("clean_title") or "").strip()[:32],
+            "tldr_one_liner": str(parsed.get("tldr_one_liner") or "").strip()[:160],
+            "reason": str(parsed.get("reason") or "").strip()[:120],
+        }
+        rec.extra = dict(extra)
+        rec.extra["ai_route"] = route
+        rec.extra["layout_mode"] = route["layout_mode"]
+        if route["keep_original_video"]:
+            rec.extra["keep_original_video"] = True
+        if route["clean_title"] and not is_placeholder_summary(route["clean_title"]):
+            rec.extra["short_title"] = route["clean_title"]
+            if not rec.title or is_placeholder_summary(rec.title):
+                rec.title = route["clean_title"]
+        if route["tldr_one_liner"] and not is_placeholder_summary(route["tldr_one_liner"]):
+            rec.extra["tldr_one_liner"] = route["tldr_one_liner"]
+            rec.one_liner = route["tldr_one_liner"]
+        return route
+    except Exception as exc:
+        return {"ok": False, "mode": "error", "error": str(exc)[:160]}
