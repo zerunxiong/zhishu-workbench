@@ -416,54 +416,128 @@ def extract_dm_share_items(pb: bytes, *, default_sender: str = "", collected_at:
 extract_dm_metadata = extract_dm_share_items
 
 
-def _fetch_dm_payload(log=print, title_hint: str = "", interactive: bool = False) -> tuple[bytes, str]:
+def _fetch_dm_payload(
+    log=print,
+    title_hint: str = "",
+    interactive: bool = False,
+    allow_multi_sender: bool = False,
+) -> tuple[bytes, str]:
     def _do(b):
         b.ensure_login(interactive=interactive)
         page = b.page
-        page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(3000)
-        hit = page.evaluate(_JS_OPEN_MSG)
-        if not hit:
-            raise dy.NotLoggedIn("未找到抖音消息入口（登录态可能已过期）")
-        page.mouse.click(hit["x"], hit["y"])
-        page.wait_for_timeout(3200)
-        convs = page.evaluate(_JS_CONV_LIST)
-        if not convs:
-            raise RuntimeError("消息抽屉未返回会话列表")
-        target = None
-        if title_hint:
-            for c in convs:
-                if title_hint in (c.get("title") or ""):
-                    target = c
-                    break
-            if target is None:
-                raise RuntimeError(f"未找到标题包含「{title_hint}」的自聊会话")
-        target = target or convs[0]
-        pb = None
-        for attempt in (1, 2):
+        captured: list[bytes] = []
+
+        def _on_resp(r):
+            u = r.url or ""
+            if "get_by_conversation" in u or "messages_in_conversation" in u or ("/v1/message/" in u) or ("/im/" in u and "message" in u):
+                try:
+                    body = r.body()
+                    if body:
+                        captured.append(body)
+                except Exception:
+                    pass
+
+        page.on("response", _on_resp)
+        try:
+            page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(2800)
+            hit = page.evaluate(_JS_OPEN_MSG)
+            if not hit:
+                page.wait_for_timeout(2000)
+                hit = page.evaluate(_JS_OPEN_MSG)
+            if not hit:
+                raise dy.NotLoggedIn("未找到抖音消息入口（登录态可能已过期）")
+            page.mouse.move(hit["x"], hit["y"])
+            page.wait_for_timeout(1200)
+            convs = page.evaluate(_JS_CONV_LIST) or []
+            if not convs:
+                page.mouse.click(hit["x"], hit["y"])
+                for _ in range(24):
+                    page.wait_for_timeout(500)
+                    convs = page.evaluate(_JS_CONV_LIST) or []
+                    if convs:
+                        break
+            if not convs:
+                raise RuntimeError("消息抽屉未返回会话列表")
+            target = None
+            if title_hint:
+                norm_hint = re.sub(r"\s+", "", title_hint).replace("(", "（").replace(")", "）")
+                for c in convs:
+                    ct = str(c.get("title") or "")
+                    norm_ct = re.sub(r"\s+", "", ct).replace("(", "（").replace(")", "）")
+                    if title_hint in ct or norm_hint in norm_ct or norm_ct in norm_hint:
+                        target = c
+                        break
+                if target is None:
+                    raise RuntimeError(f"未找到标题包含「{title_hint}」的私信会话")
+            target = target or convs[0]
+            pb = None
+            for attempt in (1, 2):
+                captured.clear()
+                try:
+                    with page.expect_response(
+                        lambda r: ("get_by_conversation" in (r.url or "")) or ("messages_in_conversation" in (r.url or "")),
+                        timeout=12000,
+                    ) as wi:
+                        page.mouse.click(target["x"], target["y"])
+                    pb = wi.value.body()
+                    if pb:
+                        break
+                except Exception:
+                    page.wait_for_timeout(2000)
+                    if captured:
+                        pb = b"\n".join(captured)
+                        break
+                    if attempt == 1:
+                        other = next((c for c in convs if c.get("i") != target.get("i")), None)
+                        if other:
+                            page.mouse.click(other["x"], other["y"])
+                            page.wait_for_timeout(1200)
+            if not pb and captured:
+                pb = b"\n".join(captured)
+            if not pb:
+                # DOM 兜底：若私信已通过 WebSocket/内存缓存直接渲染在聊天窗内，尝试提取视频链接 ID
+                dom_ids = page.evaluate(
+                    """() => {
+                      const ids = [];
+                      for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/note/"]')) {
+                        const m = (a.getAttribute('href') || '').match(/(?:video|note)\\/(\\d{15,20})/);
+                        if (m) ids.push(m[1]);
+                      }
+                      return Array.from(new Set(ids));
+                    }"""
+                ) or []
+                if dom_ids:
+                    pb = "".join(f'{{"itemId":"{vid}"}}' for vid in dom_ids).encode("utf-8")
+            if not pb:
+                raise RuntimeError("未捕获到私信分享数据流")
+            if not allow_multi_sender:
+                prefixes = {m.decode() for m in re.findall(rb'"share_id":"(\d+)_', pb)}
+                if len(prefixes) > 1:
+                    raise RuntimeError("检测到多个发送者，疑似群聊/好友会话而非自聊，已安全中止")
+            return pb, str(target.get("title") or title_hint or "")
+        finally:
             try:
-                with page.expect_response(lambda r: "get_by_conversation" in r.url, timeout=15000) as wi:
-                    page.mouse.click(target["x"], target["y"])
-                pb = wi.value.body()
-                break
+                page.remove_listener("response", _on_resp)
             except Exception:
-                if attempt == 1:
-                    other = next((c for c in convs if c.get("i") != target.get("i")), None)
-                    if other:
-                        page.mouse.click(other["x"], other["y"])
-                        page.wait_for_timeout(1000)
-        if not pb:
-            raise RuntimeError("未捕获到私信分享数据流")
-        prefixes = {m.decode() for m in re.findall(rb'"share_id":"(\d+)_', pb)}
-        if len(prefixes) > 1:
-            raise RuntimeError("检测到多个发送者，疑似群聊/好友会话而非自聊，已安全中止")
-        return pb, str(target.get("title") or title_hint or "")
+                pass
 
     return _resilient(_do, headless=not interactive, log=log)
 
 
-def fetch_dm_share_items(limit: int = 20, log=print, title_hint: str = "", interactive: bool = False) -> list[dict]:
-    pb, sender = _fetch_dm_payload(log=log, title_hint=title_hint, interactive=interactive)
+def fetch_dm_share_items(
+    limit: int = 20,
+    log=print,
+    title_hint: str = "",
+    interactive: bool = False,
+    allow_multi_sender: bool = False,
+) -> list[dict]:
+    pb, sender = _fetch_dm_payload(
+        log=log,
+        title_hint=title_hint,
+        interactive=interactive,
+        allow_multi_sender=allow_multi_sender,
+    )
     return extract_dm_share_items(pb, default_sender=sender)[:max(0, int(limit))]
 
 

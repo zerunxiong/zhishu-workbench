@@ -653,11 +653,41 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     if policy["mode"] == "latest_n" and not policy.get("_latest_n_explicit"):
         policy["latest_n"] = max(1, int(limit))
     fetch_limit = policy["latest_n"] if policy["mode"] == "latest_n" else max(1, int(policy.get("daily_index_limit") or 1000))
-    try:
-        items = dy_ad.fetch_dm_share_items(limit=fetch_limit, log=log, title_hint=title_hint, interactive=interactive)
-    except vdy.NotLoggedIn as e:
-        store.update_channel_health("douyin_dm", "login_required", str(e))
-        return {"state": "login_required", "message": str(e), "new": 0}
+    _s, dm_rules, dm_whitelist = _douyin_dm_settings()
+    targets = [t for t, r in dm_rules.items() if r == "auto"]
+    for t in dm_whitelist:
+        if t and t not in targets and dm_rules.get(t) != "ignore":
+            targets.append(t)
+    if title_hint and title_hint not in targets and dm_rules.get(title_hint) != "ignore":
+        targets.append(title_hint)
+    if not targets:
+        targets = [title_hint]
+
+    items: list[dict] = []
+    seen_aids: set[str] = set()
+    last_err: Exception | None = None
+    for target in targets:
+        try:
+            batch = dy_ad.fetch_dm_share_items(
+                limit=fetch_limit,
+                log=log,
+                title_hint=target,
+                interactive=interactive,
+                allow_multi_sender=bool(target),
+            )
+            for it in batch:
+                aid = str(it.get("aweme_id") or "")
+                if aid and aid not in seen_aids:
+                    seen_aids.add(aid)
+                    items.append(it)
+        except vdy.NotLoggedIn as e:
+            store.update_channel_health("douyin_dm", "login_required", str(e))
+            return {"state": "login_required", "message": str(e), "new": 0}
+        except Exception as e:
+            last_err = e
+            log(f"[khub] 抖音私信「{target or '默认会话'}」拉取异常：{e}")
+    if not items and last_err is not None:
+        raise last_err
     items = apply_collection_policy(items, policy=policy)
     items = apply_deep_read_budget(items, policy=policy)
     ad = dy_ad.DouyinAdapter()

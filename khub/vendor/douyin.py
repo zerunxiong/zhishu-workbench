@@ -280,7 +280,7 @@ class Browser:
                 err_line = str(e).splitlines()[0][:160]
                 errors.append(f"{ch}: {err_line}")
                 # 若已有已登录目录被其它窗口占用：优先用无锁 storage_state 快照无缝启动，绝不切到空白浏览器
-                if has_existing_profile and self.channel == "auto":
+                if has_existing_profile and getattr(self, "browser", "auto") == "auto":
                     if headless and self._start_ephemeral_from_state(ch, True):
                         return
                     self.close()
