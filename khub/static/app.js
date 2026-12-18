@@ -2960,7 +2960,7 @@ function renderWorkbench() {
           h("button", {
             class: "icon-btn icon-btn-xs wb-remove-btn",
             type: "button",
-            title: "移出工作台（保留在知识库，5 秒内可撤销）",
+            title: "移出工作台",
             "aria-label": "移出工作台",
             onclick: removeFromWorkbench,
           }, icon("archive", "ic ic-xs")))),
@@ -5089,17 +5089,28 @@ async function renderChannelsStudio(root) {
 
       midBody = selectedItem
         ? h("div", { class: "ch-dm-stage ch-dm-thread" },
-            h("div", { class: "ch-mid-toolbar" },
-              h("div", { class: "ch-dm-thread-head" },
+            h("div", { class: "ch-dm-sticky-header" },
+              h("div", { class: "ch-dm-top-row" },
+                h("div", { class: "ch-dm-thread-head" },
+                  h("button", {
+                    class: "btn btn-xs btn-ghost",
+                    type: "button",
+                    onclick: () => { st.selectedDmContact = ""; drawStudio(); },
+                  }, "← 返回联系人"),
+                  buildDmAvatarNode(selectedItem),
+                  h("strong", { class: "ch-dm-name" }, selectedItem.contact),
+                  h("span", { class: "pill pill-unrated num" }, `${(msgBucket && msgBucket.items.length) || 0} 条`)),
                 h("button", {
-                  class: "btn btn-xs btn-ghost",
+                  class: "btn btn-xs btn-primary",
                   type: "button",
-                  onclick: () => { st.selectedDmContact = ""; drawStudio(); },
-                }, "← 返回联系人"),
-                buildDmAvatarNode(selectedItem),
-                h("strong", { class: "ch-dm-name" }, selectedItem.contact),
-                h("span", { class: "muted num" }, `${(msgBucket && msgBucket.items.length) || 0} 条视频`)),
-              h("div", { class: "btn-row" },
+                  onclick: async (e) => {
+                    await run(e.currentTarget, () => api("/api/channels/dm_ingest", { body: { contact: selectedItem.contact } }), {
+                      ok: () => `已开始同步「${selectedItem.contact}」的私信视频`,
+                    });
+                    scheduleSyncRefresh();
+                  },
+                }, "同步该联系人")),
+              h("div", { class: "ch-dm-action-rail" },
                 h("button", {
                   class: "btn btn-xs btn-ghost",
                   type: "button",
@@ -5110,30 +5121,18 @@ async function renderChannelsStudio(root) {
                   class: "btn btn-xs btn-secondary",
                   type: "button",
                   disabled: !!st.dmMsgLoading,
-                  title: "慢速防风控向上翻页并断点保存历史索引",
                   onclick: () => loadDmMessages(selectedItem.contact, { force: true, scrolls: 6 }),
                 }, "加载更早消息"),
                 h("button", {
                   class: "btn btn-xs btn-ghost",
                   type: "button",
-                  title: "使用当前 AI 接口重跑缺摘要记录的前置审片与脱水",
                   onclick: async (e) => {
                     const r = await run(e.currentTarget, () => api("/api/records/redehydrate", { body: { only_incomplete: true, limit: 10 } }), {
                       ok: (res) => `已用 AI 重新审片脱水 ${(res && res.updated) || 0} 条`,
                     });
                     if (r) loadDmMessages(selectedItem.contact, { force: false, scrolls: 0 });
                   },
-                }, "重跑 AI 脱水"),
-                h("button", {
-                  class: "btn btn-xs btn-primary",
-                  type: "button",
-                  onclick: async (e) => {
-                    await run(e.currentTarget, () => api("/api/channels/dm_ingest", { body: { contact: selectedItem.contact } }), {
-                      ok: () => `已开始同步「${selectedItem.contact}」的私信视频`,
-                    });
-                    scheduleSyncRefresh();
-                  },
-                }, "同步该联系人"))),
+                }, "重跑 AI 脱水"))),
             st.dmMsgError ? h("div", { class: "ch-dm-err muted" }, st.dmMsgError) : null,
             st.dmMsgLoading
               ? h("div", { class: "ch-mid-loading muted" }, spinner(`正在读取「${selectedItem.contact}」的私信视频与附言…`))

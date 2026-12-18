@@ -531,7 +531,7 @@
               type: "button",
               class: "icon-ban-btn",
               "aria-label": "剔除且不再收录",
-              title: "剔除且不再收录（永不复录）",
+              title: "剔除且不再收录",
               onClick: (e) => {
                 e.stopPropagation();
                 cbs.onBlock(lead);
@@ -625,7 +625,7 @@
       type: "button",
       class: "icon-ban-btn",
       "aria-label": "剔除且不再收录",
-      title: "剔除且不再收录（永不复录）",
+      title: "剔除且不再收录",
       onClick: (e) => {
         e.stopPropagation();
         if (cbs.instantBlock || confirmBlock) {
@@ -644,7 +644,7 @@
             blockBtn.replaceChildren(makeSvgIcon("i-ban", "ic ic-sm"));
             blockBtn.classList.remove("is-confirm");
             blockBtn.setAttribute("aria-label", "剔除且不再收录");
-            blockBtn.setAttribute("title", "剔除且不再收录（永不复录）");
+            blockBtn.setAttribute("title", "剔除且不再收录");
           }
         }, 3200);
       },
