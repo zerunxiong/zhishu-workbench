@@ -1389,6 +1389,31 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if live_items and not res.get("degraded"):
                     try:
                         st.set_channel_health("douyin_dm", "ok", f"已读取 {len(live_items)} 个私信联系人")
+                        st.set_meta("douyin_dm_contacts_cache", json.dumps(live_items[:60], ensure_ascii=False))
+                    except Exception:
+                        pass
+                elif not live_items:
+                    # 重启首次加载且在线未就绪时，回填上次持久化保存的联系人与头像
+                    try:
+                        raw_cached = st.get_meta("douyin_dm_contacts_cache")
+                        if raw_cached:
+                            cached_list = json.loads(raw_cached) if isinstance(raw_cached, str) else list(raw_cached)
+                            if cached_list:
+                                existing = {str(x.get("title") or ""): x for x in (res.get("items") or []) if isinstance(x, dict)}
+                                merged_items = []
+                                for it in cached_list:
+                                    t = str(it.get("title") or "").strip()
+                                    if not t:
+                                        continue
+                                    base = dict(it)
+                                    if t in existing:
+                                        base.update({k: existing[t][k] for k in ("rule", "rule_label", "auto") if k in existing[t]})
+                                    merged_items.append(base)
+                                for t, ex_it in existing.items():
+                                    if t and not any(m.get("title") == t for m in merged_items):
+                                        merged_items.append(ex_it)
+                                res["items"] = merged_items
+                                res["cached"] = True
                     except Exception:
                         pass
                 return self._send_json(res)

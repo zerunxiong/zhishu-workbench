@@ -4936,9 +4936,13 @@ async function renderChannelsStudio(root) {
     const platDef = studioGetActivePlatformDef();
     const subDef = studioGetActiveSubDef(platDef);
     if (subDef.key === "dm") {
-      if (force || !store.dmPicker.loaded) {
+      const dp = store.dmPicker;
+      const stale = !dp.lastRefreshedAt || (Date.now() - dp.lastRefreshedAt > 10 * 60 * 1000);
+      const hasLiveAvatar = Array.isArray(dp.items) && dp.items.some((x) => x && x.avatar);
+      if (force || !dp.loaded || stale || !hasLiveAvatar) {
         drawStudio();
-        await loadDmConversations({ force });
+        await loadDmConversations({ force: force || stale || !hasLiveAvatar });
+        dp.lastRefreshedAt = Date.now();
         drawStudio();
       }
     } else {
