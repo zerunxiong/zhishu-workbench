@@ -5565,13 +5565,45 @@ async function renderChannelsStudio(root) {
 }
 
 let _fastSyncPollTimer = null;
+let _prevSyncNewOk = 0;
+let _prevSyncBusy = false;
 function updateChannelStats() {
   if (!store.summary) return;
   const w = store.summary.worker || {};
+  const prog = (w && w.sync_progress) || {};
   const el = $("#ch-live-status");
   if (el) {
     el.textContent = w.busy && w.current_task ? w.current_task : (w.last_sync ? `上次同步 ${w.last_sync}` : "后台静默守候");
   }
+  const curNewOk = Number(prog.new_ok || 0);
+  const nowBusy = Boolean(w.busy || prog.active);
+  // 每当后台新入库视频数量增加，或同步刚结束时，自动刷新中栏“未收录 -> 已收录”与右栏通道健康摘要
+  if (store.view === "channels" && ((nowBusy && curNewOk > _prevSyncNewOk) || (_prevSyncBusy && !nowBusy))) {
+    const st = store.studio;
+    api("/api/channels").then((r) => {
+      if (r) st.channelsData = r;
+      if (st.selectedDmContact) {
+        api(`/api/channels/dm_messages?contact=${encodeURIComponent(st.selectedDmContact)}&refresh=0&limit=5000`).then((res) => {
+          if (res && Array.isArray(res.items)) {
+            st.dmMsgCache = st.dmMsgCache || {};
+            st.dmMsgCache[st.selectedDmContact] = {
+              items: res.items,
+              totalIndexed: Number(res.total_indexed || res.items.length || 0),
+              liveCount: Number(res.live_count || 0),
+              ingestedCount: Number(res.ingested_count || 0),
+              scanning: !!res.scanning,
+            };
+          }
+          if (store.view === "channels") renderChannelsStudio($("#channels-studio-root"));
+        }).catch(() => {});
+      } else if (store.view === "channels") {
+        renderChannelsStudio($("#channels-studio-root"));
+      }
+    }).catch(() => {});
+  }
+  _prevSyncNewOk = nowBusy ? curNewOk : 0;
+  _prevSyncBusy = nowBusy;
+
   const slot = $("#ch-sync-live-slot");
   if (slot && store.view === "channels") {
     const st = store.studio;
@@ -5588,8 +5620,7 @@ function updateChannelStats() {
     };
     mount(slot, buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch));
   }
-  const prog = (w && w.sync_progress) || {};
-  if ((w.busy || prog.active) && store.view === "channels") {
+  if (nowBusy && store.view === "channels") {
     if (_fastSyncPollTimer) clearTimeout(_fastSyncPollTimer);
     _fastSyncPollTimer = setTimeout(() => pollSummary(), 1500);
   }

@@ -568,6 +568,7 @@ def _execute_job(st: Store, job: dict):
                 payload.get("lane") or "",
                 store=st,
                 interactive=bool(payload.get("interactive", False)),
+                title_hint=str(payload.get("title_hint") or ""),
                 log=app_log,
             )
             st.finish_job(jid, "done", result=res)
