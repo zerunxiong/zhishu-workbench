@@ -799,7 +799,7 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     update_sync_progress(total=total_n, current=0, skipped=skipped, phase=f"正在拉取与脱水 (0/{total_n})" if total_n else "全部候选均已收录")
     for idx, item in enumerate(todo_items, 1):
         aid = str(item.get("aweme_id") or "")
-        hint_t = str(item.get("title") or item.get("dm_note") or f"私信视频 · {aid[-6:]}").strip()[:42]
+        hint_t = str(item.get("title") or item.get("dm_note") or f"待读取标题（ID尾号 {aid[-6:]}）").strip()[:42]
         update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=hint_t)
         try:
             fr = ad.fetch(aid, log=log, interactive=interactive)

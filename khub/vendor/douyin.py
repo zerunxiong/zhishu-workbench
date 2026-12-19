@@ -353,10 +353,39 @@ class Browser:
     def fetch_detail(self, aweme_id: str, kind: str = "video") -> dict:
         self.start()
         hits = []
+        comment_hits = []
 
         def on_resp(r):
-            if "douyin.com" in r.url and "/aweme/" in r.url and "/detail" in r.url:
+            u = r.url or ""
+            if "douyin.com" not in u:
+                return
+            if "/aweme/" in u and "/detail" in u:
                 hits.append(r)
+            elif "/comment/list" in u:
+                comment_hits.append(r)
+
+        def _extract_comments() -> list[dict]:
+            out = []
+            seen_cid = set()
+            while comment_hits:
+                cr = comment_hits.pop(0)
+                try:
+                    cj = cr.json()
+                except Exception:
+                    continue
+                raw = cj.get("comments") or (cj.get("data") or {}).get("comments") or []
+                if not isinstance(raw, list):
+                    continue
+                for c in raw:
+                    if not isinstance(c, dict):
+                        continue
+                    cid = str(c.get("cid") or c.get("id") or "")
+                    if cid and cid in seen_cid:
+                        continue
+                    if cid:
+                        seen_cid.add(cid)
+                    out.append(c)
+            return out
 
         self.page.on("response", on_resp)
         try:
@@ -375,11 +404,21 @@ class Browser:
                 if detail:
                     break
                 self.page.wait_for_timeout(500)
+            # 详情到达后，顺带被动等最多 2 秒让页面自带的首屏评论包落完（不额外发请求、不翻页）
+            if detail and not comment_hits:
+                for _ in range(4):
+                    self.page.wait_for_timeout(500)
+                    if comment_hits:
+                        break
+            captured_comments = _extract_comments()
         finally:
             self.page.remove_listener("response", on_resp)
 
         if detail:
-            return parse_aweme(detail)
+            parsed = parse_aweme(detail)
+            if captured_comments:
+                parsed["comments"] = captured_comments
+            return parsed
 
         # 兜底（图文）：提取正文全部原图（严格限定 aweme_images 正文图，解码 SSR 脚本并自动翻完轮播，排除评论表情包与侧栏推荐封面）
         if kind == "note" or "/note/" in self.page.url:
@@ -445,10 +484,13 @@ class Browser:
                     info = more
             if info.get("imgs"):
                 title = re.sub(r"\s*-\s*抖音\s*$", "", info.get("title") or "").strip()
-                return {"aweme_id": aweme_id, "title": title or f"抖音图文 {aweme_id}", "desc": info.get("desc") or "",
+                res_note = {"aweme_id": aweme_id, "title": title or f"抖音图文 {aweme_id}", "desc": info.get("desc") or "",
                         "author": "", "duration": 0, "cover": info["imgs"][0], "play_urls": [], "subtitle_urls": [],
                         "images": [[u] for u in info["imgs"]], "is_ad": False, "is_note": True,
                         "url": f"https://www.douyin.com/note/{aweme_id}"}
+                if captured_comments:
+                    res_note["comments"] = captured_comments
+                return res_note
 
         # 兜底：直接从页面的播放器里拿视频地址
         info = self.page.evaluate("""() => {

@@ -1562,7 +1562,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     rd = _enrich_record_dict(r.to_dict(include_transcript=False))
                     raw_t = str(rd.get("title") or "").strip()
                     if any(m in raw_t for m in ("已保留画面分镜", "视觉理解暂不可用")):
-                        raw_t = f"抖音私信视频 · {aid[-6:]}"
+                        raw_t = f"私信视频（ID尾号 {aid[-6:]}）"
                     db_by_aid[aid] = {
                         "aweme_id": aid,
                         "record_id": r.record_id,
@@ -1679,7 +1679,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                             "aweme_id": aid,
                             "record_id": f"douyin_{aid}",
                             "ingested": False,
-                            "title": str(it.get("title") or "").strip() or f"抖音私信分享视频 · {aid[-6:]}",
+                            "title": str(it.get("title") or "").strip() or f"未收录分享（ID尾号 {aid[-6:]}）",
                             "summary": "",
                             "dm_note": str(it.get("dm_note") or ""),
                             "dm_sender": str(it.get("dm_sender") or contact),

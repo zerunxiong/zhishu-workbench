@@ -253,8 +253,14 @@ class DouyinAdapter(Adapter):
                 "published_at": _iso_timestamp(d.get("published_at") or d.get("create_time")),
             },
         )
-        if d.get("comments") or d.get("comment_list"):
-            fr.extra["comment_threads"] = parse_comment_payload(d.get("comments") or d.get("comment_list"))
+        c_pol = s.get("comments_policy") if isinstance(s.get("comments_policy"), dict) else {}
+        if c_pol.get("enabled", True) and (d.get("comments") or d.get("comment_list")):
+            fr.extra["comment_threads"] = parse_comment_payload(
+                d.get("comments") or d.get("comment_list"),
+                max_threads=int(c_pol.get("max_threads") or 8),
+                max_replies=int(c_pol.get("max_replies") or 3),
+                min_score=int(c_pol.get("min_score") or 30),
+            )
 
         if d.get("is_note"):
             imgs = d.get("images") or []
