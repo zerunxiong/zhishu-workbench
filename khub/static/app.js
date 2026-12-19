@@ -4560,14 +4560,16 @@ function buildPlatformConnectButton(plat, stInfo, onLogin, { size = "sm", includ
   }, includeName ? `扫码连接${plat.name}` : "扫码连接");
 }
 
-async function loadDmConversations({ force = false } = {}) {
+async function loadDmConversations({ force = false, silent = false, bg = false } = {}) {
   const dp = store.dmPicker;
   if (dp.loading) return;
-  if (dp.loaded && !force) return;
-  dp.loading = true;
+  if (dp.loaded && !force && !silent && !bg) return;
+  if (!silent && !(dp.items && dp.items.length)) dp.loading = true;
   dp.error = null;
   try {
-    const endpoint = force ? "/api/channels/dm_conversations?refresh=1" : "/api/channels/dm_conversations";
+    const endpoint = force
+      ? "/api/channels/dm_conversations?refresh=1"
+      : (bg ? "/api/channels/dm_conversations?bg=1" : "/api/channels/dm_conversations");
     const res = await api(endpoint);
     const rawItems = (res && (res.conversations || res.items)) || [];
     const ruleMap = isObj(res && res.rules) ? Object.assign({}, res.rules) : {};
@@ -4587,20 +4589,34 @@ async function loadDmConversations({ force = false } = {}) {
         updated_at: it.updated_at || it.last_time || "",
       };
     }).filter((x) => x.contact);
-    // 把仅有规则但暂无最近会话的联系人也一并展示，方便随时修改
     Object.entries(ruleMap).forEach(([name, rule]) => {
       if (name && !items.some((x) => x.contact === name)) {
         items.push({ contact: name, rule: normalizeDmRule(rule), count: 0, preview: "", avatar: "" });
       }
     });
-    dp.items = items;
+    if (items.length || !dp.items || !dp.items.length) {
+      dp.items = items;
+    }
     dp.rules = ruleMap;
     dp.loaded = true;
+    dp.refreshing = !!(res && res.refreshing);
+    dp.lastRefreshedAt = Date.now();
   } catch (e) {
-    dp.error = e;
+    if (!dp.items || !dp.items.length) dp.error = e;
   } finally {
     dp.loading = false;
   }
+}
+
+function prefetchChannelsStudio() {
+  const st = store.studio;
+  Promise.all([
+    api("/api/channels").then((r) => { if (r) st.channelsData = r; }).catch(() => {}),
+    api("/api/jobs").then((r) => { if (r && r.items) st.jobs = r.items; }).catch(() => {}),
+    api("/api/settings").then((r) => { if (isObj(r)) st.settings = r; }).catch(() => {}),
+    loadDmConversations({ bg: true, silent: true }).catch(() => {}),
+    loadStudioPreview("douyin", "collection").catch(() => {}),
+  ]).catch(() => {});
 }
 
 async function saveDmContactRule(contact, nextRule, onRedraw) {
@@ -4873,7 +4889,8 @@ async function renderChannelsStudio(root) {
   const st = store.studio;
   const headAct = $("#ch-head-actions");
 
-  try {
+  const hasWarmStudio = !!(st.channelsData && Array.isArray(st.channelsData.channels));
+  const revalidateStudioBase = async () => {
     const [chRes, jobRes, setRes] = await Promise.all([
       api("/api/channels"),
       api("/api/jobs"),
@@ -4882,9 +4899,15 @@ async function renderChannelsStudio(root) {
     st.channelsData = chRes || {};
     st.jobs = (jobRes && jobRes.items) || [];
     st.settings = isObj(setRes) ? setRes : {};
-  } catch (e) {
-    mount(root, errorState(e, () => renderChannelsStudio(root), "平台与同步加载失败"));
-    return;
+  };
+
+  if (!hasWarmStudio) {
+    try {
+      await revalidateStudioBase();
+    } catch (e) {
+      mount(root, errorState(e, () => renderChannelsStudio(root), "平台与同步加载失败"));
+      return;
+    }
   }
 
   const loginPlat = async (platKey, platName, btn) => {
@@ -4938,12 +4961,18 @@ async function renderChannelsStudio(root) {
     if (subDef.key === "dm") {
       const dp = store.dmPicker;
       const stale = !dp.lastRefreshedAt || (Date.now() - dp.lastRefreshedAt > 10 * 60 * 1000);
-      const hasLiveAvatar = Array.isArray(dp.items) && dp.items.some((x) => x && x.avatar);
-      if (force || !dp.loaded || stale || !hasLiveAvatar) {
+      if (force || !dp.loaded || stale) {
         drawStudio();
-        await loadDmConversations({ force: force || stale || !hasLiveAvatar });
-        dp.lastRefreshedAt = Date.now();
+        await loadDmConversations({ force: !!force, bg: !force, silent: !!(dp.items && dp.items.length) });
         drawStudio();
+      }
+      if (dp.refreshing) {
+        if (st.dmContactsPollTimer) clearTimeout(st.dmContactsPollTimer);
+        st.dmContactsPollTimer = setTimeout(async () => {
+          await loadDmConversations({ silent: true });
+          if (store.view === "channels") drawStudio();
+          if (dp.refreshing && store.view === "channels") ensureMiddleData({ force: false });
+        }, 2500);
       }
     } else {
       const cacheKey = `${platDef.key}:${subDef.key}`;
@@ -5213,14 +5242,17 @@ async function renderChannelsStudio(root) {
                     h("p", { class: "muted" }, "该会话暂未读取到分享视频，点右上角「读取最新消息」重新拉取。")))
         : h("div", { class: "ch-dm-stage" },
             h("div", { class: "ch-mid-toolbar" },
-              h("span", { class: "muted num" }, dp.loading ? "正在读取私信联系人…" : `共 ${dp.items.length} 位联系人（点击查看消息与视频）`),
+              h("span", { class: "muted num" },
+                (dp.loading && !dp.items.length)
+                  ? "正在读取私信联系人…"
+                  : `共 ${dp.items.length} 位联系人${dp.refreshing ? " · 后台自动刷新中…" : "（点击查看消息与视频）"}`),
               h("button", {
                 class: "btn btn-xs btn-ghost",
                 type: "button",
-                disabled: dp.loading,
+                disabled: dp.loading || dp.refreshing,
                 onclick: () => ensureMiddleData({ force: true }),
-              }, icon("refresh", "ic ic-xs"), "刷新联系人")),
-            dp.loading
+              }, icon("refresh", "ic ic-xs"), dp.refreshing ? "刷新中…" : "刷新联系人")),
+            (dp.loading && !dp.items.length)
               ? h("div", { class: "ch-mid-loading muted" }, spinner("正在拉取私信联系人…"))
               : dp.error
                 ? h("div", { class: "ch-mid-empty" },
@@ -5467,6 +5499,11 @@ async function renderChannelsStudio(root) {
   };
 
   drawStudio();
+  if (hasWarmStudio) {
+    revalidateStudioBase().then(() => {
+      if (store.view === "channels") drawStudio();
+    }).catch(() => {});
+  }
   await ensureMiddleData();
 }
 
@@ -6836,6 +6873,7 @@ function bootstrap() {
   $("#relay-badge")?.addEventListener("click", () => go("settings", "cloud_mobile"));
   $("#btn-capture")?.addEventListener("click", openCaptureDialog);
   $("#btn-brief-sync")?.addEventListener("click", (e) => run(e.currentTarget, () => api("/api/channels/sync", { body: {} }), { ok: "已触发全渠道静默同步" }));
+  setTimeout(prefetchChannelsStudio, 600);
 
   // 在总览右上角接入聚光分步「打开新人引导」+ 保留手动「扫码连接」入口
   const ovHeadAct = $("#view-overview .view-head-actions");

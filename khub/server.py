@@ -1005,13 +1005,29 @@ def _worker_loop():
         _wake.clear()
 
 
+_WEWE_RSS_CACHE = {"alive": False, "checked_at": 0.0, "checking": False}
+
+
 def _check_wewe_rss() -> bool:
-    try:
-        req = urllib.request.Request("http://127.0.0.1:4000/feeds/all.rss", method="GET")
-        with urllib.request.urlopen(req, timeout=1.5) as r:
-            return r.status == 200
-    except Exception:
-        return False
+    """非阻塞毫秒级返回 WeWe-RSS 在线状态（后台每 60 秒异步探测一次，绝不卡死 Windows TCP 2s 超时）。"""
+    now = time.time()
+    if now - _WEWE_RSS_CACHE["checked_at"] > 60.0 and not _WEWE_RSS_CACHE["checking"]:
+        _WEWE_RSS_CACHE["checking"] = True
+
+        def _probe():
+            alive = False
+            try:
+                import socket
+                with socket.create_connection(("127.0.0.1", 4000), timeout=0.2):
+                    alive = True
+            except Exception:
+                alive = False
+            _WEWE_RSS_CACHE["alive"] = alive
+            _WEWE_RSS_CACHE["checked_at"] = time.time()
+            _WEWE_RSS_CACHE["checking"] = False
+
+        threading.Thread(target=_probe, daemon=True, name="khub-wewe-probe").start()
+    return bool(_WEWE_RSS_CACHE["alive"])
 
 
 def _build_health_alerts(st: Store, s: dict, ws: dict) -> list[dict]:
@@ -1381,42 +1397,107 @@ class KHubHandler(BaseHTTPRequestHandler):
                 return self._send_json(weaver.build_topic_clusters(st))
 
             if path == "/api/channels/dm_conversations":
-                refresh = q1("refresh", "0") in ("1", "true", "yes")
-                res = channels.get_douyin_dm_conversations(
-                    refresh=refresh, settings=config.load_settings(), log=app_log,
-                )
-                live_items = [x for x in (res.get("items") or []) if isinstance(x, dict) and not x.get("configured_only")]
-                if live_items and not res.get("degraded"):
-                    try:
-                        st.set_channel_health("douyin_dm", "ok", f"已读取 {len(live_items)} 个私信联系人")
-                        st.set_meta("douyin_dm_contacts_cache", json.dumps(live_items[:60], ensure_ascii=False))
-                    except Exception:
-                        pass
-                elif not live_items:
-                    # 重启首次加载且在线未就绪时，回填上次持久化保存的联系人与头像
+                want_refresh = q1("refresh", "0") in ("1", "true", "yes")
+                want_bg = q1("bg", "0") in ("1", "true", "yes")
+                if not hasattr(channels, "_DM_BG_STATE"):
+                    channels._DM_BG_STATE = {"running": False, "last_ok_at": 0.0, "error": ""}
+                bg_state = channels._DM_BG_STATE
+
+                # 1) 毫秒级读取内存或 SQLite 持久化联系人缓存（绝不在 HTTP 线程同步阻塞启动 Playwright）
+                s_now = config.load_settings()
+                _s, rule_map, whitelist = channels._douyin_dm_settings(s_now)
+                configured_title = str((s_now.get("channels") or {}).get("douyin_dm_title") or "").strip()
+                with channels._DM_CACHE_LOCK:
+                    mem_items = [dict(x) for x in (channels._DM_CONVERSATION_CACHE.get("items") or [])]
+                    mem_loaded_at = float(channels._DM_CONVERSATION_CACHE.get("loaded_at") or 0.0)
+                if not mem_items:
                     try:
                         raw_cached = st.get_meta("douyin_dm_contacts_cache")
                         if raw_cached:
-                            cached_list = json.loads(raw_cached) if isinstance(raw_cached, str) else list(raw_cached)
-                            if cached_list:
-                                existing = {str(x.get("title") or ""): x for x in (res.get("items") or []) if isinstance(x, dict)}
-                                merged_items = []
-                                for it in cached_list:
-                                    t = str(it.get("title") or "").strip()
-                                    if not t:
-                                        continue
-                                    base = dict(it)
-                                    if t in existing:
-                                        base.update({k: existing[t][k] for k in ("rule", "rule_label", "auto") if k in existing[t]})
-                                    merged_items.append(base)
-                                for t, ex_it in existing.items():
-                                    if t and not any(m.get("title") == t for m in merged_items):
-                                        merged_items.append(ex_it)
-                                res["items"] = merged_items
-                                res["cached"] = True
+                            parsed_cached = json.loads(raw_cached) if isinstance(raw_cached, str) else list(raw_cached)
+                            if isinstance(parsed_cached, list) and parsed_cached:
+                                mem_items = [dict(x) for x in parsed_cached if isinstance(x, dict)]
+                                with channels._DM_CACHE_LOCK:
+                                    if not channels._DM_CONVERSATION_CACHE.get("items"):
+                                        channels._DM_CONVERSATION_CACHE.update(items=mem_items, loaded_at=time.time() - 660)
                     except Exception:
                         pass
-                return self._send_json(res)
+
+                # 2) 若请求刷新、或缓存超过 10 分钟、或尚无任何联系人，启动后台单实例静默刷新
+                cache_stale = (time.time() - mem_loaded_at) > 600.0
+                if (want_refresh or want_bg or cache_stale or not mem_items) and not bg_state["running"]:
+                    bg_state["running"] = True
+                    bg_state["error"] = ""
+
+                    def _bg_refresh_contacts():
+                        try:
+                            fresh_res = channels.get_douyin_dm_conversations(
+                                refresh=True, settings=config.load_settings(), log=app_log,
+                            )
+                            fresh_live = [
+                                x for x in (fresh_res.get("items") or [])
+                                if isinstance(x, dict) and not x.get("configured_only")
+                            ]
+                            if fresh_live and not fresh_res.get("degraded"):
+                                bg_state["last_ok_at"] = time.time()
+                                try:
+                                    st_bg = Store()
+                                    try:
+                                        st_bg.set_channel_health("douyin_dm", "ok", f"已读取 {len(fresh_live)} 个私信联系人")
+                                        st_bg.set_meta("douyin_dm_contacts_cache", json.dumps(fresh_live[:80], ensure_ascii=False))
+                                    finally:
+                                        st_bg.close()
+                                except Exception:
+                                    pass
+                            elif fresh_res.get("error"):
+                                bg_state["error"] = str(fresh_res.get("error") or "")[:200]
+                        except Exception as exc:
+                            bg_state["error"] = str(exc)[:200]
+                        finally:
+                            bg_state["running"] = False
+
+                    threading.Thread(target=_bg_refresh_contacts, daemon=True, name="khub-dm-contacts-swr").start()
+
+                # 3) 组装当前立即可用的联系人列表 + 关联已持久化视频条数
+                norm_fn = lambda s: re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
+                by_title = {}
+                for idx, item in enumerate(mem_items):
+                    t = str(item.get("title") or item.get("name") or "").strip()
+                    if t:
+                        by_title[t] = {**item, "title": t, "index": item.get("index", item.get("i", idx))}
+                for t in [*rule_map, *whitelist, configured_title]:
+                    if t and t not in by_title:
+                        by_title[t] = {"title": t, "index": None, "configured_only": True}
+
+                out_items = []
+                for t, item in by_title.items():
+                    rule = rule_map.get(t) or ("auto" if t in whitelist else "manual")
+                    cnt = int(item.get("count") or 0)
+                    if not cnt:
+                        try:
+                            raw_idx = st.get_meta(f"dm_index:{norm_fn(t)}")
+                            if raw_idx:
+                                cnt = len(json.loads(raw_idx))
+                        except Exception:
+                            cnt = 0
+                    out_items.append({
+                        **item,
+                        "count": cnt,
+                        "rule": rule,
+                        "rule_label": channels._DM_RULE_LABELS.get(rule, rule),
+                        "auto": rule == "auto",
+                    })
+                return self._send_json({
+                    "ok": True,
+                    "items": out_items,
+                    "conversations": out_items,
+                    "rules": rule_map,
+                    "dm_whitelist": whitelist,
+                    "cached": True,
+                    "refreshing": bool(bg_state["running"]),
+                    "degraded": bool(bg_state["error"] and not mem_items),
+                    "error": bg_state["error"] if not mem_items else "",
+                })
 
             if path == "/api/channels/dm_messages":
                 contact = str(q1("contact", "") or "").strip()
@@ -2764,6 +2845,25 @@ def run_server(port: int | None = None, open_window: bool = False):
 
     t = threading.Thread(target=_worker_loop, daemon=True, name="khub-worker")
     t.start()
+
+    def _boot_prewarm():
+        time.sleep(1.5)
+        try:
+            _check_wewe_rss()
+            st_pw = Store()
+            try:
+                raw_cached = st_pw.get_meta("douyin_dm_contacts_cache")
+                if raw_cached:
+                    parsed = json.loads(raw_cached)
+                    if isinstance(parsed, list) and parsed:
+                        with channels._DM_CACHE_LOCK:
+                            channels._DM_CONVERSATION_CACHE.update(items=parsed, loaded_at=time.time() - 660)
+            finally:
+                st_pw.close()
+        except Exception:
+            pass
+
+    threading.Thread(target=_boot_prewarm, daemon=True, name="khub-boot-prewarm").start()
     if open_window and sys.platform == "win32":
         url = f"http://127.0.0.1:{listen_port}/"
         threading.Thread(target=lambda: (time.sleep(0.4), _launch_app_window(url)), daemon=True).start()
