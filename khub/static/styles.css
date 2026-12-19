@@ -5,6 +5,7 @@
 
 :root,
 html[data-theme="light"] {
+  color-scheme: light;
   --bg: var(--bg-canvas);
   --surface: var(--bg-surface);
   --surface-2: var(--bg-inset);
@@ -92,6 +93,7 @@ html[data-theme="light"] {
 }
 
 html[data-theme="dark"] {
+  color-scheme: dark;
   --fw-reg: 380;
   --fw-med: 430;
   --fw-semi: 500;
@@ -3596,25 +3598,41 @@ html[data-theme="dark"] .ch-range-pill.is-active {
   }
 }
 
-/* === V2.2.1 私信联系人内消息与分享视频视图 === */
+/* === V2.2.1 私信联系人内消息与分享视频视图（明暗双主题同色系液态玻璃） === */
 .ch-dm-card.is-clickable { cursor: pointer; transition: border-color 140ms ease, transform 140ms ease, background 140ms ease; }
-.ch-dm-card.is-clickable:hover { border-color: var(--accent, #2563EB); transform: translateY(-1px); }
+.ch-dm-card.is-clickable:hover { border-color: var(--brand, #2563EB); transform: translateY(-1px); }
 .ch-dm-thread-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ch-dm-msg-list { display: flex; flex-direction: column; gap: 10px; }
 .ch-dm-msg-card {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 12px 14px; border-radius: 14px;
-  background: var(--glass-surface, rgba(255,255,255,0.72));
-  border: 1px solid var(--border, rgba(15,23,42,0.08));
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.ch-dm-msg-card:hover {
+  border-color: color-mix(in srgb, var(--brand) 36%, var(--border));
+}
+html[data-theme="dark"] .ch-dm-msg-card {
+  background: rgba(24, 34, 52, 0.78);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+html[data-theme="dark"] .ch-dm-msg-card:hover {
+  background: rgba(30, 42, 64, 0.88);
+  border-color: rgba(96, 165, 250, 0.36);
 }
 .ch-dm-msg-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
 .ch-dm-msg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ch-dm-msg-title { font-size: 14px; font-weight: 600; color: var(--text-1); }
-.ch-dm-msg-summary { font-size: 12.5px; line-height: 1.5; }
+.ch-dm-msg-summary { font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .ch-dm-msg-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.ch-dm-err { padding: 8px 12px; border-radius: 10px; background: rgba(239,68,68,0.08); color: #b91c1c; font-size: 12.5px; }
+.ch-dm-err {
+  padding: 8px 12px; border-radius: 10px;
+  background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger-fg);
+  font-size: 12.5px;
+}
 
-/* === V2.2.1 双层动效私信顶栏（防按钮拥挤黏连） === */
+/* === V2.2.1 双层动效私信顶栏（防按钮拥挤黏连 · 深浅同色系） === */
 @keyframes chThreadSlideIn {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -3627,9 +3645,14 @@ html[data-theme="dark"] .ch-range-pill.is-active {
   flex-shrink: 0;
   display: flex; flex-direction: column; gap: 10px;
   padding: 12px 14px; margin: 0 0 10px 0; border-radius: 14px;
-  background: var(--glass-strong, rgba(255,255,255,0.94));
-  border: 1px solid var(--border, rgba(15,23,42,0.08));
-  box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+html[data-theme="dark"] .ch-dm-sticky-header {
+  background: rgba(22, 31, 48, 0.90);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.36);
 }
 .ch-dm-thread .ch-dm-msg-list {
   flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px;
@@ -3638,10 +3661,28 @@ html[data-theme="dark"] .ch-range-pill.is-active {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
 }
 .ch-dm-top-row .ch-dm-thread-head { min-width: 0; flex: 1; }
-.ch-dm-top-row .ch-dm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-dm-top-row .ch-dm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-1); }
 .ch-dm-action-rail {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding-top: 8px; border-top: 1px solid var(--border, rgba(15,23,42,0.07));
+  padding-top: 8px; border-top: 1px solid var(--border);
+}
+html[data-theme="dark"] .ch-dm-action-rail {
+  border-top-color: rgba(255, 255, 255, 0.08);
 }
 .ch-dm-action-rail .btn { transition: transform 140ms ease, background-color 140ms ease; }
 .ch-dm-action-rail .btn:active { transform: scale(0.97); }
+
+/* 全局纤细同色系滚动条（消除深色模式下的刺眼白边滚动槽） */
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.26);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.44); }
+html[data-theme="dark"] *::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+}
+html[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
+}
