@@ -2109,7 +2109,9 @@ function buildFeedCard(rec, idx) {
         onclick: () => openLightbox(rec, ai),
       },
         h("img", { src: a.url, alt: a.caption || `${title} 画面 ${ai + 1}`, loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" }),
-        a.ts_label ? h("span", { class: "kf-ts num" }, a.ts_label) : null))) : null,
+        (ai === 5 && assets.length > 6)
+          ? h("span", { class: "kf-ts num" }, `+${assets.length - 6} 张`)
+          : (a.ts_label ? h("span", { class: "kf-ts num" }, a.ts_label) : null)))) : null,
 
     // 6. 关键要点（最多 2 条）
     points.length ? h("ul", { class: "card-points" }, points.map((pt) => h("li", {}, pt))) : null,
@@ -4568,7 +4570,7 @@ async function loadDmConversations({ force = false, silent = false, bg = false }
   dp.error = null;
   try {
     const endpoint = force
-      ? "/api/channels/dm_conversations?refresh=1"
+      ? "/api/channels/dm_conversations?refresh=1&bg=1"
       : (bg ? "/api/channels/dm_conversations?bg=1" : "/api/channels/dm_conversations");
     const res = await api(endpoint);
     const rawItems = (res && (res.conversations || res.items)) || [];

@@ -179,9 +179,11 @@ def _finalize_editorial_metadata(rec: Record, *, clean_title: str = "", tldr: st
     basis = str(tldr or rec.one_liner or rec.summary or "").strip()
     if not basis:
         basis = str((rec.transcript or "").strip())[:180]
+    if is_placeholder_summary(basis):
+        basis = ""
     sentences = [p.strip() for p in re.split(r"(?<=[。！？!?])", basis) if p.strip()]
-    basis = "".join(sentences[:2]).strip() or "已保存原始内容，等待补充可读导读。"
-    if basis[-1:] not in "。！？!?":
+    basis = "".join(sentences[:2]).strip()
+    if basis and basis[-1:] not in "。！？!?":
         basis += "。"
     extra["tldr_one_liner"] = basis[:240]
 
@@ -442,15 +444,24 @@ def _apply_heuristic(rec: Record) -> Record:
             {"kind": a["kind"], "label": a["label"], "prompt": a["desc"]}
             for a in CONTENT_TYPES[rec.content_type]["default_actions"]
         ]
+    if rec.media_type == "note":
+        cleaned_body = strip_fluff_caption(rec.transcript or str((rec.extra or {}).get("body_text") or ""))
+        rec.transcript = cleaned_body
+        if isinstance(rec.extra, dict):
+            rec.extra["body_text"] = cleaned_body
+            rec.extra.setdefault("layout_mode", "gallery_cards")
     if visual:
         if not rec.summary:
             rec.summary = visual
         if not rec.one_liner:
             rec.one_liner = visual.splitlines()[0][:60]
     elif has_visual and not rec.one_liner:
-        rec.one_liner = "已保留画面分镜；视觉理解暂不可用，内容待补充"
+        clean_cap = strip_fluff_caption(_original_caption(rec))
+        rec.one_liner = clean_cap[:60] if clean_cap else ""
+        if isinstance(rec.extra, dict):
+            rec.extra["pending_dsh_hy4"] = True
     elif bgm_context and not rec.one_liner:
-        rec.one_liner = _original_caption(rec)[:60] or "已根据画面文字与置顶热评整理内容"
+        rec.one_liner = strip_fluff_caption(_original_caption(rec))[:60]
     if bgm_context and not rec.summary:
         rec.summary = str((rec.extra or {}).get("visual_screen_text") or _original_caption(rec))[:500]
     if has_visual:
@@ -465,7 +476,28 @@ def _apply_heuristic(rec: Record) -> Record:
     return _finalize_editorial_metadata(rec)
 
 
-_PLACEHOLDER_MARKERS = ("已保留画面分镜", "视觉理解暂不可用", "内容待补充")
+_PLACEHOLDER_MARKERS = ("已保留画面分镜", "视觉理解暂不可用", "内容待补充", "等待补充可读导读")
+
+_FLUFF_PATTERNS = re.compile(
+    r"(图文无关|点赞收藏|记得点赞|关注我|双击屏幕|每天更新|主页有更多|纯分享|分享日常|记录生活|今日份开心|随手拍|ootd|plog)",
+    re.IGNORECASE,
+)
+
+
+def strip_fluff_caption(text: str) -> str:
+    """剔除图文配文里的 #话题、@提及、[表情] 与无营养口水词；若剩余无实质内容则直接丢弃为空。"""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"[#＃][^\s#＃@＠,，。！？!?\n]+", " ", s)
+    s = re.sub(r"[@＠][^\s#＃@＠,，。！？!?\n]+", " ", s)
+    s = re.sub(r"\[[^\[\]]{1,8}\]", " ", s)
+    s = _FLUFF_PATTERNS.sub(" ", s)
+    s = re.sub(r"\s+", " ", s).strip(" ，,。.!！?？~～-—|/")
+    core = re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]", "", s)
+    if len(core) < 8:
+        return ""
+    return s
 
 
 def is_placeholder_summary(text: str) -> bool:

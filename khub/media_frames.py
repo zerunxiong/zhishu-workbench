@@ -309,8 +309,8 @@ def persist_record_images(
     record_id: str,
     *,
     referer: str = "",
-    max_images: int = 12,
-    max_width: int = 1440,
+    max_images: int = 36,
+    max_width: int = 1800,
     quality: int = 85,
     assets_root: Path | None = None,
 ) -> list[dict]:

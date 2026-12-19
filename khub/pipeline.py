@@ -547,7 +547,9 @@ def process_fetch_result(fr, *, store: Store, do_dehydrate: bool | None = None,
                 list(fr.images),
                 rec.record_id,
                 referer=ref_map.get(rec.platform, ""),
-                quality=int(mf_cfg.get("image_quality") or 85),
+                max_images=36,
+                max_width=1800,
+                quality=int(mf_cfg.get("image_quality") or 88),
                 assets_root=assets_root,
             )
             if persisted:

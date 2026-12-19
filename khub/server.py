@@ -1420,7 +1420,26 @@ class KHubHandler(BaseHTTPRequestHandler):
                     channels._DM_BG_STATE = {"running": False, "last_ok_at": 0.0, "error": ""}
                 bg_state = channels._DM_BG_STATE
 
-                # 1) 毫秒级读取内存或 SQLite 持久化联系人缓存（绝不在 HTTP 线程同步阻塞启动 Playwright）
+                # 显式同步刷新（refresh=1 且未指定 bg=1）：保持既有同步接口契约并落盘最新缓存
+                if want_refresh and not want_bg:
+                    sync_res = channels.get_douyin_dm_conversations(
+                        refresh=True, settings=config.load_settings(), log=app_log,
+                    )
+                    fresh_live = [
+                        x for x in (sync_res.get("items") or [])
+                        if isinstance(x, dict) and not x.get("configured_only")
+                    ]
+                    if fresh_live and not sync_res.get("degraded"):
+                        bg_state["last_ok_at"] = time.time()
+                        bg_state["error"] = ""
+                        try:
+                            st.set_channel_health("douyin_dm", "ok", f"已读取 {len(fresh_live)} 个私信联系人")
+                            st.set_meta("douyin_dm_contacts_cache", json.dumps(fresh_live[:80], ensure_ascii=False))
+                        except Exception:
+                            pass
+                    return self._send_json(sync_res)
+
+                # 1) 毫秒级读取内存或 SQLite 持久化联系人缓存（SWR 模式，绝不阻塞页面秒开）
                 s_now = config.load_settings()
                 _s, rule_map, whitelist = channels._douyin_dm_settings(s_now)
                 configured_title = str((s_now.get("channels") or {}).get("douyin_dm_title") or "").strip()
@@ -1593,7 +1612,6 @@ class KHubHandler(BaseHTTPRequestHandler):
                 if full_scan:
                     # 后台慢速全量翻页建索引（每翻一页实时持久化，不阻塞 HTTP）
                     if not scan_state.get("running"):
-                        import threading
                         from .adapters import douyin as dy_ad
                         channels._DM_SCAN_STATE[norm_contact] = {"running": True, "error": "", "started_at": time.time()}
                         def _bg_full():
@@ -1619,7 +1637,6 @@ class KHubHandler(BaseHTTPRequestHandler):
                         threading.Thread(target=_bg_full, daemon=True, name=f"khub-dm-full-{norm_contact[:8]}").start()
                     scan_state = channels._DM_SCAN_STATE.get(norm_contact) or {}
                 elif refresh or scrolls > 0:
-                    import threading
                     from .adapters import douyin as dy_ad
                     box = {"items": [], "err": None}
                     def _fetch_live():

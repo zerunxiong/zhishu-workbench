@@ -381,15 +381,68 @@ class Browser:
         if detail:
             return parse_aweme(detail)
 
-        # 兜底（图文）：直接从页面上拿大图和正文
+        # 兜底（图文）：提取正文全部原图（严格限定 aweme_images 正文图，解码 SSR 脚本并自动翻完轮播，排除评论表情包与侧栏推荐封面）
         if kind == "note" or "/note/" in self.page.url:
-            info = self.page.evaluate("""() => {
-                const imgs = [...document.querySelectorAll('img')]
-                  .filter(i => (i.naturalWidth || 0) >= 500 && /douyinpic|tos-cn|byteimg/.test(i.currentSrc || i.src))
-                  .map(i => i.currentSrc || i.src);
-                const meta = document.querySelector('meta[name="description"]');
-                return {imgs: [...new Set(imgs)], desc: meta ? meta.content : '', title: document.title};
-            }""") or {}
+            def _collect_note_imgs():
+                return self.page.evaluate("""() => {
+                    const out = [];
+                    const seenKey = new Set();
+                    const addUrl = (raw) => {
+                      if (!raw) return;
+                      let u = String(raw).replace(/\\\\u002F/g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&');
+                      try { if (u.includes('%2F') || u.includes('%3A')) u = decodeURIComponent(u); } catch (_) {}
+                      if (!/^https?:\\/\\//.test(u)) return;
+                      if (/sticker_comment|aweme_comment|pcweb_cover|emblem|avatar/i.test(u)) return;
+                      if (!/biz_tag=aweme_images|tplv-dy-aweme-images/i.test(u)) return;
+                      const m = u.match(/\\/(tos-[^~?]+)/);
+                      const key = m ? m[1] : u.split('?')[0];
+                      if (seenKey.has(key)) return;
+                      seenKey.add(key);
+                      out.push(u);
+                    };
+                    document.querySelectorAll('img').forEach(i => {
+                      addUrl(i.currentSrc);
+                      addUrl(i.src);
+                      addUrl(i.getAttribute('data-src'));
+                    });
+                    for (const s of document.querySelectorAll('script')) {
+                      let txt = s.textContent || '';
+                      if (!txt) continue;
+                      if (txt.includes('%22') && txt.includes('aweme_images')) {
+                        try { txt = decodeURIComponent(txt); } catch (_) {}
+                      }
+                      if (!txt.includes('aweme_images')) continue;
+                      const matches = txt.match(/https?:(?:\\\\u002F|\\/){2}[^"'\\s<>\\\\]+?(?:aweme_images|tplv-dy-aweme-images)[^"'\\s<>\\\\]*/g) || [];
+                      matches.forEach(addUrl);
+                    }
+                    // 检测轮播总张数（如 "1/9" 或进度圆点）
+                    let expected = out.length;
+                    for (const el of document.querySelectorAll('div, span')) {
+                      const t = (el.innerText || '').trim();
+                      const m = t.match(/^1\\s*\\/\\s*(\\d{1,2})$/);
+                      if (m) { expected = Math.max(expected, parseInt(m[1], 10)); break; }
+                    }
+                    const meta = document.querySelector('meta[name="description"]');
+                    return {imgs: out, expected, desc: meta ? meta.content : '', title: document.title};
+                }""") or {}
+
+            info = _collect_note_imgs()
+            expected_n = min(36, int(info.get("expected") or 0))
+            if expected_n > len(info.get("imgs") or []):
+                for _ in range(expected_n - 1):
+                    clicked = self.page.evaluate("""() => {
+                      const btn = document.querySelector('[class*="next"], [data-e2e*="next"], [aria-label*="下一张"]');
+                      if (btn) { btn.click(); return true; }
+                      return false;
+                    }""")
+                    if not clicked:
+                        self.page.keyboard.press("ArrowRight")
+                    self.page.wait_for_timeout(350)
+                    more = _collect_note_imgs()
+                    if len(more.get("imgs") or []) >= expected_n:
+                        info = more
+                        break
+                    info = more
             if info.get("imgs"):
                 title = re.sub(r"\s*-\s*抖音\s*$", "", info.get("title") or "").strip()
                 return {"aweme_id": aweme_id, "title": title or f"抖音图文 {aweme_id}", "desc": info.get("desc") or "",
