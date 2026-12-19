@@ -538,14 +538,25 @@ def _execute_job(st: Store, job: dict):
 
     try:
         if kind == "ingest":
-            res = pipeline.ingest_smart(
-                payload.get("input") or "",
-                store=st,
-                force=bool(payload.get("force")),
-                source=payload.get("source") or "ui",
-                interactive=False,
-                log=app_log,
+            src_lane = str(payload.get("source") or "ui")
+            plat_guess = "douyin" if "douyin" in src_lane or "douyin" in str(payload.get("input") or "") else ("bilibili" if "bili" in src_lane or "bili" in str(payload.get("input") or "") else "")
+            channels.update_sync_progress(
+                active=True, lane=src_lane, platform=plat_guess,
+                phase="正在拉取单条内容并 AI 脱水 (1/1)", current=1, total=1,
+                new_ok=0, skipped=0, failed=0,
+                item_title=str(payload.get("dm_note") or payload.get("input") or "")[:42],
             )
+            try:
+                res = pipeline.ingest_smart(
+                    payload.get("input") or "",
+                    store=st,
+                    force=bool(payload.get("force")),
+                    source=src_lane,
+                    interactive=False,
+                    log=app_log,
+                )
+            finally:
+                channels.clear_sync_progress()
             st.finish_job(jid, "done", result=res)
         elif kind == "sync_all":
             res = channels.sync_all_enabled(store=st, interactive=False, log=app_log)
@@ -1268,6 +1279,11 @@ class KHubHandler(BaseHTTPRequestHandler):
                 stats = st.dashboard_stats()
                 with _state_lock:
                     ws = dict(_worker_state)
+                ws["sync_progress"] = channels.get_sync_progress()
+                try:
+                    ws["queued_jobs"] = len(st.list_jobs(status="queued", limit=100))
+                except Exception:
+                    ws["queued_jobs"] = 0
                 alerts = _build_health_alerts(st, s, ws)
                 return self._send_json({
                     "stats": stats,
@@ -1699,6 +1715,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "has_bili_cookie": has_bili_cookie,
                     "onboarding_done": bool(s.get("onboarding_done", False)),
                     "platform_status": channels.build_platform_statuses(s, health),
+                    "sync_progress": channels.get_sync_progress(),
                 })
 
             if path == "/api/jobs":

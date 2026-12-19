@@ -4771,6 +4771,64 @@ const STUDIO_RANGE_OPTIONS = [
   { key: "recent_30d", label: "近30天", mode: "recent_days", days: 30 },
 ];
 
+function buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch) {
+  const w = (store.summary && store.summary.worker) || {};
+  const prog = (w && w.sync_progress) || ((store.studio.channelsData || {}).sync_progress) || {};
+  const queued = Number(w.queued_jobs || 0);
+  const platKey = String((platDef && platDef.key) || "").toLowerCase();
+  const laneKey = String((subDef && subDef.lane) || "").toLowerCase();
+  const taskStr = String(w.current_task || "").toLowerCase();
+  const progPlat = String(prog.platform || "").toLowerCase();
+  const progLane = String(prog.lane || "").toLowerCase();
+
+  const isBusyHere = Boolean(
+    (prog.active && (!progPlat || progPlat === platKey || progLane === laneKey))
+    || (w.busy && (!taskStr || taskStr.includes(platKey) || taskStr.includes(laneKey) || taskStr.includes("内容") || taskStr.includes("全")))
+    || (activeState && activeState.state === "syncing")
+  );
+
+  if (!isBusyHere) {
+    const lastMsg = chMatch && chMatch.health && chMatch.health.message ? String(chMatch.health.message).trim() : "";
+    return h("div", { class: "ch-sync-idle-wrap" },
+      buildPlatformConnectButton(
+        { key: platDef.key, name: platDef.name },
+        activeState,
+        loginPlat,
+        { size: "sm", includeName: true },
+      ),
+      lastMsg && lastMsg !== "就绪，等待同步"
+        ? h("div", { class: "ch-sync-last-msg muted" }, lastMsg)
+        : null);
+  }
+
+  const total = Number(prog.total || 0);
+  const cur = Number(prog.current || 0);
+  const pct = total > 0 ? Math.min(100, Math.max(4, Math.round((cur / total) * 100))) : 0;
+  const phaseTxt = String(prog.phase || w.current_task || "正在同步中…").trim();
+  const logs = Array.isArray(w.recent_logs) ? w.recent_logs : [];
+  const lastLog = logs.length ? String(logs[logs.length - 1]).replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, "").trim() : "";
+  const detailTxt = String(prog.item_title || lastLog || "后台正在顺序处理，请稍候…").trim();
+
+  return h("div", { class: "ch-sync-live-card", role: "status", "aria-live": "polite" },
+    h("div", { class: "ch-sync-live-head" },
+      h("span", { class: "ch-sync-pulse-dot", "aria-hidden": "true" }),
+      h("strong", { class: "ch-sync-phase" }, phaseTxt),
+      total > 0
+        ? h("span", { class: "ch-sync-pct num" }, `${pct}%`)
+        : (queued > 0 ? h("span", { class: "ch-sync-pct num" }, `排队 ${queued}`) : null)),
+    h("div", { class: "ch-sync-bar-track" },
+      h("div", {
+        class: "ch-sync-bar-fill" + (total > 0 ? "" : " is-indeterminate"),
+        style: total > 0 ? { width: `${pct}%` } : {},
+      })),
+    h("div", { class: "ch-sync-counters num" },
+      h("span", { class: "cnt-ok" }, `新增 ${Number(prog.new_ok || 0)}`),
+      h("span", {}, `跳过 ${Number(prog.skipped || 0)}`),
+      Number(prog.failed || 0) > 0 ? h("span", { class: "cnt-err" }, `失败 ${Number(prog.failed || 0)}`) : null,
+      queued > 0 ? h("span", {}, `待跑 ${queued}`) : null),
+    detailTxt ? h("div", { class: "ch-sync-detail muted", title: detailTxt }, detailTxt) : null);
+}
+
 function studioPlatformIconNode(platKey, size = 22) {
   if (window.ZhishuIcons && typeof window.ZhishuIcons.platformLogoNode === "function") {
     const svg = window.ZhishuIcons.platformLogoNode(platKey, size);
@@ -5435,19 +5493,18 @@ async function renderChannelsStudio(root) {
             onchange: (e) => saveStudioPolicy({ multimodal: { vision_upload_enabled: e.target.checked } }, e.target.checked ? "已开启 AI 视觉摘要" : "已关闭 AI 视觉摘要"),
           }))),
 
-      // 主操作按钮：立即同步 & 状态动作按钮
+      // 主操作按钮：立即同步 & 实时同步战报卡 / 状态按钮
       h("div", { class: "ch-policy-actions" },
         h("button", {
           class: "btn btn-primary ch-btn-full",
           type: "button",
-          onclick: (e) => syncLane(subDef.lane, `${platDef.name} · ${subDef.label}`, e.currentTarget),
+          onclick: async (e) => {
+            await syncLane(subDef.lane, `${platDef.name} · ${subDef.label}`, e.currentTarget);
+            setTimeout(() => pollSummary(), 350);
+          },
         }, icon("refresh", "ic ic-sm"), "立即同步"),
-        buildPlatformConnectButton(
-          { key: platDef.key, name: platDef.name },
-          activeState,
-          loginPlat,
-          { size: "sm", includeName: true },
-        )),
+        h("div", { id: "ch-sync-live-slot" },
+          buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch))),
 
       chMatch && chMatch.health && chMatch.health.last_run_at
         ? h("div", { class: "ch-policy-foot muted num" }, `最近同步：${fmtTime(chMatch.health.last_run_at)}`)
@@ -5507,11 +5564,35 @@ async function renderChannelsStudio(root) {
   await ensureMiddleData();
 }
 
+let _fastSyncPollTimer = null;
 function updateChannelStats() {
-  const el = $("#ch-live-status");
-  if (!el || !store.summary) return;
+  if (!store.summary) return;
   const w = store.summary.worker || {};
-  el.textContent = w.busy && w.current_task ? w.current_task : (w.last_sync ? `上次同步 ${w.last_sync}` : "后台静默守候");
+  const el = $("#ch-live-status");
+  if (el) {
+    el.textContent = w.busy && w.current_task ? w.current_task : (w.last_sync ? `上次同步 ${w.last_sync}` : "后台静默守候");
+  }
+  const slot = $("#ch-sync-live-slot");
+  if (slot && store.view === "channels") {
+    const st = store.studio;
+    const chData = st.channelsData || {};
+    const ps = chData.platform_status || {};
+    const chList = chData.channels || [];
+    const platDef = studioGetActivePlatformDef();
+    const subDef = studioGetActiveSubDef(platDef);
+    const activeState = resolvePlatformState(platDef.key, ps[platDef.key]);
+    const chMatch = chList.find((c) => c.key === subDef.lane || c.setting_key === subDef.settingKey);
+    const loginPlat = async (platKey, platName, btn) => {
+      const r = await run(btn, () => api("/api/channels/login", { body: { platform: platKey } }));
+      if (r) toastInfo(r.message || `正在打开 ${platName} 扫码窗口`);
+    };
+    mount(slot, buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch));
+  }
+  const prog = (w && w.sync_progress) || {};
+  if ((w.busy || prog.active) && store.view === "channels") {
+    if (_fastSyncPollTimer) clearTimeout(_fastSyncPollTimer);
+    _fastSyncPollTimer = setTimeout(() => pollSummary(), 1500);
+  }
 }
 
 ENTER.channels = (sub) => {

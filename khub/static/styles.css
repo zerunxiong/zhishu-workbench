@@ -3686,3 +3686,69 @@ html[data-theme="dark"] *::-webkit-scrollbar-thumb {
 html[data-theme="dark"] *::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.38);
 }
+
+/* === V2.2.1 右栏实时同步战报与进度条卡片（明暗双主题液态玻璃） === */
+.ch-sync-idle-wrap { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.ch-sync-idle-wrap .btn { width: 100%; justify-content: center; }
+.ch-sync-last-msg { font-size: 12px; text-align: center; line-height: 1.4; }
+.ch-sync-live-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 11px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--brand) 7%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--border));
+}
+html[data-theme="dark"] .ch-sync-live-card {
+  background: rgba(25, 38, 64, 0.82);
+  border-color: rgba(96, 165, 250, 0.34);
+}
+.ch-sync-live-head {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+}
+.ch-sync-pulse-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 24%, transparent);
+  animation: zsPulseDot 1.4s ease-in-out infinite;
+}
+@keyframes zsPulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+.ch-sync-phase {
+  font-size: 12.5px; font-weight: 600; color: var(--text-1);
+  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ch-sync-pct {
+  font-size: 12px; font-weight: 700; color: var(--brand); flex-shrink: 0;
+}
+html[data-theme="dark"] .ch-sync-pct { color: #93c5fd; }
+.ch-sync-bar-track {
+  width: 100%; height: 6px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+}
+html[data-theme="dark"] .ch-sync-bar-track {
+  background: rgba(255, 255, 255, 0.10);
+}
+.ch-sync-bar-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+  transition: width 260ms ease;
+}
+.ch-sync-bar-fill.is-indeterminate {
+  width: 42%;
+  animation: zsBarSlide 1.35s ease-in-out infinite;
+}
+@keyframes zsBarSlide {
+  0% { transform: translateX(-85%); }
+  100% { transform: translateX(240%); }
+}
+.ch-sync-counters {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--text-2);
+}
+.ch-sync-counters .cnt-ok { color: var(--ok); font-weight: 600; }
+.ch-sync-counters .cnt-err { color: var(--danger); font-weight: 600; }
+.ch-sync-detail {
+  font-size: 11.5px; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

@@ -46,6 +46,43 @@ CHANNEL_META = [
 
 _DM_CACHE_LOCK = threading.Lock()
 _DM_CONVERSATION_CACHE = {"items": [], "loaded_at": 0.0}
+
+_SYNC_PROG_LOCK = threading.Lock()
+_SYNC_PROGRESS: dict = {
+    "active": False,
+    "lane": "",
+    "platform": "",
+    "phase": "",
+    "current": 0,
+    "total": 0,
+    "new_ok": 0,
+    "skipped": 0,
+    "failed": 0,
+    "item_title": "",
+    "last_summary": "",
+    "updated_at": 0.0,
+}
+
+
+def update_sync_progress(**kw) -> None:
+    with _SYNC_PROG_LOCK:
+        _SYNC_PROGRESS.update(kw)
+        _SYNC_PROGRESS["updated_at"] = time.time()
+
+
+def clear_sync_progress(summary: str = "") -> None:
+    with _SYNC_PROG_LOCK:
+        if summary:
+            _SYNC_PROGRESS["last_summary"] = summary
+        _SYNC_PROGRESS["active"] = False
+        _SYNC_PROGRESS["phase"] = ""
+        _SYNC_PROGRESS["item_title"] = ""
+        _SYNC_PROGRESS["updated_at"] = time.time()
+
+
+def get_sync_progress() -> dict:
+    with _SYNC_PROG_LOCK:
+        return dict(_SYNC_PROGRESS)
 _DM_RULES = {"auto", "manual", "ignore"}
 _DM_RULE_LABELS = {"auto": "长期自动拉取", "manual": "仅手动", "ignore": "永久忽略"}
 
@@ -454,13 +491,19 @@ def _ingest_bilibili_entries(entries: list[dict], *, store: Store, source: str,
     """逐条入库并保留收藏夹/稍后再看精确来源，不让多平台元数据串线。"""
     ok, failed, skipped = [], [], 0
     comments_halted = False
-    for entry in entries:
+    total_n = len(entries)
+    update_sync_progress(active=True, lane=source, platform="bilibili", phase="正在同步 B 站内容", current=0, total=total_n, new_ok=0, skipped=0, failed=0)
+    for idx, entry in enumerate(entries, 1):
         url = entry["url"]
+        update_sync_progress(current=idx, total=total_n, phase=f"正在处理 ({idx}/{total_n})", item_title=url.rsplit("/", 1)[-1])
         if pipeline.would_skip(url, store=store):
             skipped += 1
+            update_sync_progress(skipped=skipped)
             continue
         try:
             rec = pipeline.ingest_one(url, store=store, source=source, log=log)
+            if rec and rec.title:
+                update_sync_progress(item_title=str(rec.title)[:42])
             metadata = {k: v for k, v in entry.items() if k not in ("url", "aid", "preloaded_comments")}
             rec.extra.update(metadata)
             rec.source = source
@@ -483,6 +526,7 @@ def _ingest_bilibili_entries(entries: list[dict], *, store: Store, source: str,
                 ok.append(rec)
         except Exception as exc:
             failed.append(f"{url}:{exc}")
+        update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed))
     return {"ok": ok, "failed": failed, "skipped": skipped}
 
 
@@ -611,6 +655,7 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
         return True
 
     try:
+        update_sync_progress(active=True, lane=ch_key, platform="douyin", phase=f"正在读取抖音{'收藏夹' if kind == 'collection' else '喜欢'}列表…", current=0, total=0, new_ok=0, skipped=0, failed=0, item_title="")
         items = dy_ad.sync_favorites(
             kind=kind, limit=fetch_limit, log=log, interactive=interactive,
             should_stop=lambda: hit_history_boundary, item_filter=in_scope,
@@ -622,13 +667,18 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
     ad = dy_ad.DouyinAdapter()
     new_cnt = skipped = 0
     failed = []
-    for d in items:
+    total_n = len(items)
+    update_sync_progress(total=total_n, phase=f"正在拉取与脱水 (0/{total_n})")
+    for idx, d in enumerate(items, 1):
         aid = str(d.get("aweme_id") or "")
         if not aid:
             continue
+        desc_hint = str(d.get("desc") or d.get("title") or f"视频 {aid[-6:]}").strip()[:42]
+        update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=desc_hint)
         old = store.get(f"douyin_{aid}", with_segments=False)
         if old and old.status in pipeline.SKIP_STATUS:
             skipped += 1
+            update_sync_progress(skipped=skipped)
             continue
         try:
             fr = ad.from_detail(d, log=log, headless=not interactive)
@@ -639,6 +689,7 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
                 new_cnt += 1
         except Exception as e:
             failed.append(f"{aid}:{e}")
+        update_sync_progress(new_ok=new_cnt, skipped=skipped, failed=len(failed))
     stats = {
         "total": len(items), "new": new_cnt, "skipped": skipped, "failed": len(failed),
         "collection_mode": policy["mode"], "cutoff_reached": hit_history_boundary,
@@ -666,8 +717,11 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     items: list[dict] = []
     seen_aids: set[str] = set()
     last_err: Exception | None = None
+    update_sync_progress(active=True, lane="douyin_dm", platform="douyin", phase="正在读取私信会话分享列表…", current=0, total=0, new_ok=0, skipped=0, failed=0, item_title="")
     for target in targets:
         try:
+            if target:
+                update_sync_progress(item_title=f"联系人：{target}")
             batch = dy_ad.fetch_dm_share_items(
                 limit=fetch_limit,
                 log=log,
@@ -692,24 +746,32 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     items = apply_deep_read_budget(items, policy=policy)
     ad = dy_ad.DouyinAdapter()
     ok, failed, skipped = [], [], 0
-    for item in items:
+    total_n = len(items)
+    update_sync_progress(total=total_n, phase=f"正在拉取私信视频 ({0}/{total_n})")
+    for idx, item in enumerate(items, 1):
         aid = str(item.get("aweme_id") or "")
         if not aid:
             continue
+        hint_t = str(item.get("title") or item.get("dm_note") or f"私信视频 · {aid[-6:]}").strip()[:42]
+        update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=hint_t)
         if pipeline.would_skip(aid, store=store):
             skipped += 1
+            update_sync_progress(skipped=skipped)
             continue
         try:
             fr = ad.fetch(aid, log=log, interactive=interactive)
             fr.extra.update(item)
             fr.extra["source_channel"] = "douyin_dm"
             rec = pipeline.process_fetch_result(fr, store=store, source="douyin_dm", log=log)
+            if rec and rec.title:
+                update_sync_progress(item_title=str(rec.title)[:42])
             if rec.status == "failed":
                 failed.append(aid)
             else:
                 ok.append(rec)
         except Exception as exc:
             failed.append(f"{aid}:{exc}")
+        update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed))
     stats = {
         "total": len(items), "new": len(ok), "skipped": skipped, "failed": len(failed),
         "collection_mode": policy["mode"],
@@ -868,6 +930,8 @@ def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool
     except Exception as e:
         st.update_channel_health(lane, "error", f"{type(e).__name__}: {e}")
         return {"error": f"{type(e).__name__}: {e}"}
+    finally:
+        clear_sync_progress()
 
 
 def sync_all_enabled(*, store: Store | None = None, interactive: bool = False, log=print) -> dict:
