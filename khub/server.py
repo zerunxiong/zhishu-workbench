@@ -569,6 +569,8 @@ def _execute_job(st: Store, job: dict):
                 store=st,
                 interactive=bool(payload.get("interactive", False)),
                 title_hint=str(payload.get("title_hint") or ""),
+                limit_override=int(payload["limit"]) if payload.get("limit") else None,
+                drip=bool(payload.get("drip", False)),
                 log=app_log,
             )
             st.finish_job(jid, "done", result=res)
@@ -961,6 +963,7 @@ def _worker_loop():
     if recovered:
         app_log(f"启动恢复了 {recovered} 个上次未完成的队列任务")
     last_auto_sync = time.time() - 60  # 启动后先给界面留1分钟安静期，不抢资源
+    last_dm_drip = time.time() - 150   # 若有未收录的持久化私信历史，启动后约 90 秒即开始温和滴灌
     last_clip_poll = 0.0
     last_win_clip_seq = None
     last_cloud_pull = 0.0
@@ -979,6 +982,23 @@ def _worker_loop():
         if poll_sec > 0 and (time.time() - last_auto_sync >= poll_sec):
             enqueue_job("sync_all", {}, idem="auto-sync-all")
             last_auto_sync = time.time()
+
+        # 持续性温和历史滴灌：当开启 full_history 且私信索引仍有待收录视频时，每 4 分钟自动拉取 6 条（每条间随机停顿 3.5-6.5 秒，防风控自动熔断）
+        col_mode = str((s.get("collection_policy") or {}).get("mode") or "full_history")
+        if col_mode == "full_history" and (time.time() - last_dm_drip >= 240.0):
+            last_dm_drip = time.time()
+            try:
+                dm_health = (st.list_channel_health() or {}).get("douyin_dm") or {}
+                if dm_health.get("state") not in ("login_required", "risk_stopped"):
+                    pending_dm = channels.count_pending_dm_drip(st)
+                    if pending_dm > 0:
+                        enqueue_job(
+                            "sync_lane",
+                            {"lane": "douyin_dm", "limit": 6, "drip": True},
+                            idem="auto-drip-douyin-dm",
+                        )
+            except Exception as e:
+                app_log(f"历史滴灌检查跳过：{e}")
 
         # 检查本地收件箱文件夹是否有新文件
         ch = s.get("channels") or {}

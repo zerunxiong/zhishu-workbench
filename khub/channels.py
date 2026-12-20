@@ -663,23 +663,33 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
     except vdy.NotLoggedIn as e:
         store.update_channel_health(ch_key, "login_required", str(e))
         return {"state": "login_required", "message": str(e), "new": 0}
-    items = apply_deep_read_budget(items, policy=policy)
     ad = dy_ad.DouyinAdapter()
     new_cnt = skipped = 0
     failed = []
-    total_n = len(items)
-    update_sync_progress(total=total_n, phase=f"正在拉取与脱水 (0/{total_n})")
-    for idx, d in enumerate(items, 1):
+    batch_cap = max(1, int(limit or 20))
+    if policy["mode"] == "full_history":
+        try:
+            batch_cap = max(batch_cap, int(policy.get("daily_max_items", 20)))
+        except (TypeError, ValueError):
+            pass
+    todo_items = []
+    for d in items:
         aid = str(d.get("aweme_id") or "")
         if not aid:
             continue
-        desc_hint = str(d.get("desc") or d.get("title") or f"视频 {aid[-6:]}").strip()[:42]
-        update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=desc_hint)
         old = store.get(f"douyin_{aid}", with_segments=False)
         if old and old.status in pipeline.SKIP_STATUS:
             skipped += 1
-            update_sync_progress(skipped=skipped)
             continue
+        todo_items.append(d)
+        if len(todo_items) >= batch_cap:
+            break
+    total_n = len(todo_items)
+    update_sync_progress(total=total_n, skipped=skipped, phase=f"正在拉取与脱水 (0/{total_n})" if total_n else "当前范围均已收录")
+    for idx, d in enumerate(todo_items, 1):
+        aid = str(d.get("aweme_id") or "")
+        desc_hint = str(d.get("desc") or d.get("title") or f"视频 {aid[-6:]}").strip()[:42]
+        update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=desc_hint)
         try:
             fr = ad.from_detail(d, log=log, headless=not interactive)
             rec = pipeline.process_fetch_result(fr, store=store, source=ch_key, log=log)
@@ -691,22 +701,84 @@ def sync_douyin_lane(store: Store, kind: str = "collection", *, limit: int = 20,
             failed.append(f"{aid}:{e}")
         update_sync_progress(new_ok=new_cnt, skipped=skipped, failed=len(failed))
     stats = {
-        "total": len(items), "new": new_cnt, "skipped": skipped, "failed": len(failed),
+        "total": total_n, "candidates": len(items), "new": new_cnt, "skipped": skipped, "failed": len(failed),
         "collection_mode": policy["mode"], "cutoff_reached": hit_history_boundary,
     }
-    store.update_channel_health(ch_key, "ok", f"读取 {len(items)} 条，新增脱水 {new_cnt} 条", stats)
+    store.update_channel_health(ch_key, "ok", f"本批处理 {total_n} 条，新增脱水 {new_cnt} 条" + (f"（跳过已收录 {skipped} 条）" if skipped else ""), stats)
     return stats
 
 
+def _norm_dm_name(s: str) -> str:
+    return re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
+
+
+def _load_persisted_dm_index(store: Store, target: str) -> tuple[str, list[dict]]:
+    """支持精确及包含匹配读取持久化私信索引（避免旧配置简称 '无意' 找不到 'dm_index:无意（四年之约版）'）。"""
+    nt = _norm_dm_name(target)
+    if not nt or not hasattr(store, "get_meta"):
+        return "", []
+    exact_key = f"dm_index:{nt}"
+    try:
+        raw = store.get_meta(exact_key)
+        if raw:
+            arr = json.loads(raw) if isinstance(raw, str) else list(raw)
+            if isinstance(arr, list) and arr:
+                return exact_key, arr
+    except Exception:
+        pass
+    try:
+        rows = store.con.execute("SELECT k, v FROM meta WHERE k LIKE 'dm_index:%'").fetchall()
+        for k, v in rows:
+            kn = _norm_dm_name(str(k)[len("dm_index:"):])
+            if kn and (nt in kn or kn in nt):
+                arr = json.loads(v) if isinstance(v, str) else list(v)
+                if isinstance(arr, list) and arr:
+                    return str(k), arr
+    except Exception:
+        pass
+    return exact_key, []
+
+
+def count_pending_dm_drip(store: Store) -> int:
+    """快速统计已开启自动同步的私信联系人中，还有多少条持久化历史视频尚未入库。"""
+    s, dm_rules, dm_whitelist = _douyin_dm_settings()
+    ch = s.get("channels") or {}
+    if not ch.get("douyin_dm", False):
+        return 0
+    targets = [t for t, r in dm_rules.items() if r == "auto"]
+    for t in dm_whitelist:
+        if t and t not in targets and dm_rules.get(t) != "ignore":
+            targets.append(t)
+    if not targets:
+        legacy = str(ch.get("douyin_dm_title") or "").strip()
+        if legacy and dm_rules.get(legacy) != "ignore":
+            targets.append(legacy)
+    pending = 0
+    for target in targets:
+        _k, arr = _load_persisted_dm_index(store, target)
+        for it in arr:
+            if not isinstance(it, dict):
+                continue
+            aid = str(it.get("aweme_id") or "").strip()
+            if aid and not pipeline.would_skip(aid, store=store):
+                pending += 1
+                if pending >= 200:
+                    return pending
+    return pending
+
+
 def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
-                   interactive: bool = False, log=print) -> dict:
+                   interactive: bool = False, drip: bool = False, log=print) -> dict:
+    import random
+
     policy = resolve_collection_policy(channel="douyin_dm")
     batch_limit = max(1, int(limit or 20))
-    if policy["mode"] == "latest_n" and policy.get("_latest_n_explicit"):
+    if not drip and policy["mode"] == "latest_n" and policy.get("_latest_n_explicit"):
         batch_limit = max(1, int(policy["latest_n"]))
     fetch_limit = max(batch_limit * 2, 40)
-    _s, dm_rules, dm_whitelist = _douyin_dm_settings()
-    if title_hint:
+    s_all, dm_rules, dm_whitelist = _douyin_dm_settings()
+    ch_cfg = s_all.get("channels") or {}
+    if title_hint and dm_rules.get(title_hint) != "ignore":
         targets = [title_hint]
     else:
         targets = [t for t, r in dm_rules.items() if r == "auto"]
@@ -714,9 +786,9 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
             if t and t not in targets and dm_rules.get(t) != "ignore":
                 targets.append(t)
         if not targets:
-            targets = [""]
+            legacy = str(ch_cfg.get("douyin_dm_title") or "").strip()
+            targets = [legacy] if (legacy and dm_rules.get(legacy) != "ignore") else [""]
 
-    norm_fn = lambda s: re.sub(r"\s+", "", str(s or "")).replace("(", "（").replace(")", "）")
     items: list[dict] = []
     seen_aids: set[str] = set()
     last_err: Exception | None = None
@@ -724,49 +796,43 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     for target in targets:
         if target:
             update_sync_progress(item_title=f"联系人：{target}")
-        persisted_for_target: list[dict] = []
-        if target and hasattr(store, "get_meta"):
+        meta_key, persisted_for_target = _load_persisted_dm_index(store, target) if target else ("", [])
+        # 后台持续滴灌模式且本地已有全量索引时，跳过重复开抽屉，直接温和消费历史队列，大幅降风控
+        should_fetch_live = not (drip and len(persisted_for_target) >= 20)
+        if should_fetch_live:
             try:
-                raw_idx = store.get_meta(f"dm_index:{norm_fn(target)}")
-                if raw_idx:
-                    persisted_for_target = json.loads(raw_idx) if isinstance(raw_idx, str) else list(raw_idx)
-            except Exception:
-                persisted_for_target = []
-        try:
-            batch = dy_ad.fetch_dm_share_items(
-                limit=fetch_limit,
-                log=log,
-                title_hint=target,
-                interactive=interactive,
-                allow_multi_sender=bool(target),
-            )
-            for it in batch:
-                aid = str(it.get("aweme_id") or "")
-                if aid and aid not in seen_aids:
-                    seen_aids.add(aid)
-                    items.append(it)
-            # 同步将最新一页合并回持久化索引
-            if target and batch and hasattr(store, "set_meta"):
-                try:
-                    by_id = {str(x.get("aweme_id") or ""): x for x in persisted_for_target if isinstance(x, dict) and x.get("aweme_id")}
-                    for x in batch:
-                        aid = str(x.get("aweme_id") or "").strip()
-                        if aid and aid not in by_id:
-                            by_id[aid] = x
-                    merged_idx = sorted(by_id.values(), key=lambda x: int(x["aweme_id"]) if str(x.get("aweme_id", "")).isdigit() else 0, reverse=True)
-                    store.set_meta(f"dm_index:{norm_fn(target)}", json.dumps(merged_idx[:10000], ensure_ascii=False))
-                    persisted_for_target = merged_idx
-                except Exception:
-                    pass
-        except vdy.NotLoggedIn as e:
-            if not persisted_for_target:
-                store.update_channel_health("douyin_dm", "login_required", str(e))
-                return {"state": "login_required", "message": str(e), "new": 0}
-            log(f"[khub] 抖音私信实时列表跳过（{e}），改用本地已建索引 {len(persisted_for_target)} 条继续同步")
-        except Exception as e:
-            last_err = e
-            log(f"[khub] 抖音私信「{target or '默认会话'}」实时抽屉未就绪（{e}），回退使用已持久化索引 {len(persisted_for_target)} 条")
-        # 合并本地持久化全量索引（如 2421 条），确保突破第一屏后能一路按批次往历史深处拉完
+                batch = dy_ad.fetch_dm_share_items(
+                    limit=fetch_limit,
+                    log=log,
+                    title_hint=target,
+                    interactive=interactive,
+                    allow_multi_sender=bool(target),
+                )
+                for it in batch:
+                    aid = str(it.get("aweme_id") or "")
+                    if aid and aid not in seen_aids:
+                        seen_aids.add(aid)
+                        items.append(it)
+                if meta_key and batch and hasattr(store, "set_meta"):
+                    try:
+                        by_id = {str(x.get("aweme_id") or ""): x for x in persisted_for_target if isinstance(x, dict) and x.get("aweme_id")}
+                        for x in batch:
+                            aid = str(x.get("aweme_id") or "").strip()
+                            if aid and aid not in by_id:
+                                by_id[aid] = x
+                        merged_idx = sorted(by_id.values(), key=lambda x: int(x["aweme_id"]) if str(x.get("aweme_id", "")).isdigit() else 0, reverse=True)
+                        store.set_meta(meta_key, json.dumps(merged_idx[:10000], ensure_ascii=False))
+                        persisted_for_target = merged_idx
+                    except Exception:
+                        pass
+            except vdy.NotLoggedIn as e:
+                if not persisted_for_target:
+                    store.update_channel_health("douyin_dm", "login_required", str(e))
+                    return {"state": "login_required", "message": str(e), "new": 0}
+                log(f"[khub] 抖音私信实时列表跳过（{e}），改用本地已建索引 {len(persisted_for_target)} 条继续同步")
+            except Exception as e:
+                last_err = e
+                log(f"[khub] 抖音私信「{target or '默认会话'}」实时抽屉未就绪（{e}），回退使用已持久化索引 {len(persisted_for_target)} 条")
         for it in persisted_for_target:
             if not isinstance(it, dict):
                 continue
@@ -778,7 +844,6 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     if not items and last_err is not None:
         raise last_err
     items = apply_collection_policy(items, policy=policy)
-    # 先剔除已收录/已屏蔽条目，再按单批上限（如 20 条）切出真正待拉取的新视频，彻底避免卡死在“前 10 条全跳过、新收录 0”
     skipped = 0
     unseen_items: list[dict] = []
     for item in items:
@@ -789,18 +854,18 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
             skipped += 1
         else:
             unseen_items.append(item)
-            if len(unseen_items) >= batch_limit:
-                break
 
     todo_items = unseen_items[:batch_limit]
+    remaining_unseen = max(0, len(unseen_items) - len(todo_items))
     ad = dy_ad.DouyinAdapter()
     ok, failed = [], []
     total_n = len(todo_items)
-    update_sync_progress(total=total_n, current=0, skipped=skipped, phase=f"正在拉取与脱水 (0/{total_n})" if total_n else "全部候选均已收录")
+    mode_tag = "后台慢速滴灌" if drip else "正在拉取与脱水"
+    update_sync_progress(total=total_n, current=0, skipped=skipped, phase=f"{mode_tag} (0/{total_n})" if total_n else "全部候选均已收录")
     for idx, item in enumerate(todo_items, 1):
         aid = str(item.get("aweme_id") or "")
         hint_t = str(item.get("title") or item.get("dm_note") or f"待读取标题（ID尾号 {aid[-6:]}）").strip()[:42]
-        update_sync_progress(current=idx, total=total_n, phase=f"正在拉取与脱水 ({idx}/{total_n})", item_title=hint_t)
+        update_sync_progress(current=idx, total=total_n, phase=f"{mode_tag} ({idx}/{total_n})", item_title=hint_t)
         try:
             fr = ad.fetch(aid, log=log, interactive=interactive)
             fr.extra.update(item)
@@ -814,12 +879,19 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
                 ok.append(rec)
         except Exception as exc:
             failed.append(f"{aid}:{exc}")
+            if _risk_event(exc=exc, platform="douyin_dm"):
+                store.update_channel_health("douyin_dm", "risk_stopped", f"触发风控暂停：{str(exc)[:100]}")
+                break
         update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed))
+        # 防风控人类节奏：后台持续滴灌时每条之间温和停顿 3.5~6.5 秒
+        if drip and idx < total_n:
+            time.sleep(random.uniform(3.5, 6.5))
     stats = {
-        "total": total_n, "candidates": len(items), "new": len(ok), "skipped": skipped, "failed": len(failed),
+        "total": total_n, "candidates": len(items), "new": len(ok), "skipped": skipped,
+        "failed": len(failed), "remaining": remaining_unseen, "drip": drip,
         "collection_mode": policy["mode"],
     }
-    msg = f"本批处理 {total_n} 条，新收录 {len(ok)} 条" + (f"（跳过已收录 {skipped} 条）" if skipped else "") + (f" · 失败 {len(failed)}" if failed else "")
+    msg = f"本批处理 {total_n} 条，新收录 {len(ok)} 条" + (f" · 待续 {remaining_unseen} 条" if remaining_unseen else "") + (f" · 失败 {len(failed)}" if failed else "")
     store.update_channel_health("douyin_dm", "ok", msg, stats)
     return stats
 
@@ -950,20 +1022,21 @@ def sync_folder_inbox(store: Store, *, log=print) -> dict:
     return {"files": len(files), "new": new_cnt}
 
 
-def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool = False, title_hint: str = "", log=print) -> dict:
+def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool = False, title_hint: str = "", limit_override: int | None = None, drip: bool = False, log=print) -> dict:
     st = store or Store()
     s_all = config.load_settings()
     ch = s_all.get("channels") or {}
     pr = s_all.get("platform_rules") or {}
-    dy_lim = int((pr.get("douyin") or {}).get("limit") or ch.get("douyin_limit", 20))
-    bi_lim = int((pr.get("bilibili") or {}).get("limit") or ch.get("bilibili_limit", 40))
+    dy_lim = int(limit_override or (pr.get("douyin") or {}).get("limit") or ch.get("douyin_limit", 20))
+    bi_lim = int(limit_override or (pr.get("bilibili") or {}).get("limit") or ch.get("bilibili_limit", 40))
     try:
         if lane == "douyin_collection":
             return sync_douyin_lane(st, "collection", limit=dy_lim, interactive=interactive, log=log)
         if lane == "douyin_like":
             return sync_douyin_lane(st, "like", limit=dy_lim, interactive=interactive, log=log)
         if lane == "douyin_dm":
-            return sync_douyin_dm(st, limit=dy_lim, title_hint=str(title_hint or ch.get("douyin_dm_title") or ""), interactive=interactive, log=log)
+            # 严禁用旧配置 douyin_dm_title 覆盖用户在三栏面板勾选的 auto 私信联系人规则
+            return sync_douyin_dm(st, limit=dy_lim, title_hint=str(title_hint or ""), interactive=interactive, drip=drip, log=log)
         if lane == "bilibili_toview":
             return sync_bilibili_toview(st, interactive=interactive, log=log)
         if lane == "bilibili_favorites":
