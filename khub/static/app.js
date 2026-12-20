@@ -4586,6 +4586,7 @@ async function loadDmConversations({ force = false, silent = false, bg = false }
         contact,
         rule,
         count: Number(it.count ?? it.message_count ?? it.item_count ?? 0) || 0,
+        ingestedCount: Number(it.ingested_count ?? 0) || 0,
         preview: String(it.preview || it.last_msg || it.last_message || it.snippet || it.subtitle || "").trim(),
         avatar: String(it.avatar || it.avatar_url || it.head_img || it.icon || "").trim(),
         updated_at: it.updated_at || it.last_time || "",
@@ -4776,17 +4777,20 @@ const STUDIO_RANGE_OPTIONS = [
 function buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch) {
   const w = (store.summary && store.summary.worker) || {};
   const prog = (w && w.sync_progress) || ((store.studio.channelsData || {}).sync_progress) || {};
+  const cont = (w && w.continuous_sync) || {};
   const queued = Number(w.queued_jobs || 0);
   const platKey = String((platDef && platDef.key) || "").toLowerCase();
   const laneKey = String((subDef && subDef.lane) || "").toLowerCase();
   const taskStr = String(w.current_task || "").toLowerCase();
   const progPlat = String(prog.platform || "").toLowerCase();
   const progLane = String(prog.lane || "").toLowerCase();
+  const contCooling = Boolean(cont.active && laneKey === "douyin_dm" && !w.busy && !prog.active);
 
   const isBusyHere = Boolean(
     (prog.active && (!progPlat || progPlat === platKey || progLane === laneKey))
     || (w.busy && (!taskStr || taskStr.includes(platKey) || taskStr.includes(laneKey) || taskStr.includes("内容") || taskStr.includes("全")))
     || (activeState && activeState.state === "syncing")
+    || contCooling
   );
 
   if (!isBusyHere) {
@@ -4801,6 +4805,32 @@ function buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chM
       lastMsg && lastMsg !== "就绪，等待同步"
         ? h("div", { class: "ch-sync-last-msg muted" }, lastMsg)
         : null);
+  }
+
+  const pulledTotal = Number(prog.pulled_total || cont.pulled_total || 0);
+  const candTotal = Number(prog.candidates_total || cont.candidates_total || 0);
+  if (contCooling) {
+    const waitSec = Math.max(1, Math.ceil(Number(cont.next_at || 0) - Date.now() / 1000));
+    const overallPct = candTotal > 0 ? Math.min(100, Math.round((pulledTotal / candTotal) * 100)) : 0;
+    return h("div", { class: "ch-sync-live-card", role: "status", "aria-live": "polite" },
+      h("div", { class: "ch-sync-live-head" },
+        h("span", { class: "ch-sync-pulse-dot", "aria-hidden": "true" }),
+        h("strong", { class: "ch-sync-phase" }, `冷却 ${waitSec}s 后自动续跑第 ${cont.batch_round || 2} 批`),
+        candTotal > 0 ? h("span", { class: "ch-sync-pct num" }, `${overallPct}%`) : null),
+      h("div", { class: "ch-sync-bar-track" },
+        h("div", { class: "ch-sync-bar-fill", style: { width: `${Math.max(4, overallPct)}%` } })),
+      h("div", { class: "ch-sync-counters num" },
+        candTotal > 0 ? h("span", { class: "cnt-ok" }, `已拉取 ${pulledTotal} / 共 ${candTotal} 条`) : null,
+        h("button", {
+          class: "btn btn-xs btn-ghost",
+          style: { marginLeft: "auto" },
+          type: "button",
+          onclick: async () => {
+            await api("/api/channels/dm_sync_stop", { body: {} });
+            toastInfo("已暂停连续分批同步");
+            pollSummary();
+          },
+        }, "暂停")));
   }
 
   const total = Number(prog.total || 0);
@@ -4824,8 +4854,8 @@ function buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chM
         style: total > 0 ? { width: `${pct}%` } : {},
       })),
     h("div", { class: "ch-sync-counters num" },
-      h("span", { class: "cnt-ok" }, `新增 ${Number(prog.new_ok || 0)}`),
-      h("span", {}, `跳过 ${Number(prog.skipped || 0)}`),
+      candTotal > 0 ? h("span", { class: "cnt-ok" }, `已拉 ${pulledTotal}/${candTotal}`) : null,
+      h("span", { class: "cnt-ok" }, `本批 +${Number(prog.new_ok || 0)}`),
       Number(prog.failed || 0) > 0 ? h("span", { class: "cnt-err" }, `失败 ${Number(prog.failed || 0)}`) : null,
       queued > 0 ? h("span", {}, `待跑 ${queued}`) : null),
     detailTxt ? h("div", { class: "ch-sync-detail muted", title: detailTxt }, detailTxt) : null);
@@ -5190,6 +5220,11 @@ async function renderChannelsStudio(root) {
       const renderCap = Math.max(120, Number(st.dmRenderLimit || 120));
       const visibleDmItems = filteredDmItems.slice(0, renderCap);
 
+      const contPlan = (store.summary && store.summary.worker && store.summary.worker.continuous_sync) || {};
+      const isContRunningHere = Boolean(contPlan.active && (!contPlan.contact || contPlan.contact === selectedContact));
+      const totalIndexedCnt = Number((msgBucket && (msgBucket.totalIndexed || allDmItems.length)) || 0);
+      const ingestedHereCnt = Number((msgBucket && msgBucket.ingestedCount) || allDmItems.filter((x) => x && x.ingested).length || 0);
+
       midBody = selectedItem
         ? h("div", { class: "ch-dm-stage ch-dm-thread" },
             h("div", { class: "ch-dm-sticky-header" },
@@ -5202,17 +5237,30 @@ async function renderChannelsStudio(root) {
                   }, "← 返回联系人"),
                   buildDmAvatarNode(selectedItem),
                   h("strong", { class: "ch-dm-name" }, selectedItem.contact),
-                  h("span", { class: "pill pill-unrated num" }, `${(msgBucket && (msgBucket.totalIndexed || allDmItems.length)) || 0} 条`)),
-                h("button", {
-                  class: "btn btn-xs btn-primary",
-                  type: "button",
-                  onclick: async (e) => {
-                    await run(e.currentTarget, () => api("/api/channels/dm_ingest", { body: { contact: selectedItem.contact } }), {
-                      ok: () => `已开始同步「${selectedItem.contact}」的私信视频`,
-                    });
-                    scheduleSyncRefresh();
-                  },
-                }, "同步该联系人")),
+                  h("span", { class: "pill pill-high num" }, `已拉取 ${ingestedHereCnt} / 共 ${totalIndexedCnt} 条`)),
+                isContRunningHere
+                  ? h("button", {
+                      class: "btn btn-xs btn-warn",
+                      type: "button",
+                      onclick: async (e) => {
+                        await run(e.currentTarget, () => api("/api/channels/dm_sync_stop", { body: {} }), {
+                          ok: () => "已暂停连续分批同步",
+                        });
+                        pollSummary();
+                        drawStudio();
+                      },
+                    }, "暂停连续同步")
+                  : h("button", {
+                      class: "btn btn-xs btn-primary",
+                      type: "button",
+                      onclick: async (e) => {
+                        await run(e.currentTarget, () => api("/api/channels/dm_ingest", { body: { contact: selectedItem.contact, continuous: true } }), {
+                          ok: () => `已开启「${selectedItem.contact}」按批连续全量同步`,
+                        });
+                        pollSummary();
+                        scheduleSyncRefresh();
+                      },
+                    }, "按批全量同步")),
               h("div", { class: "ch-dm-action-rail" },
                 h("button", {
                   class: "btn btn-xs btn-ghost",
@@ -5334,7 +5382,7 @@ async function renderChannelsStudio(root) {
                       h("div", { class: "ch-dm-info" },
                         h("div", { class: "ch-dm-head" },
                           h("strong", { class: "ch-dm-name" }, item.contact),
-                          item.count > 0 ? h("span", { class: "muted num" }, `${item.count} 条`) : null),
+                          item.count > 0 ? h("span", { class: "pill pill-unrated num" }, `已拉 ${item.ingestedCount || 0} / 共 ${item.count} 条`) : null),
                         h("div", { class: "ch-dm-preview muted" }, item.preview || "暂无最近消息摘要")),
                       h("div", { class: "ch-dm-policy-seg seg", role: "group", "aria-label": `${item.contact} 同步策略` },
                         STUDIO_DM_POLICY_SHORT.map((opt) => h("button", {
@@ -5626,7 +5674,8 @@ function updateChannelStats() {
     };
     mount(slot, buildLiveSyncTelemetryNode(platDef, subDef, activeState, loginPlat, chMatch));
   }
-  if (nowBusy && store.view === "channels") {
+  const contActive = Boolean(w && w.continuous_sync && w.continuous_sync.active);
+  if ((nowBusy || contActive) && store.view === "channels") {
     if (_fastSyncPollTimer) clearTimeout(_fastSyncPollTimer);
     _fastSyncPollTimer = setTimeout(() => pollSummary(), 1500);
   }

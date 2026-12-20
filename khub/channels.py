@@ -48,6 +48,7 @@ _DM_CACHE_LOCK = threading.Lock()
 _DM_CONVERSATION_CACHE = {"items": [], "loaded_at": 0.0}
 
 _SYNC_PROG_LOCK = threading.Lock()
+_CONTINUOUS_STOP_EVENT = threading.Event()
 _SYNC_PROGRESS: dict = {
     "active": False,
     "lane": "",
@@ -58,10 +59,25 @@ _SYNC_PROGRESS: dict = {
     "new_ok": 0,
     "skipped": 0,
     "failed": 0,
+    "pulled_total": 0,
+    "candidates_total": 0,
+    "batch_round": 0,
     "item_title": "",
     "last_summary": "",
     "updated_at": 0.0,
 }
+
+
+def request_stop_continuous_sync() -> None:
+    _CONTINUOUS_STOP_EVENT.set()
+
+
+def clear_stop_continuous_sync() -> None:
+    _CONTINUOUS_STOP_EVENT.clear()
+
+
+def is_continuous_sync_stopped() -> bool:
+    return _CONTINUOUS_STOP_EVENT.is_set()
 
 
 def update_sync_progress(**kw) -> None:
@@ -768,12 +784,13 @@ def count_pending_dm_drip(store: Store) -> int:
 
 
 def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
-                   interactive: bool = False, drip: bool = False, log=print) -> dict:
+                   interactive: bool = False, drip: bool = False,
+                   continuous: bool = False, batch_round: int = 1, log=print) -> dict:
     import random
 
     policy = resolve_collection_policy(channel="douyin_dm")
     batch_limit = max(1, int(limit or 20))
-    if not drip and policy["mode"] == "latest_n" and policy.get("_latest_n_explicit"):
+    if not drip and not continuous and policy["mode"] == "latest_n" and policy.get("_latest_n_explicit"):
         batch_limit = max(1, int(policy["latest_n"]))
     fetch_limit = max(batch_limit * 2, 40)
     s_all, dm_rules, dm_whitelist = _douyin_dm_settings()
@@ -792,13 +809,13 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     items: list[dict] = []
     seen_aids: set[str] = set()
     last_err: Exception | None = None
-    update_sync_progress(active=True, lane="douyin_dm", platform="douyin", phase="正在读取私信会话分享列表…", current=0, total=0, new_ok=0, skipped=0, failed=0, item_title="")
+    update_sync_progress(active=True, lane="douyin_dm", platform="douyin", phase="正在读取私信会话分享列表…", current=0, total=0, new_ok=0, skipped=0, failed=0, batch_round=batch_round, item_title="")
     for target in targets:
         if target:
             update_sync_progress(item_title=f"联系人：{target}")
         meta_key, persisted_for_target = _load_persisted_dm_index(store, target) if target else ("", [])
-        # 后台持续滴灌模式且本地已有全量索引时，跳过重复开抽屉，直接温和消费历史队列，大幅降风控
-        should_fetch_live = not (drip and len(persisted_for_target) >= 20)
+        # 后台滴灌或连续分批的第 2 批及以后，若本地已有全量索引，直接消费索引不反复开抽屉，稳防风控
+        should_fetch_live = not ((drip or (continuous and batch_round > 1)) and len(persisted_for_target) >= 20)
         if should_fetch_live:
             try:
                 batch = dy_ad.fetch_dm_share_items(
@@ -856,20 +873,33 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
             unseen_items.append(item)
 
     todo_items = unseen_items[:batch_limit]
-    remaining_unseen = max(0, len(unseen_items) - len(todo_items))
+    candidates_total = len(items)
     ad = dy_ad.DouyinAdapter()
     ok, failed = [], []
     total_n = len(todo_items)
-    mode_tag = "后台慢速滴灌" if drip else "正在拉取与脱水"
-    update_sync_progress(total=total_n, current=0, skipped=skipped, phase=f"{mode_tag} (0/{total_n})" if total_n else "全部候选均已收录")
+    stopped_by_user = False
+    risk_hit = False
+    mode_tag = "后台慢速滴灌" if drip else (f"第 {batch_round} 批连续同步" if continuous else "正在拉取与脱水")
+    update_sync_progress(
+        total=total_n, current=0, skipped=skipped,
+        pulled_total=skipped, candidates_total=candidates_total, batch_round=batch_round,
+        phase=f"{mode_tag} (0/{total_n})" if total_n else "全部候选均已收录",
+    )
     for idx, item in enumerate(todo_items, 1):
-        # 自动让路机制：后台滴灌期间一旦用户手动点了「拉取入库」，立刻在当前条前优雅让出浏览器与队列
+        if continuous and is_continuous_sync_stopped():
+            stopped_by_user = True
+            log("[khub] 用户已手动暂停连续分批同步")
+            break
         if drip and hasattr(store, "has_pending_manual_jobs") and store.has_pending_manual_jobs():
             log("[khub] 检测到用户手动拉取任务，后台滴灌立即让路")
             break
         aid = str(item.get("aweme_id") or "")
         hint_t = str(item.get("title") or item.get("dm_note") or f"待读取标题（ID尾号 {aid[-6:]}）").strip()[:42]
-        update_sync_progress(current=idx, total=total_n, phase=f"{mode_tag} ({idx}/{total_n})", item_title=hint_t)
+        update_sync_progress(
+            current=idx, total=total_n,
+            pulled_total=skipped + len(ok), candidates_total=candidates_total,
+            phase=f"{mode_tag} ({idx}/{total_n})", item_title=hint_t,
+        )
         try:
             fr = ad.fetch(aid, log=log, interactive=interactive)
             fr.extra.update(item)
@@ -884,19 +914,29 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
         except Exception as exc:
             failed.append(f"{aid}:{exc}")
             if _risk_event(exc=exc, platform="douyin_dm"):
+                risk_hit = True
                 store.update_channel_health("douyin_dm", "risk_stopped", f"触发风控暂停：{str(exc)[:100]}")
                 break
-        update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed))
-        # 防风控人类节奏：后台持续滴灌时每条之间温和停顿 3.5~6.5 秒
-        if drip and idx < total_n:
-            time.sleep(random.uniform(3.5, 6.5))
+        update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed), pulled_total=skipped + len(ok), candidates_total=candidates_total)
+        # 防风控人类节奏：连续分批与后台滴灌均在每条之间温和停顿
+        if idx < total_n:
+            if drip:
+                time.sleep(random.uniform(3.5, 6.5))
+            elif continuous:
+                time.sleep(random.uniform(1.8, 3.6))
+    pulled_now = skipped + len(ok)
+    remaining_unseen = max(0, len(unseen_items) - len(ok) - len(failed))
     stats = {
-        "total": total_n, "candidates": len(items), "new": len(ok), "skipped": skipped,
-        "failed": len(failed), "remaining": remaining_unseen, "drip": drip,
+        "total": total_n, "candidates": candidates_total, "pulled_total": pulled_now,
+        "new": len(ok), "skipped": skipped, "failed": len(failed),
+        "remaining": remaining_unseen, "drip": drip, "continuous": continuous,
+        "batch_round": batch_round, "stopped_by_user": stopped_by_user,
+        "state": "risk_stopped" if risk_hit else "ok",
         "collection_mode": policy["mode"],
     }
-    msg = f"本批处理 {total_n} 条，新收录 {len(ok)} 条" + (f" · 待续 {remaining_unseen} 条" if remaining_unseen else "") + (f" · 失败 {len(failed)}" if failed else "")
-    store.update_channel_health("douyin_dm", "ok", msg, stats)
+    if not risk_hit:
+        msg = f"已拉取 {pulled_now}/{candidates_total} 条 · 本批新增 {len(ok)} 条" + (f" · 剩余 {remaining_unseen} 条" if remaining_unseen else " · 全部完成")
+        store.update_channel_health("douyin_dm", "ok", msg, stats)
     return stats
 
 
@@ -1026,7 +1066,7 @@ def sync_folder_inbox(store: Store, *, log=print) -> dict:
     return {"files": len(files), "new": new_cnt}
 
 
-def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool = False, title_hint: str = "", limit_override: int | None = None, drip: bool = False, log=print) -> dict:
+def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool = False, title_hint: str = "", limit_override: int | None = None, drip: bool = False, continuous: bool = False, batch_round: int = 1, log=print) -> dict:
     st = store or Store()
     s_all = config.load_settings()
     ch = s_all.get("channels") or {}
@@ -1040,7 +1080,7 @@ def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool
             return sync_douyin_lane(st, "like", limit=dy_lim, interactive=interactive, log=log)
         if lane == "douyin_dm":
             # 严禁用旧配置 douyin_dm_title 覆盖用户在三栏面板勾选的 auto 私信联系人规则
-            return sync_douyin_dm(st, limit=dy_lim, title_hint=str(title_hint or ""), interactive=interactive, drip=drip, log=log)
+            return sync_douyin_dm(st, limit=dy_lim, title_hint=str(title_hint or ""), interactive=interactive, drip=drip, continuous=continuous, batch_round=batch_round, log=log)
         if lane == "bilibili_toview":
             return sync_bilibili_toview(st, interactive=interactive, log=log)
         if lane == "bilibili_favorites":

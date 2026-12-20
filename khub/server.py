@@ -74,6 +74,16 @@ _worker_state = {
 }
 _manual_ingest_batch = {"done": 0, "new_ok": 0, "skipped": 0, "failed": 0, "last_at": 0.0}
 _last_manual_activity = 0.0
+_continuous_dm_plan = {
+    "active": False,
+    "contact": "",
+    "batch_round": 0,
+    "next_at": 0.0,
+    "cooldown_sec": 25.0,
+    "pulled_total": 0,
+    "candidates_total": 0,
+    "remaining": 0,
+}
 _actual_port = 0
 _actual_lan_access = False
 _httpd = None
@@ -608,6 +618,8 @@ def _execute_job(st: Store, job: dict):
             with _state_lock:
                 _worker_state["last_sync"] = time.strftime("%H:%M")
         elif kind == "sync_lane":
+            is_cont = bool(payload.get("continuous", False))
+            b_round = max(1, int(payload.get("batch_round") or 1))
             if not bool(payload.get("drip")) and not str(job.get("idem") or "").startswith("auto-"):
                 _last_manual_activity = time.time()
             res = channels.sync_single_lane(
@@ -617,11 +629,35 @@ def _execute_job(st: Store, job: dict):
                 title_hint=str(payload.get("title_hint") or ""),
                 limit_override=int(payload["limit"]) if payload.get("limit") else None,
                 drip=bool(payload.get("drip", False)),
+                continuous=is_cont,
+                batch_round=b_round,
                 log=app_log,
             )
             st.finish_job(jid, "done", result=res)
             with _state_lock:
                 _worker_state["last_sync"] = time.strftime("%H:%M")
+                if is_cont and payload.get("lane") == "douyin_dm":
+                    rem = int((res or {}).get("remaining") or 0) if isinstance(res, dict) else 0
+                    bad = (
+                        not isinstance(res, dict)
+                        or bool(res.get("error"))
+                        or bool(res.get("stopped_by_user"))
+                        or res.get("state") in ("login_required", "risk_stopped")
+                        or channels.is_continuous_sync_stopped()
+                    )
+                    _continuous_dm_plan["pulled_total"] = int((res or {}).get("pulled_total") or _continuous_dm_plan["pulled_total"])
+                    _continuous_dm_plan["candidates_total"] = int((res or {}).get("candidates") or _continuous_dm_plan["candidates_total"])
+                    _continuous_dm_plan["remaining"] = rem
+                    if bad or rem <= 0:
+                        _continuous_dm_plan["active"] = False
+                        _continuous_dm_plan["next_at"] = 0.0
+                    elif _continuous_dm_plan["active"]:
+                        _continuous_dm_plan["batch_round"] = b_round + 1
+                        _continuous_dm_plan["next_at"] = time.time() + float(_continuous_dm_plan["cooldown_sec"])
+                        app_log(
+                            f"第 {b_round} 批同步完成（已拉取 {_continuous_dm_plan['pulled_total']}/{_continuous_dm_plan['candidates_total']}），"
+                            f"冷却 {int(_continuous_dm_plan['cooldown_sec'])} 秒后自动续跑第 {b_round + 1} 批"
+                        )
         elif kind == "backfill":
             res = pipeline.backfill_dehydrate(store=st, limit=int(payload.get("limit") or 15), log=app_log)
             st.finish_job(jid, "done", result=res)
@@ -1023,6 +1059,25 @@ def _worker_loop():
             _execute_job(st, job)
             continue
 
+        # 连续分批全量同步续跑器：当用户开启「按批全量同步」且冷却期满，自动按设置批量（20/40/80）续跑下一批
+        cont_due = None
+        with _state_lock:
+            if _continuous_dm_plan["active"] and _continuous_dm_plan["next_at"] > 0 and time.time() >= _continuous_dm_plan["next_at"]:
+                if not channels.is_continuous_sync_stopped():
+                    cont_due = (str(_continuous_dm_plan["contact"] or ""), int(_continuous_dm_plan["batch_round"] or 2))
+                    _continuous_dm_plan["next_at"] = 0.0
+                else:
+                    _continuous_dm_plan["active"] = False
+                    _continuous_dm_plan["next_at"] = 0.0
+        if cont_due:
+            c_contact, c_round = cont_due
+            enqueue_job(
+                "sync_lane",
+                {"lane": "douyin_dm", "title_hint": c_contact, "continuous": True, "batch_round": c_round},
+                idem=f"cont-dm:{c_contact or 'all'}:{c_round}",
+            )
+            continue
+
         s = config.load_settings()
         manual_quiet = (time.time() - _last_manual_activity) >= 90.0
         poll_sec = float(s.get("poll_minutes") or 0) * 60
@@ -1347,6 +1402,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                 stats = st.dashboard_stats()
                 with _state_lock:
                     ws = dict(_worker_state)
+                    ws["continuous_sync"] = dict(_continuous_dm_plan)
                 ws["sync_progress"] = channels.get_sync_progress()
                 try:
                     ws["queued_jobs"] = len(st.list_jobs(status="pending", limit=100))
@@ -1572,20 +1628,33 @@ class KHubHandler(BaseHTTPRequestHandler):
                     if t and t not in by_title:
                         by_title[t] = {"title": t, "index": None, "configured_only": True}
 
+                # 一次性拉出库里所有已收录抖音 aweme_id，快速算出每个联系人「已拉取 / 共」
+                ingested_aids = set()
+                try:
+                    for (rid,) in st.con.execute("SELECT record_id FROM records WHERE platform='douyin'"):
+                        s_rid = str(rid or "")
+                        if s_rid.startswith("douyin_"):
+                            ingested_aids.add(s_rid[7:])
+                except Exception:
+                    pass
                 out_items = []
                 for t, item in by_title.items():
                     rule = rule_map.get(t) or ("auto" if t in whitelist else "manual")
                     cnt = int(item.get("count") or 0)
-                    if not cnt:
-                        try:
-                            raw_idx = st.get_meta(f"dm_index:{norm_fn(t)}")
-                            if raw_idx:
-                                cnt = len(json.loads(raw_idx))
-                        except Exception:
-                            cnt = 0
+                    pulled_cnt = 0
+                    try:
+                        raw_idx = st.get_meta(f"dm_index:{norm_fn(t)}")
+                        if raw_idx:
+                            arr_idx = json.loads(raw_idx)
+                            if isinstance(arr_idx, list):
+                                cnt = max(cnt, len(arr_idx))
+                                pulled_cnt = sum(1 for x in arr_idx if isinstance(x, dict) and str(x.get("aweme_id") or "") in ingested_aids)
+                    except Exception:
+                        pass
                     out_items.append({
                         **item,
                         "count": cnt,
+                        "ingested_count": pulled_cnt,
                         "rule": rule,
                         "rule_label": channels._DM_RULE_LABELS.get(rule, rule),
                         "auto": rule == "auto",
@@ -2155,6 +2224,13 @@ class KHubHandler(BaseHTTPRequestHandler):
                         errors.append(f"{rec.record_id}:{str(exc)[:80]}")
                 return self._send_json({"ok": True, "processed": len(targets), "updated": updated, "errors": errors[:5]})
 
+            if path == "/api/channels/dm_sync_stop":
+                channels.request_stop_continuous_sync()
+                with _state_lock:
+                    _continuous_dm_plan["active"] = False
+                    _continuous_dm_plan["next_at"] = 0.0
+                return self._send_json({"ok": True, "stopped": True})
+
             if path == "/api/channels/dm_ingest":
                 aid = str(body.get("aweme_id") or "").strip()
                 contact = str(body.get("contact") or "").strip()
@@ -2164,8 +2240,23 @@ class KHubHandler(BaseHTTPRequestHandler):
                     raw_in = f"{dm_note}\n{url}" if dm_note else url
                     jid, reused = enqueue_job("ingest", {"input": raw_in, "source": "douyin_dm", "dm_sender": contact, "dm_note": dm_note}, idem=f"dm_ingest:{aid}")
                     return self._send_json({"ok": True, "job_id": jid, "reused": reused, "aweme_id": aid})
-                jid, reused = enqueue_job("sync_lane", {"lane": "douyin_dm", "title_hint": contact}, idem=f"sync:douyin_dm:{contact or 'all'}:{int(time.time()//30)}")
-                return self._send_json({"ok": True, "job_id": jid, "reused": reused, "contact": contact})
+                # 同步该联系人：默认按设置的单批上限（20/40/80）自动连续分批拉取全部历史，批间自动防风控冷却
+                continuous = bool(body.get("continuous", True))
+                channels.clear_stop_continuous_sync()
+                with _state_lock:
+                    _continuous_dm_plan.update(
+                        active=continuous,
+                        contact=contact,
+                        batch_round=1,
+                        next_at=0.0,
+                        cooldown_sec=25.0,
+                    )
+                jid, reused = enqueue_job(
+                    "sync_lane",
+                    {"lane": "douyin_dm", "title_hint": contact, "continuous": continuous, "batch_round": 1},
+                    idem=f"sync:douyin_dm:{contact or 'all'}:{int(time.time()//10)}",
+                )
+                return self._send_json({"ok": True, "job_id": jid, "reused": reused, "contact": contact, "continuous": continuous})
 
             if path == "/api/channels/dm_rules":
                 try:
