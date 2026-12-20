@@ -863,6 +863,10 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     mode_tag = "后台慢速滴灌" if drip else "正在拉取与脱水"
     update_sync_progress(total=total_n, current=0, skipped=skipped, phase=f"{mode_tag} (0/{total_n})" if total_n else "全部候选均已收录")
     for idx, item in enumerate(todo_items, 1):
+        # 自动让路机制：后台滴灌期间一旦用户手动点了「拉取入库」，立刻在当前条前优雅让出浏览器与队列
+        if drip and hasattr(store, "has_pending_manual_jobs") and store.has_pending_manual_jobs():
+            log("[khub] 检测到用户手动拉取任务，后台滴灌立即让路")
+            break
         aid = str(item.get("aweme_id") or "")
         hint_t = str(item.get("title") or item.get("dm_note") or f"待读取标题（ID尾号 {aid[-6:]}）").strip()[:42]
         update_sync_progress(current=idx, total=total_n, phase=f"{mode_tag} ({idx}/{total_n})", item_title=hint_t)

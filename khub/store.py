@@ -1501,12 +1501,24 @@ class Store:
             self.con.commit()
             return cur.lastrowid, False
 
+    def has_pending_manual_jobs(self) -> bool:
+        with _lock:
+            row = self.con.execute(
+                "SELECT 1 FROM jobs WHERE status='pending' AND COALESCE(idem,'') NOT LIKE 'auto-%' LIMIT 1"
+            ).fetchone()
+            return bool(row)
+
     def claim_job(self) -> dict | None:
         with _lock:
             row = self.con.execute(
                 "UPDATE jobs SET status='running', attempts=attempts+1, started_at=? "
-                "WHERE id=(SELECT id FROM jobs WHERE status='pending' ORDER BY id LIMIT 1) "
-                "RETURNING *",
+                "WHERE id=("
+                "  SELECT id FROM jobs WHERE status='pending' "
+                "  ORDER BY CASE "
+                "    WHEN kind='ingest' THEN 0 "
+                "    WHEN COALESCE(idem,'') LIKE 'auto-%' THEN 2 "
+                "    ELSE 1 END, id ASC LIMIT 1"
+                ") RETURNING *",
                 (now_iso(),),
             ).fetchone()
             self.con.commit()

@@ -72,6 +72,8 @@ _worker_state = {
     "last_error": "",
     "recent_logs": [],
 }
+_manual_ingest_batch = {"done": 0, "new_ok": 0, "skipped": 0, "failed": 0, "last_at": 0.0}
+_last_manual_activity = 0.0
 _actual_port = 0
 _actual_lan_access = False
 _httpd = None
@@ -538,32 +540,76 @@ def _execute_job(st: Store, job: dict):
 
     try:
         if kind == "ingest":
+            global _last_manual_activity
+            _last_manual_activity = time.time()
             src_lane = str(payload.get("source") or "ui")
             plat_guess = "douyin" if "douyin" in src_lane or "douyin" in str(payload.get("input") or "") else ("bilibili" if "bili" in src_lane or "bili" in str(payload.get("input") or "") else "")
+            now_m = time.time()
+            if now_m - _manual_ingest_batch["last_at"] > 120.0:
+                _manual_ingest_batch.update(done=0, new_ok=0, skipped=0, failed=0)
+            _manual_ingest_batch["last_at"] = now_m
+            try:
+                rem_ingest = sum(1 for j in st.list_jobs(status="pending", limit=100) if j.get("kind") == "ingest")
+            except Exception:
+                rem_ingest = 0
+            cur_idx = _manual_ingest_batch["done"] + 1
+            tot_est = cur_idx + rem_ingest
+            raw_in = str(payload.get("input") or "")
+            m_aid = re.search(r"(?:video|note)/(\d{15,20})", raw_in)
+            title_hint_txt = str(payload.get("dm_note") or (f"待读取标题（ID尾号 {m_aid.group(1)[-6:]}）" if m_aid else raw_in))[:42]
             channels.update_sync_progress(
                 active=True, lane=src_lane, platform=plat_guess,
-                phase="正在拉取单条内容并 AI 脱水 (1/1)", current=1, total=1,
-                new_ok=0, skipped=0, failed=0,
-                item_title=str(payload.get("dm_note") or payload.get("input") or "")[:42],
+                phase=f"手动入库 ({cur_idx}/{tot_est})", current=cur_idx, total=tot_est,
+                new_ok=_manual_ingest_batch["new_ok"], skipped=_manual_ingest_batch["skipped"], failed=_manual_ingest_batch["failed"],
+                item_title=title_hint_txt,
             )
+            res = pipeline.ingest_smart(
+                raw_in,
+                store=st,
+                force=bool(payload.get("force")),
+                source=src_lane,
+                interactive=False,
+                log=app_log,
+            )
+            _manual_ingest_batch["done"] += 1
+            _manual_ingest_batch["last_at"] = time.time()
+            _last_manual_activity = time.time()
+            ok_list = (res.get("ok") or []) if isinstance(res, dict) else []
+            skip_list = (res.get("skipped") or []) if isinstance(res, dict) else []
+            fail_list = (res.get("failed") or []) if isinstance(res, dict) else []
+            if ok_list:
+                _manual_ingest_batch["new_ok"] += len(ok_list)
+                first_t = str((ok_list[0] or {}).get("title") or "").strip() if isinstance(ok_list[0], dict) else ""
+                if first_t:
+                    title_hint_txt = first_t[:42]
+            if skip_list:
+                _manual_ingest_batch["skipped"] += len(skip_list)
+            if fail_list:
+                _manual_ingest_batch["failed"] += len(fail_list)
             try:
-                res = pipeline.ingest_smart(
-                    payload.get("input") or "",
-                    store=st,
-                    force=bool(payload.get("force")),
-                    source=src_lane,
-                    interactive=False,
-                    log=app_log,
-                )
-            finally:
+                still_pending = sum(1 for j in st.list_jobs(status="pending", limit=100) if j.get("kind") == "ingest")
+            except Exception:
+                still_pending = 0
+            channels.update_sync_progress(
+                active=still_pending > 0, lane=src_lane, platform=plat_guess,
+                phase=f"手动入库 ({_manual_ingest_batch['done']}/{_manual_ingest_batch['done'] + still_pending})",
+                current=_manual_ingest_batch["done"], total=_manual_ingest_batch["done"] + still_pending,
+                new_ok=_manual_ingest_batch["new_ok"], skipped=_manual_ingest_batch["skipped"], failed=_manual_ingest_batch["failed"],
+                item_title=title_hint_txt,
+            )
+            if still_pending == 0:
                 channels.clear_sync_progress()
             st.finish_job(jid, "done", result=res)
         elif kind == "sync_all":
+            if not str(job.get("idem") or "").startswith("auto-"):
+                _last_manual_activity = time.time()
             res = channels.sync_all_enabled(store=st, interactive=False, log=app_log)
             st.finish_job(jid, "done", result=res)
             with _state_lock:
                 _worker_state["last_sync"] = time.strftime("%H:%M")
         elif kind == "sync_lane":
+            if not bool(payload.get("drip")) and not str(job.get("idem") or "").startswith("auto-"):
+                _last_manual_activity = time.time()
             res = channels.sync_single_lane(
                 payload.get("lane") or "",
                 store=st,
@@ -978,14 +1024,15 @@ def _worker_loop():
             continue
 
         s = config.load_settings()
+        manual_quiet = (time.time() - _last_manual_activity) >= 90.0
         poll_sec = float(s.get("poll_minutes") or 0) * 60
-        if poll_sec > 0 and (time.time() - last_auto_sync >= poll_sec):
+        if manual_quiet and poll_sec > 0 and (time.time() - last_auto_sync >= poll_sec):
             enqueue_job("sync_all", {}, idem="auto-sync-all")
             last_auto_sync = time.time()
 
-        # 持续性温和历史滴灌：当开启 full_history 且私信索引仍有待收录视频时，每 4 分钟自动拉取 6 条（每条间随机停顿 3.5-6.5 秒，防风控自动熔断）
+        # 持续性温和历史滴灌：手动操作优先，仅在手动空闲 >= 90 秒后才自动滴灌，绝不和手点冲突
         col_mode = str((s.get("collection_policy") or {}).get("mode") or "full_history")
-        if col_mode == "full_history" and (time.time() - last_dm_drip >= 240.0):
+        if manual_quiet and col_mode == "full_history" and (time.time() - last_dm_drip >= 240.0):
             last_dm_drip = time.time()
             try:
                 dm_health = (st.list_channel_health() or {}).get("douyin_dm") or {}
@@ -1302,7 +1349,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     ws = dict(_worker_state)
                 ws["sync_progress"] = channels.get_sync_progress()
                 try:
-                    ws["queued_jobs"] = len(st.list_jobs(status="queued", limit=100))
+                    ws["queued_jobs"] = len(st.list_jobs(status="pending", limit=100))
                 except Exception:
                     ws["queued_jobs"] = 0
                 alerts = _build_health_alerts(st, s, ws)

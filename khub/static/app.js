@@ -5270,15 +5270,19 @@ async function renderChannelsStudio(root) {
                               onclick: () => go("workbench", m.record_id),
                             }, "进入工作台")
                           : h("button", {
-                              class: "btn btn-xs btn-primary",
+                              class: "btn btn-xs " + (m._queued ? "btn-secondary" : "btn-primary"),
                               type: "button",
+                              disabled: !!m._queued,
                               onclick: async (e) => {
+                                m._queued = true;
+                                drawStudio();
                                 await run(e.currentTarget, () => api("/api/channels/dm_ingest", {
                                   body: { aweme_id: m.aweme_id, contact: selectedItem.contact, dm_note: m.dm_note || "" },
-                                }), { ok: () => "已加入拉取与脱水队列" });
+                                }), { ok: () => "已优先加入拉取队列" });
+                                pollSummary();
                                 scheduleSyncRefresh();
                               },
-                            }, "拉取入库"),
+                            }, m._queued ? "排队中…" : "拉取入库"),
                         m.source_url ? h("a", {
                           class: "btn btn-xs btn-ghost",
                           href: safeUrl(m.source_url),
