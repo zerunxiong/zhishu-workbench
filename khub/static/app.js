@@ -2553,62 +2553,95 @@ function initDropZone() {
 ENTER.overview = () => loadOverview();
 
 /* ============================== 9. 关键帧灯箱 ============================== */
-const lbState = { rec: null, frames: [], index: 0, zoomed: false };
+const lbState = { rec: null, frames: [], index: 0, scale: 1, tx: 0, ty: 0, rot: 0, dragging: false };
+
+function applyLightboxTransform() {
+  const img = $("#lb-img");
+  if (!img) return;
+  img.style.transform = `translate3d(${lbState.tx}px, ${lbState.ty}px, 0) scale(${lbState.scale}) rotate(${lbState.rot}deg)`;
+  img.classList.toggle("is-pannable", lbState.scale > 1.02);
+  img.classList.toggle("is-dragging", !!lbState.dragging);
+  const readout = $("#lb-zoom-readout");
+  if (readout) readout.textContent = `${Math.round(lbState.scale * 100)}%`;
+}
+
+function resetLightboxView() {
+  lbState.scale = 1;
+  lbState.tx = 0;
+  lbState.ty = 0;
+  lbState.rot = 0;
+  lbState.dragging = false;
+  applyLightboxTransform();
+}
+
+function zoomLightboxTo(nextScale, pivotX = null, pivotY = null) {
+  const clamped = clamp(Number(nextScale) || 1, 0.25, 6);
+  const prev = lbState.scale || 1;
+  if (clamped <= 1.01) {
+    lbState.scale = clamped;
+    lbState.tx = 0;
+    lbState.ty = 0;
+  } else if (pivotX != null && pivotY != null) {
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const dx = pivotX - cx - lbState.tx;
+    const dy = pivotY - cy - lbState.ty;
+    const ratio = clamped / prev;
+    lbState.tx -= dx * (ratio - 1);
+    lbState.ty -= dy * (ratio - 1);
+    lbState.scale = clamped;
+  } else {
+    lbState.scale = clamped;
+  }
+  applyLightboxTransform();
+}
+
+function toggleLightboxOneToOne() {
+  const img = $("#lb-img");
+  if (!img) return;
+  if (Math.abs(lbState.scale - 1) > 0.08) {
+    resetLightboxView();
+    return;
+  }
+  const rect = img.getBoundingClientRect();
+  const natRatio = (img.naturalWidth && rect.width > 10) ? (img.naturalWidth / rect.width) : 2;
+  const target = clamp(Math.max(1.8, natRatio), 1.6, 3.2);
+  zoomLightboxTo(target);
+}
 
 function renderLightbox() {
   const f = lbState.frames[lbState.index];
   if (!f) return;
   const rec = lbState.rec || {};
   const title = cleanDisplayTitle(rec);
-  $("#lb-title").textContent = `${title} · 第 ${lbState.index + 1} / ${lbState.frames.length} 张`;
+  $("#lb-title").textContent = `${title} · ${lbState.index + 1} / ${lbState.frames.length}`;
   const img = $("#lb-img");
   img.src = f.url;
   img.alt = f.caption || `${title} 画面 ${lbState.index + 1}`;
-  img.classList.toggle("is-zoomed", !!lbState.zoomed);
-  img.title = lbState.zoomed ? "点击还原适应窗口" : "点击放大查看清晰细节（支持滚轮浏览）";
-  const fig = img.closest(".lb-fig");
-  if (fig) {
-    fig.classList.toggle("is-zoomed", !!lbState.zoomed);
-    if (!lbState.zoomed) { fig.scrollTop = 0; fig.scrollLeft = 0; }
-  }
+  img.title = "滚轮缩放 · 拖动平移 · 双击切换 1:1 / 适应窗口";
+  applyLightboxTransform();
 
   const tsUrl = buildTimestampUrl(rec.source_url, f.ts);
   const metas = [];
+  metas.push(
+    h("button", { class: "lb-tool-btn", type: "button", title: "缩小 (-)", onclick: () => zoomLightboxTo(lbState.scale * 0.8) }, "−"),
+    h("span", { id: "lb-zoom-readout", class: "lb-zoom-readout" }, `${Math.round(lbState.scale * 100)}%`),
+    h("button", { class: "lb-tool-btn", type: "button", title: "放大 (+)", onclick: () => zoomLightboxTo(lbState.scale * 1.25) }, "+"),
+    h("span", { class: "lb-sep", "aria-hidden": "true" }),
+    h("button", { class: "lb-tool-btn", type: "button", title: "适应窗口 (0)", onclick: () => resetLightboxView() }, "适应"),
+    h("button", { class: "lb-tool-btn", type: "button", title: "1:1 / 清晰放大 (1 或双击)", onclick: () => toggleLightboxOneToOne() }, "1:1"),
+    h("button", { class: "lb-tool-btn", type: "button", title: "顺时针旋转 90° (R)", onclick: () => { lbState.rot = (lbState.rot + 90) % 360; applyLightboxTransform(); } }, "旋转")
+  );
   if (f.ts_label) {
-    if (tsUrl) {
-      metas.push(h("a", {
-        class: "pill pill-brand num src-link kf-lb-ts",
-        href: tsUrl,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        title: `点击从 ${f.ts_label} 打开原视频`,
-      }, `时间点 ${f.ts_label}`));
-    } else {
-      metas.push(h("button", {
-        class: "pill pill-brand num kf-lb-ts",
-        type: "button",
-        title: `定位时间点 ${f.ts_label}`,
-        onclick: () => {
-          const dlg = $("#dlg-lightbox");
-          if (dlg && dlg.open) dlg.close();
-          toastInfo(`当前关键帧时间点：${f.ts_label}`);
-        },
-      }, `时间点 ${f.ts_label}`));
-    }
+    metas.push(h("span", { class: "lb-sep", "aria-hidden": "true" }));
+    metas.push(h("span", { class: "chip num" }, f.ts_label));
   }
-  if (f.info_score != null) metas.push(h("span", { class: "chip num" }, `信息分 ${f.info_score.toFixed(1)}`));
-  if (f.sharpness != null) metas.push(h("span", { class: "chip num" }, `清晰度 ${Math.round(f.sharpness)}`));
-  if (f.caption) metas.push(h("span", { class: "muted" }, f.caption));
-  mount($("#lb-meta"), metas.length ? metas : h("span", { class: "muted" }, f.filename || "本地永久图库"));
+  mount($("#lb-meta"), metas);
 
   mount($("#lb-links"),
-    h("button", {
-      class: "btn btn-sm btn-secondary",
-      type: "button",
-      onclick: () => { lbState.zoomed = !lbState.zoomed; renderLightbox(); },
-    }, lbState.zoomed ? "还原适应" : "放大看原图"),
-    tsUrl ? h("a", { class: "btn btn-sm btn-primary src-link", href: tsUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), f.ts_label ? `从 ${f.ts_label} 打开原视频` : "打开原出处") : null,
-    tsUrl ? h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async () => { if (await copyText(tsUrl)) toastOk("已复制带时间点的链接"); } }, icon("copy", "ic ic-xs"), "复制链接") : null);
+    tsUrl ? h("span", { class: "lb-sep", "aria-hidden": "true" }) : null,
+    tsUrl ? h("a", { class: "lb-tool-btn is-primary src-link", href: tsUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), f.ts_label ? `从 ${f.ts_label} 看原片` : "原出处") : null,
+    tsUrl ? h("button", { class: "lb-tool-btn", type: "button", onclick: async () => { if (await copyText(tsUrl)) toastOk("已复制链接"); } }, icon("copy", "ic ic-xs"), "复制") : null);
 
   $("#lb-prev").disabled = lbState.frames.length <= 1;
   $("#lb-next").disabled = lbState.frames.length <= 1;
@@ -2623,7 +2656,7 @@ function openLightbox(rec, index = 0) {
   lbState.rec = rec;
   lbState.frames = frames;
   lbState.index = clamp(index, 0, frames.length - 1);
-  lbState.zoomed = false;
+  resetLightboxView();
   renderLightbox();
   openDialog(dlg);
 }
@@ -2632,26 +2665,83 @@ function initLightbox() {
   const dlg = $("#dlg-lightbox");
   if (!dlg) return;
   dlg.classList.add("kf-lightbox");
+  const img = $("#lb-img");
+  const stage = $(".lb-stage", dlg);
   $("#lb-close").addEventListener("click", () => dlg.close());
-  $("#lb-img").addEventListener("click", () => {
-    lbState.zoomed = !lbState.zoomed;
-    renderLightbox();
-  });
+
+  // 果核看图体验：滚轮以指针为中心丝滑缩放
+  dlg.addEventListener("wheel", (e) => {
+    if (!dlg.open) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 0.85;
+    zoomLightboxTo(lbState.scale * factor, e.clientX, e.clientY);
+  }, { passive: false });
+
+  // 双击图片在「适应窗口」与「清晰 1:1 放大」间切换
+  if (img) {
+    img.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleLightboxOneToOne();
+    });
+    // 左键按住拖拽平移
+    let startX = 0, startY = 0, baseTx = 0, baseTy = 0;
+    img.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || lbState.scale <= 1.02) return;
+      e.preventDefault();
+      lbState.dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      baseTx = lbState.tx;
+      baseTy = lbState.ty;
+      try { img.setPointerCapture(e.pointerId); } catch (_) {}
+      applyLightboxTransform();
+    });
+    img.addEventListener("pointermove", (e) => {
+      if (!lbState.dragging) return;
+      lbState.tx = baseTx + (e.clientX - startX);
+      lbState.ty = baseTy + (e.clientY - startY);
+      applyLightboxTransform();
+    });
+    const endDrag = (e) => {
+      if (!lbState.dragging) return;
+      lbState.dragging = false;
+      try { if (e && e.pointerId != null) img.releasePointerCapture(e.pointerId); } catch (_) {}
+      applyLightboxTransform();
+    };
+    img.addEventListener("pointerup", endDrag);
+    img.addEventListener("pointercancel", endDrag);
+  }
+
+  // 点击图片之外的空白幕布直接关闭
+  if (stage) {
+    stage.addEventListener("click", (e) => {
+      if (e.target === stage || (e.target && e.target.classList && e.target.classList.contains("lb-fig"))) {
+        dlg.close();
+      }
+    });
+  }
+
   $("#lb-prev").addEventListener("click", () => {
     if (lbState.frames.length <= 1) return;
-    lbState.zoomed = false;
     lbState.index = (lbState.index - 1 + lbState.frames.length) % lbState.frames.length;
+    resetLightboxView();
     renderLightbox();
   });
   $("#lb-next").addEventListener("click", () => {
     if (lbState.frames.length <= 1) return;
-    lbState.zoomed = false;
     lbState.index = (lbState.index + 1) % lbState.frames.length;
+    resetLightboxView();
     renderLightbox();
   });
   dlg.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft") { e.preventDefault(); $("#lb-prev").click(); }
     else if (e.key === "ArrowRight") { e.preventDefault(); $("#lb-next").click(); }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomLightboxTo(lbState.scale * 1.25); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomLightboxTo(lbState.scale * 0.8); }
+    else if (e.key === "0") { e.preventDefault(); resetLightboxView(); }
+    else if (e.key === "1") { e.preventDefault(); toggleLightboxOneToOne(); }
+    else if (e.key === "r" || e.key === "R") { e.preventDefault(); lbState.rot = (lbState.rot + 90) % 360; applyLightboxTransform(); }
     else if (e.key === "Escape") { e.preventDefault(); dlg.close(); }
   });
 }
