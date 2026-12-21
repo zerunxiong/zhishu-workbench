@@ -3658,9 +3658,11 @@ html[data-theme="dark"] .ch-dm-sticky-header {
   flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px;
 }
 .ch-dm-top-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap;
 }
 .ch-dm-top-row .ch-dm-thread-head { min-width: 0; flex: 1; }
+.ch-dm-top-row .btn,
+.ch-dm-top-row .pill { white-space: nowrap; flex-shrink: 0; }
 .ch-dm-top-row .ch-dm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-1); }
 .ch-dm-action-rail {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;

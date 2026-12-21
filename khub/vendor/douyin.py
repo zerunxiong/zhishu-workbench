@@ -34,6 +34,16 @@ class NotLoggedIn(DouyinError):
     pass
 
 
+class DouyinCaptchaError(DouyinError):
+    """抖音页面真实弹出人机验证/滑块安全验证。"""
+    pass
+
+
+class DouyinUnavailableError(DouyinError):
+    """单条抖音作品已删除、设为私密或不可访问（非平台风控）。"""
+    pass
+
+
 # ---------------------------------------------------------------- 链接解析
 
 def extract_links(text: str):
@@ -392,6 +402,7 @@ class Browser:
             self.page.goto(f"https://www.douyin.com/{'note' if kind == 'note' else 'video'}/{aweme_id}",
                            wait_until="domcontentloaded", timeout=60000)
             detail = None
+            unavailable_msg = ""
             for _ in range(40):  # 最多等 20 秒
                 while hits and detail is None:
                     r = hits.pop(0)
@@ -399,9 +410,15 @@ class Browser:
                         j = r.json()
                         if j.get("aweme_detail"):
                             detail = j["aweme_detail"]
+                        elif isinstance(j, dict):
+                            fd = j.get("filter_detail")
+                            if isinstance(fd, dict) and (fd.get("detail_msg") or fd.get("notice") or fd.get("filter_reason")):
+                                unavailable_msg = str(fd.get("detail_msg") or fd.get("notice") or fd.get("filter_reason") or "").strip()
+                            elif j.get("status_code") == 0 and "aweme_detail" in j and j.get("aweme_detail") is None:
+                                unavailable_msg = str(j.get("status_msg") or "作品已删除或设为私密").strip()
                     except Exception:
                         pass
-                if detail:
+                if detail or unavailable_msg:
                     break
                 self.page.wait_for_timeout(500)
             # 详情到达后，顺带被动等最多 2 秒让页面自带的首屏评论包落完（不额外发请求、不翻页）
@@ -508,9 +525,45 @@ class Browser:
                     "is_ad": False, "is_note": False, "url": f"https://www.douyin.com/video/{aweme_id}"}
         if not self.logged_in():
             raise NotLoggedIn("没读到视频信息，可能需要先登录抖音")
-        raise DouyinError("没读到视频信息。可能视频已删除/私密，或者抖音弹了验证码——"
-                          "请看一眼弹出的浏览器窗口，完成验证后点「重试」。"
-                          "如果很多条都这样，可能是抖音改版了，到「设置 → 版本与更新」看看有没有新版本")
+        page_diag = {}
+        try:
+            page_diag = self.page.evaluate("""() => {
+                const bodyText = ((document.body && document.body.innerText) || '').slice(0, 1800);
+                const captchaSel = [
+                    '#captcha_container',
+                    '[id*="captcha"]',
+                    '[class*="captcha"]',
+                    '.secsdk-captcha-drag-wrapper',
+                    'iframe[src*="verify"]',
+                    'iframe[src*="captcha"]'
+                ];
+                let hasCaptchaNode = false;
+                for (const sel of captchaSel) {
+                    const el = document.querySelector(sel);
+                    if (el) {
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width > 40 && rect.height > 40) {
+                            hasCaptchaNode = true;
+                            break;
+                        }
+                    }
+                }
+                const hasCaptchaText = /请完成安全验证|拖动滑块|人机验证|图形验证|安全验证|滑动拼图|点击验证/.test(bodyText);
+                const unavailMatch = bodyText.match(/(作品不见了|该作品已删除|作品已删除|已设为私密|无法查看|内容不存在|暂无权限|作品已下架|找不到该作品|私密作品)/);
+                return {
+                    captcha: Boolean(hasCaptchaNode || hasCaptchaText),
+                    unavail: unavailMatch ? unavailMatch[1] : '',
+                    title: document.title || ''
+                };
+            }""") or {}
+        except Exception:
+            page_diag = {}
+        if page_diag.get("captcha"):
+            raise DouyinCaptchaError("检测到抖音页面弹出真实安全验证，请在浏览器完成验证后重试")
+        reason = unavailable_msg or str(page_diag.get("unavail") or "").strip()
+        if reason:
+            raise DouyinUnavailableError(f"作品 {aweme_id} 不可访问（{reason}），已跳过")
+        raise DouyinUnavailableError(f"作品 {aweme_id} 未返回有效媒体数据（可能已删除或设为私密），已跳过")
 
     # ---- 字幕
     def fetch_text(self, url) -> str:

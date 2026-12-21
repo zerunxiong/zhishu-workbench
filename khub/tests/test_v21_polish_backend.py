@@ -297,6 +297,57 @@ class PolishHttpApiTests(unittest.TestCase):
             self.assertEqual(detail["record"]["content_genre"], "opensource")
             self.assertEqual(len(detail["secretary_suggestions"]), 3)
 
+    def test_douyin_unavailable_does_not_trip_risk_and_is_remembered(self):
+        from khub import channels, pipeline
+        from khub.vendor import douyin as vdy
+        from khub.adapters import douyin as dy_ad
+        from khub.adapters.base import FetchResult
+
+        unavail_err = vdy.DouyinUnavailableError("作品 111000111 已删除，已跳过")
+        captcha_err = vdy.DouyinCaptchaError("检测到抖音页面弹出真实安全验证")
+        self.assertIsNone(channels._risk_event(exc=unavail_err, platform="douyin_dm"))
+        self.assertIsNotNone(channels._risk_event(exc=captcha_err, platform="douyin_dm"))
+
+        st = server.get_store()
+        st.set_meta("dm_index:测试联系人", json.dumps([
+            {"aweme_id": "111000111", "title": "已删作品"},
+            {"aweme_id": "222000222", "title": "正常作品"},
+        ], ensure_ascii=False))
+
+        fetched_ids = []
+        done_ids = set()
+
+        def fake_fetch(self_ad, aid, log=print, interactive=False):
+            fetched_ids.append(aid)
+            if aid == "111000111":
+                raise vdy.DouyinUnavailableError("作品 111000111 不可访问（作品不见了），已跳过")
+            done_ids.add(aid)
+            return FetchResult(
+                platform="douyin", platform_id=aid, source_url=f"https://www.douyin.com/video/{aid}",
+                title="正常视频", text="这是一段完整有效的实操步骤文案", extra={},
+            )
+
+        fake_rec = Record(record_id="douyin_222000222", platform="douyin", platform_id="222000222",
+                          title="正常视频", status="done")
+        with patch.object(dy_ad, "fetch_dm_share_items", return_value=[]), \
+             patch.object(channels.time, "sleep", lambda *a: None), \
+             patch.object(dy_ad.DouyinAdapter, "fetch", fake_fetch), \
+             patch.object(pipeline, "process_fetch_result", return_value=fake_rec), \
+             patch.object(pipeline, "would_skip", side_effect=lambda aid, store=None: aid in done_ids):
+            res1 = channels.sync_douyin_dm(st, limit=20, title_hint="测试联系人", drip=True, log=lambda *a: None)
+            self.assertEqual(res1["state"], "ok")
+            self.assertEqual(res1["new"], 1)
+            self.assertEqual(res1["unavailable"], 1)
+            self.assertIn("111000111", channels._load_unavailable_douyin_ids(st))
+
+            # 第二轮不应再对已标记失效的 111000111 发起 fetch
+            fetched_ids.clear()
+            res2 = channels.sync_douyin_dm(st, limit=20, title_hint="测试联系人", drip=True, log=lambda *a: None)
+            self.assertEqual(res2["state"], "ok")
+            self.assertEqual(fetched_ids, [])
+
+
+
 
 if __name__ == "__main__":
     unittest.main()

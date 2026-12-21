@@ -381,8 +381,12 @@ def _save_checkpoint(store, channel: str, cursor) -> None:
 
 
 def _risk_event(exc=None, payload=None, platform: str = "") -> dict | None:
+    if isinstance(exc, getattr(vdy, "DouyinUnavailableError", ())):
+        return None
     status = getattr(exc, "status", None) or getattr(exc, "code", None)
     text = str(exc or "")
+    if isinstance(exc, getattr(vdy, "DouyinCaptchaError", ())):
+        return {"kind": "captcha_or_risk", "status": status, "platform": platform, "message": text[:240]}
     if isinstance(payload, dict):
         code = payload.get("status_code", payload.get("code"))
         if code in (403, 429, -412, -352, -401, 100053, 100026, 12002):
@@ -755,6 +759,33 @@ def _load_persisted_dm_index(store: Store, target: str) -> tuple[str, list[dict]
     return exact_key, []
 
 
+def _load_unavailable_douyin_ids(store: Store) -> set[str]:
+    if store is None or not hasattr(store, "get_meta"):
+        return set()
+    try:
+        raw = store.get_meta("douyin_unavailable_ids")
+        if not raw:
+            return set()
+        arr = json.loads(raw) if isinstance(raw, str) else list(raw)
+        return {str(x).strip() for x in arr if str(x).strip()}
+    except Exception:
+        return set()
+
+
+def _mark_unavailable_douyin_id(store: Store, aweme_id: str) -> None:
+    aid = str(aweme_id or "").strip()
+    if not aid or store is None or not hasattr(store, "set_meta"):
+        return
+    try:
+        ids = _load_unavailable_douyin_ids(store)
+        if aid in ids:
+            return
+        ids.add(aid)
+        store.set_meta("douyin_unavailable_ids", json.dumps(sorted(ids)[-5000:], ensure_ascii=False))
+    except Exception:
+        pass
+
+
 def count_pending_dm_drip(store: Store) -> int:
     """快速统计已开启自动同步的私信联系人中，还有多少条持久化历史视频尚未入库。"""
     s, dm_rules, dm_whitelist = _douyin_dm_settings()
@@ -769,6 +800,7 @@ def count_pending_dm_drip(store: Store) -> int:
         legacy = str(ch.get("douyin_dm_title") or "").strip()
         if legacy and dm_rules.get(legacy) != "ignore":
             targets.append(legacy)
+    unavailable_ids = _load_unavailable_douyin_ids(store)
     pending = 0
     for target in targets:
         _k, arr = _load_persisted_dm_index(store, target)
@@ -776,7 +808,7 @@ def count_pending_dm_drip(store: Store) -> int:
             if not isinstance(it, dict):
                 continue
             aid = str(it.get("aweme_id") or "").strip()
-            if aid and not pipeline.would_skip(aid, store=store):
+            if aid and aid not in unavailable_ids and not pipeline.would_skip(aid, store=store):
                 pending += 1
                 if pending >= 200:
                     return pending
@@ -861,13 +893,14 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     if not items and last_err is not None:
         raise last_err
     items = apply_collection_policy(items, policy=policy)
+    unavailable_ids = _load_unavailable_douyin_ids(store)
     skipped = 0
     unseen_items: list[dict] = []
     for item in items:
         aid = str(item.get("aweme_id") or "")
         if not aid:
             continue
-        if pipeline.would_skip(aid, store=store):
+        if aid in unavailable_ids or pipeline.would_skip(aid, store=store):
             skipped += 1
         else:
             unseen_items.append(item)
@@ -876,9 +909,12 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
     candidates_total = len(items)
     ad = dy_ad.DouyinAdapter()
     ok, failed = [], []
+    unavailable_cnt = 0
+    consecutive_errors = 0
     total_n = len(todo_items)
     stopped_by_user = False
     risk_hit = False
+    login_hit = False
     mode_tag = "后台慢速滴灌" if drip else (f"第 {batch_round} 批连续同步" if continuous else "正在拉取与脱水")
     update_sync_progress(
         total=total_n, current=0, skipped=skipped,
@@ -911,11 +947,32 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
                 failed.append(aid)
             else:
                 ok.append(rec)
+                consecutive_errors = 0
+        except vdy.DouyinUnavailableError as exc:
+            _mark_unavailable_douyin_id(store, aid)
+            unavailable_cnt += 1
+            skipped += 1
+            log(f"[khub] 跳过失效/私密作品 {aid}：{exc}")
+        except vdy.DouyinCaptchaError as exc:
+            failed.append(f"{aid}:{exc}")
+            risk_hit = True
+            store.update_channel_health("douyin_dm", "risk_stopped", f"检测到真实验证码暂停：{str(exc)[:100]}")
+            break
+        except vdy.NotLoggedIn as exc:
+            failed.append(f"{aid}:{exc}")
+            login_hit = True
+            store.update_channel_health("douyin_dm", "login_required", str(exc)[:120])
+            break
         except Exception as exc:
             failed.append(f"{aid}:{exc}")
+            consecutive_errors += 1
             if _risk_event(exc=exc, platform="douyin_dm"):
                 risk_hit = True
                 store.update_channel_health("douyin_dm", "risk_stopped", f"触发风控暂停：{str(exc)[:100]}")
+                break
+            if consecutive_errors >= 3:
+                risk_hit = True
+                store.update_channel_health("douyin_dm", "risk_stopped", f"连续 {consecutive_errors} 条拉取异常，已安全暂停：{str(exc)[:80]}")
                 break
         update_sync_progress(new_ok=len(ok), skipped=skipped, failed=len(failed), pulled_total=skipped + len(ok), candidates_total=candidates_total)
         # 防风控人类节奏：连续分批与后台滴灌均在每条之间温和停顿
@@ -925,17 +982,19 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
             elif continuous:
                 time.sleep(random.uniform(1.8, 3.6))
     pulled_now = skipped + len(ok)
-    remaining_unseen = max(0, len(unseen_items) - len(ok) - len(failed))
+    remaining_unseen = max(0, len(unseen_items) - len(ok) - unavailable_cnt - len(failed))
+    final_state = "login_required" if login_hit else ("risk_stopped" if risk_hit else "ok")
     stats = {
         "total": total_n, "candidates": candidates_total, "pulled_total": pulled_now,
-        "new": len(ok), "skipped": skipped, "failed": len(failed),
+        "new": len(ok), "skipped": skipped, "unavailable": unavailable_cnt, "failed": len(failed),
         "remaining": remaining_unseen, "drip": drip, "continuous": continuous,
         "batch_round": batch_round, "stopped_by_user": stopped_by_user,
-        "state": "risk_stopped" if risk_hit else "ok",
+        "state": final_state,
         "collection_mode": policy["mode"],
     }
-    if not risk_hit:
-        msg = f"已拉取 {pulled_now}/{candidates_total} 条 · 本批新增 {len(ok)} 条" + (f" · 剩余 {remaining_unseen} 条" if remaining_unseen else " · 全部完成")
+    if not risk_hit and not login_hit:
+        unavail_note = f" · 跳过失效 {unavailable_cnt} 条" if unavailable_cnt else ""
+        msg = f"已拉取 {pulled_now}/{candidates_total} 条 · 本批新增 {len(ok)} 条{unavail_note}" + (f" · 剩余 {remaining_unseen} 条" if remaining_unseen else " · 全部完成")
         store.update_channel_health("douyin_dm", "ok", msg, stats)
     return stats
 
