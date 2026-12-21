@@ -531,33 +531,55 @@ class Browser:
                 const bodyText = ((document.body && document.body.innerText) || '').slice(0, 1800);
                 const captchaSel = [
                     '#captcha_container',
-                    '[id*="captcha"]',
-                    '[class*="captcha"]',
                     '.secsdk-captcha-drag-wrapper',
                     'iframe[src*="verify"]',
-                    'iframe[src*="captcha"]'
+                    'iframe[src*="captcha"]',
+                    '[id*="captcha"]',
+                    '[class*="captcha"]'
                 ];
-                let hasCaptchaNode = false;
+                let matchedSel = '';
                 for (const sel of captchaSel) {
-                    const el = document.querySelector(sel);
-                    if (el) {
+                    const els = document.querySelectorAll(sel);
+                    for (const el of els) {
+                        const st = window.getComputedStyle(el);
+                        if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') <= 0.05) continue;
                         const rect = el.getBoundingClientRect();
-                        if (rect.width > 40 && rect.height > 40) {
-                            hasCaptchaNode = true;
-                            break;
-                        }
+                        if (rect.width <= 80 || rect.height <= 80 || rect.bottom <= 0 || rect.right <= 0) continue;
+                        // 抖音正常页面常驻一个空的 1280x860 #captcha_container 占位层，必须内部有真实可见子内容/iframe/canvas 才算真实验证码
+                        const hasRealContent = Boolean(
+                            el.tagName === 'IFRAME'
+                            || el.querySelector('iframe, canvas, img, input, button')
+                            || ((el.innerText || '').trim().length >= 4)
+                        );
+                        if (!hasRealContent) continue;
+                        matchedSel = sel + '(' + Math.round(rect.width) + 'x' + Math.round(rect.height) + ')';
+                        break;
                     }
+                    if (matchedSel) break;
                 }
-                const hasCaptchaText = /请完成安全验证|拖动滑块|人机验证|图形验证|安全验证|滑动拼图|点击验证/.test(bodyText);
-                const unavailMatch = bodyText.match(/(作品不见了|该作品已删除|作品已删除|已设为私密|无法查看|内容不存在|暂无权限|作品已下架|找不到该作品|私密作品)/);
+                const capMatch = bodyText.match(/(请完成安全验证|拖动滑块|人机验证|图形验证|滑动拼图|完成下列验证|验证后继续)/);
+                const unavailMatch = bodyText.match(/(作品不见了|该作品已删除|作品已删除|已设为私密|无法查看|内容不存在|暂无权限|作品已下架|找不到该作品|私密作品|作者已设置私密)/);
                 return {
-                    captcha: Boolean(hasCaptchaNode || hasCaptchaText),
+                    captcha: Boolean(matchedSel || capMatch),
+                    matched_sel: matchedSel,
+                    matched_cap_text: capMatch ? capMatch[1] : '',
                     unavail: unavailMatch ? unavailMatch[1] : '',
-                    title: document.title || ''
+                    title: document.title || '',
+                    url: location.href || '',
+                    body_head: bodyText.replace(/\\s+/g, ' ').slice(0, 160)
                 };
             }""") or {}
         except Exception:
             page_diag = {}
+        self.log(
+            f"[douyin] 未读到作品 {aweme_id}：api_unavail={unavailable_msg!r} "
+            f"captcha={page_diag.get('captcha')} sel={page_diag.get('matched_sel')!r} "
+            f"cap_txt={page_diag.get('matched_cap_text')!r} unavail_txt={page_diag.get('unavail')!r} "
+            f"title={str(page_diag.get('title') or '')[:40]!r} url={str(page_diag.get('url') or '')[:80]!r}"
+        )
+        # 若抖音 /aweme/detail API 已明确返回 filter_detail / status_code=0 且无作品，优先判定为单条作品失效
+        if unavailable_msg and not page_diag.get("matched_cap_text"):
+            raise DouyinUnavailableError(f"作品 {aweme_id} 不可访问（{unavailable_msg}），已跳过")
         if page_diag.get("captcha"):
             raise DouyinCaptchaError("检测到抖音页面弹出真实安全验证，请在浏览器完成验证后重试")
         reason = unavailable_msg or str(page_diag.get("unavail") or "").strip()

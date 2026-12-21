@@ -956,6 +956,7 @@ def sync_douyin_dm(store: Store, *, limit: int = 20, title_hint: str = "",
         except vdy.DouyinCaptchaError as exc:
             failed.append(f"{aid}:{exc}")
             risk_hit = True
+            log(f"[khub] 抖音检测到真实验证码暂停（{aid}）：{exc}")
             store.update_channel_health("douyin_dm", "risk_stopped", f"检测到真实验证码暂停：{str(exc)[:100]}")
             break
         except vdy.NotLoggedIn as exc:
