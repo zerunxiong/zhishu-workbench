@@ -29,6 +29,8 @@ CHANNEL_META = [
      "desc": "手机刷抖音点星标收藏，后台静默读取并脱水"},
     {"key": "douyin_like", "title": "抖音 · 喜欢", "group": "douyin", "setting_key": "douyin_like",
      "desc": "同步点赞过的抖音视频与图文"},
+    {"key": "douyin_watch_later", "title": "抖音 · 稍后再看", "group": "douyin", "setting_key": "douyin_watch_later",
+     "desc": "同步抖音稍后再看 / 观看历史列表"},
     {"key": "douyin_dm", "title": "抖音 · 分享给自己（私信）", "group": "douyin", "setting_key": "douyin_dm",
      "desc": "在抖音内转发给自己的置顶会话即自动收录"},
     {"key": "bilibili_toview", "title": "B站 · 稍后再看", "group": "bilibili", "setting_key": "bilibili_toview",
@@ -1138,6 +1140,8 @@ def sync_single_lane(lane: str, *, store: Store | None = None, interactive: bool
             return sync_douyin_lane(st, "collection", limit=dy_lim, interactive=interactive, log=log)
         if lane == "douyin_like":
             return sync_douyin_lane(st, "like", limit=dy_lim, interactive=interactive, log=log)
+        if lane == "douyin_watch_later":
+            return sync_douyin_lane(st, "watch_later", limit=dy_lim, interactive=interactive, log=log)
         if lane == "douyin_dm":
             # 严禁用旧配置 douyin_dm_title 覆盖用户在三栏面板勾选的 auto 私信联系人规则
             return sync_douyin_dm(st, limit=dy_lim, title_hint=str(title_hint or ""), interactive=interactive, drip=drip, continuous=continuous, batch_round=batch_round, log=log)

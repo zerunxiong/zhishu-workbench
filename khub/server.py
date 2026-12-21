@@ -312,7 +312,29 @@ def _matches_channel_sub(rec: Record, platform: str, sub: str) -> bool:
     return False
 
 
-def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int = 24) -> dict:
+_COVER_PROXY_ALLOWED_SUFFIXES = (
+    ".hdslb.com", "hdslb.com",
+    ".douyinpic.com", "douyinpic.com",
+    ".byteimg.com", "byteimg.com",
+    ".xhscdn.com", "xhscdn.com",
+    ".zhimg.com", "zhimg.com",
+)
+
+
+def _proxy_cover_if_needed(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return raw
+    try:
+        host = (urllib.parse.urlparse(raw).hostname or "").lower()
+    except Exception:
+        return raw
+    if host.endswith(".hdslb.com") or host == "hdslb.com":
+        return "/api/cover_proxy?url=" + urllib.parse.quote(raw, safe="")
+    return raw
+
+
+def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int = 24, offset: int = 0) -> dict:
     platform = str(platform or "").strip().lower()
     if platform not in _PLATFORM_ALIASES:
         raise ValueError(f"不支持的平台：{platform or '（空）'}")
@@ -324,11 +346,17 @@ def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int
         "ORDER BY COALESCE(NULLIF(created_at, ''), updated_at) DESC LIMIT ?",
         [*platforms, 1000],
     ).fetchall()
-    items = []
+    matched_rows = []
     for row in rows:
         rec = st._row_to_record(row, False)
         if not _matches_channel_sub(rec, platform, canonical_sub):
             continue
+        matched_rows.append((row, rec))
+    off = max(0, int(offset or 0))
+    lim = max(1, min(100, int(limit or 24)))
+    page_rows = matched_rows[off : off + lim]
+    items = []
+    for row, rec in page_rows:
         extra = rec.extra or {}
         keyframes = list(extra.get("keyframes") or [])
         cover = str(
@@ -340,6 +368,7 @@ def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int
         if not cover and keyframes:
             first = keyframes[0] if isinstance(keyframes[0], dict) else {}
             cover = str(first.get("api_url") or first.get("rel_vault_path") or first.get("abs_path") or "")
+        cover = _proxy_cover_if_needed(cover)
         items.append({
             "record_id": rec.record_id,
             "title": rec.title,
@@ -352,8 +381,6 @@ def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int
             "source_url": rec.source_url,
             "created_at": rec.created_at,
         })
-        if len(items) >= limit:
-            break
     payload = {
         "ok": True,
         "platform": platform,
@@ -361,6 +388,9 @@ def _channel_preview_payload(st: Store, platform: str, sub: str = "", limit: int
         "items": items,
         "records": items,
         "count": len(items),
+        "total": len(matched_rows),
+        "offset": off,
+        "has_more": (off + len(items)) < len(matched_rows),
     }
     if canonical_sub == "dm":
         try:
@@ -1366,8 +1396,9 @@ class KHubHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json({"ok": True, **audit})
 
-            # ---- V2.2 方向 D：通用生活实践闭环
+            # ---- V2.2 方向 D：通用生活实践闭环（含自定义栏目、可学视频清单、单品清单与 SKILL.md 导出）
             if path == "/api/life/domains":
+                life_guides.load_custom_domains(st)
                 con = life_guides.ensure_life_tables(st)
                 counts = {
                     str(row["domain"]): int(row["count"])
@@ -1382,13 +1413,54 @@ class KHubHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": True, "domains": domains})
 
             if path == "/api/life/guide":
+                life_guides.load_custom_domains(st)
                 domain = str(q1("domain", "wardrobe") or "wardrobe")
+                study = life_guides.list_domain_study_videos(st, domain, limit=24)
                 return self._send_json({
                     "ok": True,
                     "domain": domain,
                     "guide": life_guides.get_domain_guide(st, domain),
                     "entries": life_guides.list_life_entries(st, domain, limit=30),
+                    "study_videos": study.get("videos") or [],
+                    "shop_items": study.get("shop_items") or [],
                 })
+
+            if path == "/api/life/study_videos":
+                domain = str(q1("domain", "wardrobe") or "wardrobe")
+                limit = max(1, min(60, int(q1("limit", "24") or 24)))
+                return self._send_json({"ok": True, **life_guides.list_domain_study_videos(st, domain, limit=limit)})
+
+            if path == "/api/life/export_skill":
+                domain = str(q1("domain", "wardrobe") or "wardrobe")
+                md = life_guides.export_domain_skill_markdown(st, domain)
+                return self._send_json({"ok": True, "domain": domain, "filename": f"zhishu-{domain}-SKILL.md", "markdown": md})
+
+            if path == "/api/cover_proxy":
+                raw_url = str(q1("url", "") or "").strip()
+                parsed_u = urllib.parse.urlparse(raw_url)
+                host = (parsed_u.hostname or "").lower()
+                if parsed_u.scheme not in ("http", "https") or not any(host == suf or host.endswith(suf) for suf in _COVER_PROXY_ALLOWED_SUFFIXES):
+                    return self._send_json({"ok": False, "error": "不允许的封面域名"}, 400)
+                referer = "https://www.bilibili.com/" if "hdslb.com" in host else ("https://www.douyin.com/" if ("douyin" in host or "byteimg" in host) else "")
+                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"}
+                if referer:
+                    headers["Referer"] = referer
+                try:
+                    req_c = urllib.request.Request(raw_url, headers=headers)
+                    with urllib.request.urlopen(req_c, timeout=8) as resp_c:
+                        data_c = resp_c.read(4 * 1024 * 1024)
+                        ctype_c = resp_c.headers.get("Content-Type") or "image/jpeg"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype_c)
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("Content-Length", str(len(data_c)))
+                    self.end_headers()
+                    self.wfile.write(data_c)
+                    return
+                except Exception:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
 
             if path == "/api/adapters/hotfix/status":
                 from . import adapter_updater
@@ -1845,6 +1917,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                         str(q1("platform", "") or ""),
                         str(q1("sub", "") or ""),
                         limit=max(1, min(100, int(q1("limit", "24") or 24))),
+                        offset=max(0, int(q1("offset", "0") or 0)),
                     )
                 except ValueError as exc:
                     return self._send_json({"ok": False, "error": str(exc)}, 400)
@@ -1854,6 +1927,17 @@ class KHubHandler(BaseHTTPRequestHandler):
                 s = config.load_settings()
                 ch_cfg = s.get("channels") or {}
                 health = st.list_channel_health()
+                plat_status = channels.build_platform_statuses(s, health)
+                for m in channels.CHANNEL_META:
+                    grp = m.get("group")
+                    ps_entry = plat_status.get(grp) if grp else None
+                    cur_h = health.get(m["key"])
+                    if ps_entry and ps_entry.get("logged_in") and cur_h and cur_h.get("state") == "login_required":
+                        health[m["key"]] = {**cur_h, "state": "ok", "message": "平台已连接，等待同步"}
+                        try:
+                            st.update_channel_health(m["key"], "ok", "平台已连接，等待同步")
+                        except Exception:
+                            pass
                 items = []
                 for m in channels.CHANNEL_META:
                     h = health.get(m["key"]) or {"state": "ready", "message": "就绪，等待同步", "last_run_at": "", "stats": {}}
@@ -1868,7 +1952,7 @@ class KHubHandler(BaseHTTPRequestHandler):
                     "wewe_rss_alive": _check_wewe_rss(),
                     "has_bili_cookie": has_bili_cookie,
                     "onboarding_done": bool(s.get("onboarding_done", False)),
-                    "platform_status": channels.build_platform_statuses(s, health),
+                    "platform_status": plat_status,
                     "sync_progress": channels.get_sync_progress(),
                 })
 
@@ -2142,7 +2226,21 @@ class KHubHandler(BaseHTTPRequestHandler):
                     return self._send_json({"ok": False, "error": str(exc)}, 400)
                 return self._send_json({"ok": True, "id": oid})
 
-            # ---- V2.2 方向 D：轻量录入、指南构建与买前把关
+            # ---- V2.2 方向 D：轻量录入、自定义栏目、指南构建与买前把关
+            if path == "/api/life/domains":
+                try:
+                    tpl = life_guides.save_custom_domain(
+                        st,
+                        str(body.get("domain") or ""),
+                        name=str(body.get("name") or ""),
+                        keywords=body.get("keywords") if isinstance(body.get("keywords"), list) else re.split(r"[,，、\s]+", str(body.get("keywords") or "")),
+                        fields=body.get("fields") if isinstance(body.get("fields"), list) else None,
+                        title=str(body.get("title") or ""),
+                    )
+                except (TypeError, ValueError) as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+                return self._send_json({"ok": True, "domain": tpl})
+
             if path == "/api/life/entries":
                 items = body.get("items")
                 if items is None:

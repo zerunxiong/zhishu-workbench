@@ -658,6 +658,11 @@ class Browser:
         if kind == "like":
             tab_url, tab_text = "https://www.douyin.com/user/self?showTab=like", "喜欢"
             match = lambda u: "douyin.com" in u and "/aweme/" in u and "favorite" in u
+        elif kind in ("watch_later", "toview", "history"):
+            tab_url = ("https://www.douyin.com/user/self?from_tab_name=main"
+                       "&showTab=watch_later")
+            tab_text = "稍后再看"
+            match = lambda u: "douyin.com" in u and "/aweme/" in u and ("watchlater" in u or "watch_later" in u or "history" in u)
         else:
             tab_url = ("https://www.douyin.com/user/self?from_tab_name=main"
                        "&showSubTab=video&showTab=favorite_collection")

@@ -100,6 +100,7 @@ def clean_editorial_title(raw_title: str, one_liner: str = "", max_len: int = 26
 
     def clean(value: str) -> str:
         text = re.sub(r"https?://\S+", " ", str(value or ""), flags=re.I)
+        text = _DOUYIN_SEO_RE.sub(" ", text)
         text = re.sub(r"#[^#\s]+#?", " ", text)
         text = re.sub(r"@[\w\u4e00-\u9fff.-]+", " ", text)
         text = re.sub(r"\s+", " ", text).strip()
@@ -478,6 +479,13 @@ def _apply_heuristic(rec: Record) -> Record:
 
 _PLACEHOLDER_MARKERS = ("已保留画面分镜", "视觉理解暂不可用", "内容待补充", "等待补充可读导读")
 
+_DOUYIN_SEO_RE = re.compile(
+    r"(?:\s*[-—–]\s*[^\n]{1,40}于\d{6,8}发布在抖音[^。\n]*[。!]?"
+    r"|，?已经收获了[\d.万千百]+个喜欢"
+    r"|，?来抖音[，,]?记录美好生活[。!]?)",
+    re.IGNORECASE,
+)
+
 _FLUFF_PATTERNS = re.compile(
     r"(图文无关|点赞收藏|记得点赞|关注我|双击屏幕|每天更新|主页有更多|纯分享|分享日常|记录生活|今日份开心|随手拍|ootd|plog)",
     re.IGNORECASE,
@@ -485,10 +493,11 @@ _FLUFF_PATTERNS = re.compile(
 
 
 def strip_fluff_caption(text: str) -> str:
-    """剔除图文配文里的 #话题、@提及、[表情] 与无营养口水词；若剩余无实质内容则直接丢弃为空。"""
+    """剔除图文配文里的平台 SEO 尾巴、#话题、@提及、[表情] 与无营养口水词；若剩余无实质内容则直接丢弃为空。"""
     s = str(text or "").strip()
     if not s:
         return ""
+    s = _DOUYIN_SEO_RE.sub(" ", s)
     s = re.sub(r"[#＃][^\s#＃@＠,，。！？!?\n]+", " ", s)
     s = re.sub(r"[@＠][^\s#＃@＠,，。！？!?\n]+", " ", s)
     s = re.sub(r"\[[^\[\]]{1,8}\]", " ", s)

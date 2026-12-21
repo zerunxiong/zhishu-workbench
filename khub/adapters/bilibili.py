@@ -161,7 +161,12 @@ class BilibiliAdapter(Adapter):
             title = d.get("title")
             author = (d.get("owner") or {}).get("name")
             duration = d.get("duration")
-            extra = {"aid": aid, "cid": cid, "tname": d.get("tname") or "", "desc": (d.get("desc") or "")[:400]}
+            pic = str(d.get("pic") or "").strip()
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            elif pic.startswith("http://"):
+                pic = "https://" + pic[len("http://"):]
+            extra = {"aid": aid, "cid": cid, "tname": d.get("tname") or "", "desc": (d.get("desc") or "")[:400], "cover": pic}
             canonical = f"https://www.bilibili.com/video/{bvid}"
         except Exception as e:
             log(f"[khub] B 站接口回退 yt-dlp：{e}")
@@ -174,6 +179,8 @@ class BilibiliAdapter(Adapter):
             author = ydl_info.get("uploader")
             duration = ydl_info.get("duration")
             canonical = ydl_info.get("webpage_url") or canonical
+            if ydl_info.get("thumbnail"):
+                extra["cover"] = str(ydl_info.get("thumbnail"))
 
         fr = FetchResult(
             platform="bilibili", platform_id=str(bvid), source_url=canonical,

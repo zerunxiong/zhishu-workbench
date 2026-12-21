@@ -2253,8 +2253,24 @@ function renderFeed() {
   }
   const nodes = items.map((rec, i) => buildFeedCard(rec, i));
   if (store.feed.more) {
-    nodes.push(h("div", { class: "feed-more" },
-      h("button", { class: "btn btn-secondary", type: "button", onclick: (e) => loadFeed({ append: true, btn: e.currentTarget }) }, "加载更多记录")));
+    const moreBtn = h("button", {
+      class: "btn btn-secondary",
+      type: "button",
+      onclick: (e) => loadFeed({ append: true, btn: e.currentTarget }),
+    }, "正在准备加载更多…");
+    const sentinel = h("div", { class: "feed-more", dataset: { autoMore: "1" } }, moreBtn);
+    nodes.push(sentinel);
+    if (typeof IntersectionObserver !== "undefined") {
+      if (store.feed._io) { try { store.feed._io.disconnect(); } catch (_) {} }
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((en) => en.isIntersecting) && store.feed.more && !store.feed.loading) {
+          io.disconnect();
+          loadFeed({ append: true });
+        }
+      }, { rootMargin: "260px 0px" });
+      store.feed._io = io;
+      requestAnimationFrame(() => { if (sentinel.isConnected) io.observe(sentinel); });
+    }
   }
   mount(box, nodes);
 }
@@ -2537,17 +2553,24 @@ function initDropZone() {
 ENTER.overview = () => loadOverview();
 
 /* ============================== 9. 关键帧灯箱 ============================== */
-const lbState = { rec: null, frames: [], index: 0 };
+const lbState = { rec: null, frames: [], index: 0, zoomed: false };
 
 function renderLightbox() {
   const f = lbState.frames[lbState.index];
   if (!f) return;
   const rec = lbState.rec || {};
   const title = cleanDisplayTitle(rec);
-  $("#lb-title").textContent = `${title} · 第 ${lbState.index + 1} / ${lbState.frames.length} 帧`;
+  $("#lb-title").textContent = `${title} · 第 ${lbState.index + 1} / ${lbState.frames.length} 张`;
   const img = $("#lb-img");
   img.src = f.url;
   img.alt = f.caption || `${title} 画面 ${lbState.index + 1}`;
+  img.classList.toggle("is-zoomed", !!lbState.zoomed);
+  img.title = lbState.zoomed ? "点击还原适应窗口" : "点击放大查看清晰细节（支持滚轮浏览）";
+  const fig = img.closest(".lb-fig");
+  if (fig) {
+    fig.classList.toggle("is-zoomed", !!lbState.zoomed);
+    if (!lbState.zoomed) { fig.scrollTop = 0; fig.scrollLeft = 0; }
+  }
 
   const tsUrl = buildTimestampUrl(rec.source_url, f.ts);
   const metas = [];
@@ -2579,6 +2602,11 @@ function renderLightbox() {
   mount($("#lb-meta"), metas.length ? metas : h("span", { class: "muted" }, f.filename || "本地永久图库"));
 
   mount($("#lb-links"),
+    h("button", {
+      class: "btn btn-sm btn-secondary",
+      type: "button",
+      onclick: () => { lbState.zoomed = !lbState.zoomed; renderLightbox(); },
+    }, lbState.zoomed ? "还原适应" : "放大看原图"),
     tsUrl ? h("a", { class: "btn btn-sm btn-primary src-link", href: tsUrl, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "ic ic-xs"), f.ts_label ? `从 ${f.ts_label} 打开原视频` : "打开原出处") : null,
     tsUrl ? h("button", { class: "btn btn-sm btn-ghost", type: "button", onclick: async () => { if (await copyText(tsUrl)) toastOk("已复制带时间点的链接"); } }, icon("copy", "ic ic-xs"), "复制链接") : null);
 
@@ -2595,6 +2623,7 @@ function openLightbox(rec, index = 0) {
   lbState.rec = rec;
   lbState.frames = frames;
   lbState.index = clamp(index, 0, frames.length - 1);
+  lbState.zoomed = false;
   renderLightbox();
   openDialog(dlg);
 }
@@ -2604,13 +2633,19 @@ function initLightbox() {
   if (!dlg) return;
   dlg.classList.add("kf-lightbox");
   $("#lb-close").addEventListener("click", () => dlg.close());
+  $("#lb-img").addEventListener("click", () => {
+    lbState.zoomed = !lbState.zoomed;
+    renderLightbox();
+  });
   $("#lb-prev").addEventListener("click", () => {
     if (lbState.frames.length <= 1) return;
+    lbState.zoomed = false;
     lbState.index = (lbState.index - 1 + lbState.frames.length) % lbState.frames.length;
     renderLightbox();
   });
   $("#lb-next").addEventListener("click", () => {
     if (lbState.frames.length <= 1) return;
+    lbState.zoomed = false;
     lbState.index = (lbState.index + 1) % lbState.frames.length;
     renderLightbox();
   });
@@ -2623,33 +2658,32 @@ function initLightbox() {
 
 /* ============================== 10. 落地工作台（5:5 AI 画布） ============================== */
 function syncWorkbenchBackAnchor(show) {
+  const view = $("#view-workbench");
   const head = $("#view-workbench .view-head");
-  if (!head) return;
-  const titleWrap = head.firstElementChild;
-  if (!titleWrap) return;
-  const h1 = $("h1", titleWrap);
-  let row = $("#wb-title-row", titleWrap);
-  if (!row && h1) {
-    row = h("div", { id: "wb-title-row", class: "wb-title-row", style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } });
-    titleWrap.insertBefore(row, h1);
-    row.appendChild(h1);
-  }
-  let btn = $("#wb-back-btn", titleWrap);
+  if (!view || !head) return;
+  let navRow = $("#wb-nav-row", view);
   if (!show) {
-    if (btn) btn.hidden = true;
+    if (navRow) navRow.hidden = true;
     return;
   }
-  if (!btn && row) {
-    btn = h("button", {
-      id: "wb-back-btn",
-      class: "btn btn-sm btn-ghost wb-back-anchor",
-      type: "button",
-      title: "返回工作台记录列表",
-      onclick: () => { store.wb.id = ""; store.wb.data = null; go("workbench"); },
-    }, icon("arrow-left", "ic ic-xs"), "切换记录");
-    row.appendChild(btn);
+  if (!navRow) {
+    navRow = h("div", { id: "wb-nav-row", class: "wb-nav-row" },
+      h("button", {
+        id: "wb-back-btn",
+        class: "btn btn-secondary wb-back-anchor",
+        type: "button",
+        title: "返回工作台记录列表",
+        onclick: () => { store.wb.id = ""; store.wb.data = null; go("workbench"); },
+      }, icon("arrow-left", "ic ic-sm"), "切换记录 / 返回列表"),
+      h("button", {
+        class: "btn btn-ghost wb-back-home",
+        type: "button",
+        title: "回到知识总览",
+        onclick: () => go("overview"),
+      }, "返回知识总览"));
+    view.insertBefore(navRow, head);
   }
-  if (btn) btn.hidden = false;
+  navRow.hidden = false;
 }
 
 function getSecretarySuggestions(rec, data) {
@@ -4729,6 +4763,7 @@ const STUDIO_PLATFORMS = [
     subs: [
       { key: "collection", label: "收藏夹", lane: "douyin_collection", settingKey: "douyin_collection" },
       { key: "like", label: "喜欢", lane: "douyin_like", settingKey: "douyin_like" },
+      { key: "watch_later", label: "稍后再看", lane: "douyin_watch_later", settingKey: "douyin_watch_later" },
       { key: "dm", label: "私信", lane: "douyin_dm", settingKey: "douyin_dm" },
     ],
   },
@@ -4894,6 +4929,7 @@ function buildDmAvatarNode(item) {
     loading: "lazy",
     decoding: "async",
     referrerPolicy: "no-referrer",
+    referrerpolicy: "no-referrer",
     onerror: () => { wrap.replaceWith(fallback()); },
   });
   wrap.appendChild(img);
@@ -5231,13 +5267,14 @@ async function renderChannelsStudio(root) {
               h("div", { class: "ch-dm-top-row" },
                 h("div", { class: "ch-dm-thread-head" },
                   h("button", {
-                    class: "btn btn-xs btn-ghost",
+                    class: "btn btn-secondary ch-dm-back-btn",
                     type: "button",
                     onclick: () => { st.selectedDmContact = ""; st.dmRenderLimit = 120; st.dmFilterQuery = ""; drawStudio(); },
-                  }, "← 返回联系人"),
+                  }, icon("arrow-left", "ic ic-sm"), "返回联系人"),
                   buildDmAvatarNode(selectedItem),
-                  h("strong", { class: "ch-dm-name" }, selectedItem.contact),
-                  h("span", { class: "pill pill-high num" }, `已拉取 ${ingestedHereCnt} / 共 ${totalIndexedCnt} 条`)),
+                  h("strong", { class: "ch-dm-name" }, selectedItem.contact))),
+              h("div", { class: "ch-dm-progress-row" },
+                h("span", { class: "pill pill-high num" }, `已拉取 ${ingestedHereCnt} / 共 ${totalIndexedCnt} 条`),
                 isContRunningHere
                   ? h("button", {
                       class: "btn btn-xs btn-warn",
@@ -5338,17 +5375,37 @@ async function renderChannelsStudio(root) {
                           rel: "noopener",
                         }, "原链") : null))),
                     filteredDmItems.length > visibleDmItems.length
-                      ? h("div", { style: { display: "flex", gap: "8px", justifyContent: "center", padding: "10px 0" } },
-                          h("button", {
-                            class: "btn btn-xs btn-secondary",
-                            type: "button",
-                            onclick: () => { st.dmRenderLimit = renderCap + 300; drawStudio(); },
-                          }, `继续展开 300 条（已展示 ${visibleDmItems.length} / 共 ${filteredDmItems.length} 条）`),
-                          h("button", {
-                            class: "btn btn-xs btn-ghost",
-                            type: "button",
-                            onclick: () => { st.dmRenderLimit = filteredDmItems.length; drawStudio(); },
-                          }, "展开全部"))
+                      ? (() => {
+                          const dmSentinel = h("div", {
+                            class: "ch-dm-auto-more",
+                            style: { display: "flex", gap: "8px", justifyContent: "center", padding: "12px 0" },
+                          },
+                            h("button", {
+                              class: "btn btn-xs btn-secondary",
+                              type: "button",
+                              onclick: () => { st.dmRenderLimit = renderCap + 300; drawStudio(); },
+                            }, `滚动自动展开（已展示 ${visibleDmItems.length} / 共 ${filteredDmItems.length} 条）`),
+                            h("button", {
+                              class: "btn btn-xs btn-ghost",
+                              type: "button",
+                              onclick: () => { st.dmRenderLimit = filteredDmItems.length; drawStudio(); },
+                            }, "展开全部"));
+                          if (typeof IntersectionObserver !== "undefined") {
+                            requestAnimationFrame(() => {
+                              if (!dmSentinel.isConnected) return;
+                              const scrollRoot = dmSentinel.closest(".ch-dm-msg-list") || null;
+                              const io = new IntersectionObserver((entries) => {
+                                if (entries.some((en) => en.isIntersecting)) {
+                                  io.disconnect();
+                                  st.dmRenderLimit = renderCap + 300;
+                                  drawStudio();
+                                }
+                              }, { root: scrollRoot, rootMargin: "220px 0px" });
+                              io.observe(dmSentinel);
+                            });
+                          }
+                          return dmSentinel;
+                        })()
                       : null)
                 : h("div", { class: "ch-mid-empty" },
                     h("p", { class: "muted" }, "该会话暂未读取到分享视频，点右上角「读取最新消息」重新拉取。")))
@@ -5431,6 +5488,7 @@ async function renderChannelsStudio(root) {
                           loading: "lazy",
                           decoding: "async",
                           referrerPolicy: "no-referrer",
+    referrerpolicy: "no-referrer",
                         })
                       : h("div", { class: "ch-preview-cover-empty" }, studioPlatformIconNode(platDef.key, 28))),
                   h("div", { class: "ch-preview-body" },
@@ -5475,12 +5533,29 @@ async function renderChannelsStudio(root) {
       },
     });
 
+    // 右栏标题下只表达「连接状态」：同步心跳不改变它（呼吸灯只留一个安静的圆点）
+    const policyRaw = isObj(ps[platDef.key]) ? ps[platDef.key] : {};
+    const policyRawState = String(policyRaw.state || policyRaw.status || "").toLowerCase();
+    const policyState = (policyRaw.logged_in || policyRawState === "connected" || policyRawState === "ok")
+      ? { state: "connected", cls: "is-connected", label: policyRaw.label || "已连接" }
+      : activeState;
+
     const rightCol = h("aside", { class: "ch-studio-right ch-glass", "aria-label": "通道策略与同步操作" },
       h("div", { class: "ch-policy-head" },
         studioPlatformIconNode(platDef.key, 24),
         h("div", { class: "ch-policy-title-wrap" },
           h("strong", {}, `${platDef.name} · ${subDef.label}`),
-          h("span", { class: `ch-policy-status ${activeState.cls}` }, activeState.label))),
+          h("span", { class: `ch-policy-status ${policyState.cls}`, title: policyState.label, "aria-label": policyState.label }, policyState.label))),
+
+      // 若当前平台未连接或登录已过期，紧贴标题下方直接给出醒目扫码通道，避免“提示请扫码却找不到按钮”
+      (policyState.state === "expired" || policyState.state === "disconnected")
+        ? h("div", { class: "ch-policy-auth-cta" },
+            h("button", {
+              class: "btn btn-sm " + (policyState.state === "expired" ? "btn-warn" : "btn-primary") + " ch-btn-full",
+              type: "button",
+              onclick: (e) => loginPlat(platDef.key, platDef.name, e.currentTarget),
+            }, icon("qr", "ic ic-sm"), policyState.state === "expired" ? `扫码重连 ${platDef.name}` : `扫码登录 ${platDef.name}`))
+        : null,
 
       // 启用开关
       h("div", { class: "ch-policy-group" },

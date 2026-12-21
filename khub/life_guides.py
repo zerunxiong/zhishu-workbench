@@ -440,25 +440,31 @@ def _flatten_text(value: Any, prefix: str = "") -> list[str]:
 
 def _knowledge_records(store: Any, template: dict) -> list[dict]:
     con = _connection(store)
+    domain_key = str(template.get("domain") or "").strip().lower()
     try:
         rows = _rows(con.execute(
-            "SELECT record_id,platform,title,media_type,density_score,density_tier,one_liner,"
-            "summary,key_points_json,tags_json,transcript FROM records "
-            "WHERE density_tier='high' OR COALESCE(density_score,0)>=70 "
-            "ORDER BY density_score DESC, updated_at DESC LIMIT 500"
+            "SELECT record_id,platform,title,author,source_url,media_type,density_score,density_tier,"
+            "one_liner,summary,key_points_json,tags_json,transcript,images_json,extra_json,created_at FROM records "
+            "WHERE density_tier IN ('high','medium') OR COALESCE(density_score,0)>=45 "
+            "ORDER BY density_score DESC, updated_at DESC LIMIT 800"
         ))
     except (sqlite3.Error, AttributeError):
         return []
     keywords = [str(x).casefold() for x in template.get("keywords") or [] if str(x).strip()]
     out = []
     for row in rows:
+        extra = _json_dict(row.get("extra_json"))
+        row["extra"] = extra
+        explicit_domain = str(extra.get("life_domain") or "").strip().lower()
         text = "\n".join(str(row.get(k) or "") for k in (
             "title", "one_liner", "summary", "key_points_json", "tags_json", "transcript"
         ))
-        if not any(keyword in text.casefold() for keyword in keywords):
-            continue
-        row["text"] = text
-        out.append(row)
+        subcat = str(extra.get("subcategory") or "")
+        dm_note = str(extra.get("dm_note") or "")
+        combined = f"{text}\n{subcat}\n{dm_note}".casefold()
+        if explicit_domain == domain_key or any(keyword in combined for keyword in keywords):
+            row["text"] = text
+            out.append(row)
     return out
 
 
@@ -1042,9 +1048,174 @@ def evaluate_candidate(store: Any, domain: str, candidate: dict) -> dict:
     }
 
 
+def load_custom_domains(store: Any) -> list[dict]:
+    """从 meta 表加载用户自定义的实践栏目并同步注册到内存模板表。"""
+    if store is None or not hasattr(store, "get_meta"):
+        return []
+    try:
+        raw = store.get_meta("custom_life_domains")
+        arr = json.loads(raw) if isinstance(raw, str) and raw else []
+    except Exception:
+        return []
+    loaded = []
+    for item in arr:
+        if not isinstance(item, dict) or not item.get("domain"):
+            continue
+        try:
+            tpl = register_domain_template(str(item["domain"]), item)
+            loaded.append(tpl)
+        except Exception:
+            continue
+    return loaded
+
+
+def save_custom_domain(store: Any, domain_key: str, *, name: str, keywords: list[str],
+                       fields: list[str] | None = None, title: str = "") -> dict:
+    """新建并持久化一个自定义实践栏目（如 摄影剪辑 / AI工程 等）。"""
+    slug = re.sub(r"[^a-z0-9_]+", "_", str(domain_key or "").strip().lower()).strip("_")
+    if not slug:
+        slug = "custom_" + hashlib.sha1(str(name or time.time()).encode("utf-8")).hexdigest()[:8]
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        raise ValueError("栏目名称不能为空")
+    clean_kws = [str(k).strip() for k in (keywords or []) if str(k).strip()]
+    if not clean_kws:
+        clean_kws = [clean_name]
+    clean_fields = [str(f).strip() for f in (fields or []) if str(f).strip()] or ["核心要点", "适用条件", "避坑点", "实操步骤"]
+    spec = {
+        "domain": slug,
+        "name": clean_name,
+        "title": str(title or f"{clean_name}实战指南").strip(),
+        "fields": clean_fields,
+        "keywords": clean_kws,
+        "signal_terms": clean_kws[:12],
+        "default_rules": [f"执行「{clean_name}」前先对照库内高密实操视频与个人复盘，再落地动手。"],
+        "gap_hint": f"继续补充「{clean_name}」实操复盘与个人体感，让指南越来越准。",
+        "custom": True,
+    }
+    tpl = register_domain_template(slug, spec)
+    if store is not None and hasattr(store, "get_meta") and hasattr(store, "set_meta"):
+        try:
+            raw = store.get_meta("custom_life_domains")
+            existing = json.loads(raw) if isinstance(raw, str) and raw else []
+        except Exception:
+            existing = []
+        by_key = {str(x.get("domain") or ""): x for x in existing if isinstance(x, dict) and x.get("domain")}
+        by_key[slug] = spec
+        store.set_meta("custom_life_domains", json.dumps(list(by_key.values()), ensure_ascii=False))
+    return tpl
+
+
+def list_domain_study_videos(store: Any, domain: str, *, limit: int = 24) -> dict:
+    """返回该实践栏目下可直接拿去学习/照着做的库内视频清单，以及识别到的穿搭/好物单品清单。"""
+    load_custom_domains(store)
+    key = _clean_domain(domain)
+    tpl = get_domain_template(key)
+    rows = _knowledge_records(store, tpl)
+    videos = []
+    shop_items = []
+    seen_shop = set()
+    for row in rows[: max(1, min(100, int(limit or 24)))]:
+        extra = row.get("extra") if isinstance(row.get("extra"), dict) else _json_dict(row.get("extra_json"))
+        cover = str(extra.get("cover") or "")
+        kfs = list(extra.get("keyframes") or [])
+        if not cover and kfs and isinstance(kfs[0], dict):
+            cover = str(kfs[0].get("api_url") or "")
+        if not cover:
+            vimgs = list(extra.get("vault_images") or [])
+            if vimgs and isinstance(vimgs[0], dict):
+                cover = str(vimgs[0].get("api_url") or "")
+        raw_shop = extra.get("shop_items") if isinstance(extra.get("shop_items"), list) else []
+        item_shops = []
+        for si in raw_shop:
+            if not isinstance(si, dict):
+                continue
+            sname = str(si.get("name") or si.get("title") or "").strip()
+            if not sname:
+                continue
+            entry = {
+                "name": sname,
+                "shop": str(si.get("shop") or "").strip(),
+                "price": str(si.get("price") or "").strip(),
+                "material_or_fit": str(si.get("material_or_fit") or si.get("spec") or "").strip(),
+                "search_query": str(si.get("search_query") or sname).strip(),
+                "record_id": str(row.get("record_id") or ""),
+                "record_title": str(row.get("title") or ""),
+                "source_url": str(row.get("source_url") or ""),
+            }
+            item_shops.append(entry)
+            dedup = (sname.casefold(), entry["shop"].casefold())
+            if dedup not in seen_shop:
+                seen_shop.add(dedup)
+                shop_items.append(entry)
+        kps = []
+        try:
+            kps = [str(x).strip() for x in json.loads(row.get("key_points_json") or "[]") if str(x).strip()][:3]
+        except Exception:
+            kps = []
+        videos.append({
+            "record_id": str(row.get("record_id") or ""),
+            "title": str(row.get("title") or ""),
+            "author": str(row.get("author") or ""),
+            "one_liner": str(extra.get("tldr_one_liner") or row.get("one_liner") or row.get("summary") or "")[:180],
+            "density_score": int(row.get("density_score") or 0),
+            "source_url": str(row.get("source_url") or ""),
+            "cover": cover,
+            "dm_note": str(extra.get("dm_note") or ""),
+            "key_points": kps,
+            "shop_items": item_shops,
+        })
+    return {"domain": key, "name": tpl.get("name", key), "videos": videos, "shop_items": shop_items}
+
+
+def export_domain_skill_markdown(store: Any, domain: str) -> str:
+    """将个人实战指南 + 红黑榜 + 真实视频出处一键导出为标准 SKILL.md，供外部 AI 直接读取执行。"""
+    load_custom_domains(store)
+    key = _clean_domain(domain)
+    tpl = get_domain_template(key)
+    guide = get_domain_guide(store, key) or build_domain_guide(store, key)
+    study = list_domain_study_videos(store, key, limit=18)
+    lines = [
+        "---",
+        f"name: zhishu-{key}-practice",
+        f"description: 基于个人真实收藏视频与体验复盘生成的「{tpl.get('name', key)}」可执行实战指南，回答建议前必须优先遵循本文件准则与红黑榜。",
+        "---",
+        "",
+        f"# {tpl.get('title') or tpl.get('name') or key}（实战技能包）",
+        "",
+        "## 执行铁律（禁止浮于理论）",
+    ]
+    for r in (guide.get("rules") or tpl.get("default_rules") or []):
+        lines.append(f"- {r}")
+    red = guide.get("red_list") or []
+    black = guide.get("black_list") or []
+    if red:
+        lines.extend(["", "## 个人红榜（实测适合 / 优先选）"])
+        for x in red:
+            lines.append(f"- {x.get('term') or x.get('label') or x}" if isinstance(x, dict) else f"- {x}")
+    if black:
+        lines.extend(["", "## 个人黑榜（实测踩雷 / 直接避开）"])
+        for x in black:
+            lines.append(f"- {x.get('term') or x.get('label') or x}" if isinstance(x, dict) else f"- {x}")
+    if guide.get("guide_markdown"):
+        lines.extend(["", "## 完整实践指南", str(guide["guide_markdown"]).strip()])
+    if study.get("videos"):
+        lines.extend(["", "## 可直接学习与引用的真实收藏视频"])
+        for v in study["videos"][:15]:
+            lines.append(f"- 《{v['title']}》（{v.get('author') or '收藏'} · 密度 {v['density_score']}）：{v['one_liner']}")
+    if study.get("shop_items"):
+        lines.extend(["", "## 实拍清单 / 待选同款单品"])
+        for si in study["shop_items"][:20]:
+            meta = " / ".join(x for x in (si.get("shop"), si.get("price"), si.get("material_or_fit")) if x)
+            lines.append(f"- {si['name']}" + (f"（{meta}）" if meta else ""))
+    return "\n".join(lines).strip() + "\n"
+
+
 __all__ = [
     "DOMAIN_TEMPLATES", "ENTRY_TYPES", "PLATFORMS", "VERDICTS",
     "ensure_life_tables", "list_domain_templates", "get_domain_template",
-    "register_domain_template", "import_lightweight_records", "list_life_entries",
+    "register_domain_template", "load_custom_domains", "save_custom_domain",
+    "list_domain_study_videos", "export_domain_skill_markdown",
+    "import_lightweight_records", "list_life_entries",
     "build_domain_guide", "get_domain_guide", "evaluate_candidate",
 ]

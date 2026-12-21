@@ -1470,9 +1470,16 @@
     loading: false,
     guide: null,
     entries: [],
+    studyVideos: [],
+    shopItems: [],
     error: "",
     userGoal: "",
     building: false,
+    exportingSkill: false,
+    showNewDomainForm: false,
+    newDomainName: "",
+    newDomainKeywords: "",
+    creatingDomain: false,
     // 买前/做前一秒把关
     evalTitle: "",
     evalAttrs: "",
@@ -1551,9 +1558,13 @@
         if (isObj(res)) {
           lifePanelState.guide = res.guide !== undefined ? res.guide : (res.red_list || res.hard_rules ? res : null);
           lifePanelState.entries = Array.isArray(res.entries) ? res.entries : [];
+          lifePanelState.studyVideos = Array.isArray(res.study_videos) ? res.study_videos : [];
+          lifePanelState.shopItems = Array.isArray(res.shop_items) ? res.shop_items : [];
         } else {
           lifePanelState.guide = null;
           lifePanelState.entries = [];
+          lifePanelState.studyVideos = [];
+          lifePanelState.shopItems = [];
         }
         if (lifePanelState.guide && lifePanelState.guide.user_goal) {
           lifePanelState.userGoal = lifePanelState.guide.user_goal;
@@ -1583,6 +1594,67 @@
         notify(opts, e.message || "生成指南失败", "err");
       } finally {
         lifePanelState.building = false;
+        paint();
+      }
+    }
+
+    async function exportSkillNow() {
+      lifePanelState.exportingSkill = true;
+      paint();
+      try {
+        const res = await apiFn(`/api/life/export_skill?domain=${encodeURIComponent(lifePanelState.activeDomain)}`);
+        const md = String((res && res.markdown) || "").trim();
+        const fname = String((res && res.filename) || `zhishu-${lifePanelState.activeDomain}-SKILL.md`);
+        if (!md) throw new Error("暂无可导出的指南内容");
+        try {
+          if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(md);
+          }
+        } catch (_) {}
+        try {
+          const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (_) {}
+        notify(opts, `已复制并下载 ${fname}，可直接喂给外部 AI`, "ok");
+      } catch (e) {
+        notify(opts, e.message || "导出 SKILL.md 失败", "err");
+      } finally {
+        lifePanelState.exportingSkill = false;
+        paint();
+      }
+    }
+
+    async function createCustomDomainNow() {
+      const name = String(lifePanelState.newDomainName || "").trim();
+      if (!name) {
+        notify(opts, "请填写新栏目名称（如：摄影剪辑 / 咖啡手冲）", "info");
+        return;
+      }
+      lifePanelState.creatingDomain = true;
+      paint();
+      try {
+        const res = await apiFn("/api/life/domains", {
+          body: { name, keywords: lifePanelState.newDomainKeywords.trim() || name },
+        });
+        const created = (res && res.domain) || {};
+        lifePanelState.showNewDomainForm = false;
+        lifePanelState.newDomainName = "";
+        lifePanelState.newDomainKeywords = "";
+        lifePanelState.domainsLoaded = false;
+        await loadDomainsOnce();
+        if (created.domain) await loadGuide(created.domain);
+        notify(opts, `已新建实践栏目「${name}」`, "ok");
+      } catch (e) {
+        notify(opts, e.message || "新建栏目失败", "err");
+      } finally {
+        lifePanelState.creatingDomain = false;
         paint();
       }
     }
@@ -1757,7 +1829,7 @@
       const wrap = h(
         "div",
         { class: "v22-life-wrap" },
-        // 1. 4 大领域胶囊切换条
+        // 1. 实践栏目胶囊切换条 + 新建自定义栏目 + 导出 SKILL.md
         h(
           "div",
           { class: "v22-domain-bar", role: "tablist", "aria-label": "生活实践领域" },
@@ -1776,8 +1848,64 @@
               },
               h("span", { class: "v22-domain-pill-title", text: d.name || d.title || d.domain })
             );
-          })
+          }),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "v22-domain-pill v22-domain-add",
+              onClick: () => {
+                lifePanelState.showNewDomainForm = !lifePanelState.showNewDomainForm;
+                paint();
+              },
+            },
+            makeIcon("plus", "ic ic-xs"),
+            "新建栏目"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn btn-xs btn-secondary v22-export-skill-btn" + (lifePanelState.exportingSkill ? " is-busy" : ""),
+              disabled: lifePanelState.exportingSkill,
+              title: "导出为标准 SKILL.md 技能包，喂给 DeepSeek / Claude / ChatGPT 等任意 AI 直接按你的实战库给建议",
+              onClick: exportSkillNow,
+            },
+            makeIcon("download", "ic ic-xs"),
+            lifePanelState.exportingSkill ? "导出中…" : "导出 SKILL.md（喂给 AI）"
+          )
         ),
+
+        lifePanelState.showNewDomainForm
+          ? h(
+              "div",
+              { class: "v22-card v22-new-domain-box" },
+              h("input", {
+                type: "text",
+                class: "input input-sm",
+                placeholder: "新栏目名称（如：摄影剪辑 / 咖啡手冲 / 护肤）",
+                value: lifePanelState.newDomainName,
+                onInput: (e) => { lifePanelState.newDomainName = e.target.value; },
+              }),
+              h("input", {
+                type: "text",
+                class: "input input-sm",
+                placeholder: "匹配关键词（逗号分隔，如：摄影,构图,调色,剪辑）",
+                value: lifePanelState.newDomainKeywords,
+                onInput: (e) => { lifePanelState.newDomainKeywords = e.target.value; },
+              }),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "btn btn-sm btn-primary",
+                  disabled: lifePanelState.creatingDomain,
+                  onClick: createCustomDomainNow,
+                },
+                lifePanelState.creatingDomain ? "创建中…" : "保存栏目"
+              )
+            )
+          : null,
 
         // 2. Hero 卡片：买前 / 做前一秒把关
         h(
@@ -2250,6 +2378,126 @@
                 )
               : null
           )
+        ),
+
+        // 4. 实战视频学习架 + 识别到的单品找同款区（让建议从真实收藏视频里长出来）
+        lifePanelState.shopItems.length
+          ? h(
+              "section",
+              { class: "v22-card v22-shop-section" },
+              h(
+                "div",
+                { class: "v22-panel-head" },
+                h("h3", { class: "v22-card-title", text: `识别到的实战单品清单 · 一键把关 & 找同款（${lifePanelState.shopItems.length}）` }),
+                h("span", { class: "v22-pill v22-pill-brand", text: "来自收藏视频 / 实拍订单截图" })
+              ),
+              h(
+                "div",
+                { class: "v22-shop-grid" },
+                lifePanelState.shopItems.slice(0, 18).map((si) => {
+                  const q = encodeURIComponent(si.search_query || si.name || "");
+                  return h(
+                    "div",
+                    { class: "v22-shop-card" },
+                    h(
+                      "div",
+                      { class: "v22-shop-main" },
+                      h("strong", { class: "v22-shop-name", text: si.name }),
+                      h("div", {
+                        class: "v22-meta",
+                        text: [si.shop, si.price, si.material_or_fit].filter(Boolean).join(" · ") || `出自《${si.record_title || "收藏"}》`,
+                      })
+                    ),
+                    h(
+                      "div",
+                      { class: "v22-shop-actions" },
+                      h("button", {
+                        type: "button",
+                        class: "btn btn-xs btn-secondary",
+                        text: "测适不适合我",
+                        onClick: () => {
+                          lifePanelState.evalTitle = si.name || "";
+                          lifePanelState.evalAttrs = si.material_or_fit || "";
+                          lifePanelState.evalPrice = String(si.price || "").replace(/[^\d.]/g, "");
+                          evaluateNow();
+                        },
+                      }),
+                      h("a", {
+                        class: "btn btn-xs btn-primary src-link",
+                        href: `https://s.taobao.com/search?q=${q}`,
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        text: "淘宝找同款",
+                      }),
+                      h("a", {
+                        class: "btn btn-xs btn-ghost src-link",
+                        href: `https://search.jd.com/Search?keyword=${q}`,
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        text: "京东搜",
+                      }),
+                      h("button", {
+                        type: "button",
+                        class: "btn btn-xs btn-ghost",
+                        text: "复制品名",
+                        onClick: async () => {
+                          try {
+                            await navigator.clipboard.writeText(si.search_query || si.name || "");
+                            notify(opts, "已复制单品关键词，可直接去拼多多/淘宝粘贴搜索", "ok");
+                          } catch (_) {}
+                        },
+                      })
+                    )
+                  );
+                })
+              )
+            )
+          : null,
+
+        h(
+          "section",
+          { class: "v22-card v22-study-section" },
+          h(
+            "div",
+            { class: "v22-panel-head" },
+            h("h3", { class: "v22-card-title", text: `可直接拿去学的实战视频（${lifePanelState.studyVideos.length} 条）` }),
+            h("span", { class: "v22-meta", text: "按实操密度排序 · 点击进入工作台查看分镜与行动清单" })
+          ),
+          lifePanelState.studyVideos.length
+            ? h(
+                "div",
+                { class: "v22-study-grid" },
+                lifePanelState.studyVideos.slice(0, 18).map((v) =>
+                  h(
+                    "article",
+                    {
+                      class: "v22-study-card",
+                      onClick: () => {
+                        if (opts && typeof opts.onOpenRecord === "function" && v.record_id) {
+                          opts.onOpenRecord(v.record_id);
+                        } else if (v.record_id) {
+                          location.hash = `#workbench/${encodeURIComponent(v.record_id)}`;
+                        }
+                      },
+                    },
+                    h(
+                      "div",
+                      { class: "v22-study-head" },
+                      h("strong", { class: "v22-study-title", text: v.title || "未命名视频" }),
+                      v.density_score ? h("span", { class: "v22-pill v22-pill-ok num", text: `${v.density_score}` }) : null
+                    ),
+                    v.one_liner ? h("p", { class: "v22-study-desc", text: v.one_liner }) : null,
+                    v.dm_note ? h("div", { class: "v22-study-note", text: `我的附言：${v.dm_note}` }) : null,
+                    h(
+                      "div",
+                      { class: "v22-study-foot" },
+                      h("span", { class: "v22-meta", text: v.author || "馆藏实践" }),
+                      h("span", { class: "v22-study-go", text: "去照着做 →" })
+                    )
+                  )
+                )
+              )
+            : h("p", { class: "v22-empty-inline", text: "该栏目暂未匹配到库内视频，可在同步或新建关键词后自动汇入。" })
         )
       );
 
