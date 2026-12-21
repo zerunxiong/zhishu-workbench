@@ -2645,6 +2645,39 @@ function renderLightbox() {
 
   $("#lb-prev").disabled = lbState.frames.length <= 1;
   $("#lb-next").disabled = lbState.frames.length <= 1;
+
+  // 多图时渲染底部悬浮胶片缩略图条（果核看图同款快跳体验）
+  const dlg = $("#dlg-lightbox");
+  if (dlg) {
+    dlg.classList.toggle("is-single", lbState.frames.length <= 1);
+    let strip = $("#lb-filmstrip", dlg);
+    if (!strip) {
+      strip = h("div", { id: "lb-filmstrip", class: "lb-filmstrip", role: "tablist", "aria-label": "缩略图快跳" });
+      const lbBox = $(".lb", dlg) || dlg;
+      lbBox.appendChild(strip);
+    }
+    if (lbState.frames.length > 1) {
+      strip.hidden = false;
+      mount(strip, lbState.frames.map((item, idx) => h("button", {
+        class: "lb-thumb-btn" + (idx === lbState.index ? " is-active" : ""),
+        type: "button",
+        title: `第 ${idx + 1} 张`,
+        onclick: () => {
+          if (lbState.index === idx) return;
+          lbState.index = idx;
+          resetLightboxView();
+          renderLightbox();
+        },
+      }, h("img", { src: item.url, alt: `缩略图 ${idx + 1}`, loading: "lazy", decoding: "async" }))));
+      const activeThumb = $(".lb-thumb-btn.is-active", strip);
+      if (activeThumb && activeThumb.scrollIntoView) {
+        activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      }
+    } else {
+      strip.hidden = true;
+      clear(strip);
+    }
+  }
 }
 
 function openLightbox(rec, index = 0) {

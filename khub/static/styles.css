@@ -2197,16 +2197,16 @@ html[data-theme="dark"] .v21-sub-card:hover {
 .pal-empty { padding: 24px; text-align: center; }
 .pal-foot { display: flex; gap: 14px; flex-wrap: wrap; padding: 9px 16px; border-top: 1px solid var(--border); background: var(--bg-inset); font-size: 12px; color: var(--text-3); }
 
-/* 关键帧灯箱（参考「果核看图」：无边框沉浸暗色画布 · 滚轮缩放拖拽 · 底部悬浮毛玻璃工具条 · 边缘锁定箭头） */
-.kf-lightbox {
+/* 关键帧灯箱（真·果核看图：通透暗色毛玻璃无边框画布 · 迷你胶片缩略图条 · 滚轮缩放拖拽 · 边缘锁定箭头） */
+dialog#dlg-lightbox.kf-lightbox {
   position: fixed;
   inset: 0;
   z-index: 1600;
   display: block;
   padding: 0;
-  background: rgba(12, 15, 22, 0.90);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  background: rgba(12, 15, 22, 0.80);
+  -webkit-backdrop-filter: blur(22px) saturate(120%);
+  backdrop-filter: blur(22px) saturate(120%);
   color: #F8FAFC;
   border: none;
   max-width: 100vw;
@@ -2217,13 +2217,13 @@ html[data-theme="dark"] .v21-sub-card:hover {
   overflow: hidden;
   user-select: none;
 }
-.kf-lightbox::backdrop {
-  background: rgba(8, 10, 15, 0.72);
+dialog#dlg-lightbox.kf-lightbox::backdrop {
+  background: rgba(8, 10, 15, 0.55);
 }
 dialog.kf-lightbox:not([open]),
 .kf-lightbox[hidden] { display: none !important; }
 
-.lb {
+dialog#dlg-lightbox .lb {
   position: relative;
   width: 100%;
   height: 100%;
@@ -2235,7 +2235,7 @@ dialog.kf-lightbox:not([open]),
   overflow: hidden;
   display: block;
 }
-.lb-bar {
+dialog#dlg-lightbox .lb-bar {
   position: fixed;
   top: 0;
   left: 0;
@@ -2246,22 +2246,24 @@ dialog.kf-lightbox:not([open]),
   justify-content: space-between;
   gap: 14px;
   padding: 14px 20px;
-  background: linear-gradient(180deg, rgba(10, 12, 18, 0.72) 0%, rgba(10, 12, 18, 0.24) 70%, transparent 100%);
+  background: transparent;
   border: none;
   pointer-events: none;
 }
-.lb-title {
+dialog#dlg-lightbox .lb-title {
   font-weight: var(--fw-semi);
-  font-size: 14px;
+  font-size: 13.5px;
   color: rgba(248, 250, 252, 0.94);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 5px 12px;
+  max-width: min(72vw, 680px);
+  padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 20, 30, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   pointer-events: auto;
 }
 #lb-close {
@@ -2269,30 +2271,35 @@ dialog.kf-lightbox:not([open]),
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.68);
+  background: rgba(15, 20, 30, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #F8FAFC;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
 }
 #lb-close:hover {
-  background: rgba(239, 68, 68, 0.85);
+  background: rgba(239, 68, 68, 0.88);
   border-color: rgba(248, 113, 113, 0.9);
   color: #FFFFFF;
 }
-.lb-stage {
+dialog#dlg-lightbox .lb-stage {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 58px 78px 86px;
+  padding: 58px 80px 132px;
   background: transparent;
   overflow: hidden;
 }
-.lb-stage .lb-nav {
+dialog#dlg-lightbox.is-single .lb-stage {
+  padding-bottom: 84px;
+}
+dialog#dlg-lightbox .lb-stage .lb-nav {
   position: fixed;
   top: 50%;
   transform: translateY(-50%);
@@ -2300,12 +2307,12 @@ dialog.kf-lightbox:not([open]),
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.66);
+  background: rgba(15, 20, 30, 0.68);
   color: #F8FAFC;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2313,14 +2320,14 @@ dialog.kf-lightbox:not([open]),
 }
 #lb-prev { left: 20px; }
 #lb-next { right: 20px; }
-.lb-stage .lb-nav:hover:not(:disabled) {
+dialog#dlg-lightbox .lb-stage .lb-nav:hover:not(:disabled) {
   background: var(--brand);
   border-color: var(--brand);
   color: #FFFFFF;
   transform: translateY(-50%) scale(1.06);
 }
-.lb-stage .lb-nav:disabled { opacity: 0.22; cursor: not-allowed; }
-.lb-fig {
+dialog#dlg-lightbox .lb-stage .lb-nav:disabled { opacity: 0.22; cursor: not-allowed; }
+dialog#dlg-lightbox .lb-fig {
   position: relative;
   width: 100%;
   height: 100%;
@@ -2330,16 +2337,15 @@ dialog.kf-lightbox:not([open]),
   justify-content: center;
   overflow: hidden;
 }
-.lb-fig img,
-.kf-lightbox img,
-.kf-lightbox-img {
+dialog#dlg-lightbox .lb-fig img {
   max-width: 100%;
   max-height: 100%;
   width: auto;
   height: auto;
   border-radius: 6px;
   object-fit: contain;
-  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
   background: transparent;
   cursor: zoom-in;
   display: block;
@@ -2348,8 +2354,54 @@ dialog.kf-lightbox:not([open]),
   will-change: transform;
   -webkit-user-drag: none;
 }
-.lb-fig img.is-pannable { cursor: grab; }
-.lb-fig img.is-dragging { cursor: grabbing; transition: none; }
+dialog#dlg-lightbox .lb-fig img.is-pannable { cursor: grab; }
+dialog#dlg-lightbox .lb-fig img.is-dragging { cursor: grabbing; transition: none; }
+
+/* 底部多图胶片缩略图条（悬浮在控制条上方） */
+.lb-filmstrip {
+  position: fixed;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(86vw, 760px);
+  padding: 5px 8px;
+  border-radius: 12px;
+  background: rgba(15, 20, 30, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  overflow-x: auto;
+}
+.lb-filmstrip[hidden] { display: none !important; }
+.lb-thumb-btn {
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  overflow: hidden;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 0.62;
+  cursor: pointer;
+  transition: opacity 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.lb-thumb-btn:hover { opacity: 0.92; }
+.lb-thumb-btn.is-active {
+  opacity: 1;
+  border-color: #60A5FA;
+  transform: translateY(-2px);
+}
+.lb-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 
 /* 底部悬浮「果核看图」极简毛玻璃控制条 */
 .lb-foot {
@@ -2876,7 +2928,7 @@ button.is-busy::before {
   mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
 }
 .seg-list, .wb-raw-text, .chat-list, .tri-prev-text, .tri-list, .tri-cont-list { padding-block: 10px; }
-.dlg-card, .lb { background: var(--surface-float); }
+.dlg-card { background: var(--surface-float); }
 .pal {
   background: color-mix(in srgb, var(--surface-float) 90%, transparent);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
